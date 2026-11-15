@@ -122,18 +122,16 @@ def models(
 
 
 def _print_human(result: dict[str, object]) -> None:
+    """Readable one-line-per-field view; long lists show their size and first few values."""
     for key, value in result.items():
+        shown: object = value
         if isinstance(value, list):
-            preview = ", ".join(str(item) for item in value[:8]) if value[:1] != [{}] else ""
-            scalar_list = all(not isinstance(item, dict | list) for item in value)
-            shown = f"{len(value)} [{preview}{', ...' if len(value) > 8 else ''}]"
-            console.print(
-                f"{key}: {shown if scalar_list else f'{len(value)} items'}", highlight=False
-            )
+            scalars = all(not isinstance(item, dict | list) for item in value)
+            head = ", ".join(str(item) for item in value[:8]) + (", ..." if len(value) > 8 else "")
+            shown = f"{len(value)} [{head}]" if scalars else f"{len(value)} items"
         elif isinstance(value, dict):
-            console.print(f"{key}: {json.dumps(value)}", highlight=False, soft_wrap=True)
-        else:
-            console.print(f"{key}: {value}", highlight=False, soft_wrap=True)
+            shown = json.dumps(value)
+        console.print(f"{key}: {shown}", highlight=False, markup=False, soft_wrap=True)
 
 
 def _capability_command(capability: Capability) -> Callable[..., None]:
