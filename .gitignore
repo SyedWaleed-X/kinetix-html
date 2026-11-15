@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Pinned external repos + weights: reproduced by `kinetix setup-vendor` / `kinetix models`
+vendor/
+models/
+
+# Derived assets (proxies, mattes, depth, analysis, export segments) and renders
+.kinetix-cache/
+out/
+*.mp4
+*.mov
+*.mkv
+*.wav
+!tests/fixtures/**
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

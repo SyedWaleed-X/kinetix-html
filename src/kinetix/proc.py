@@ -1,0 +1,122 @@
+"""The only place subprocesses are started: list-args only, output always captured.
+
+`run` never raises on a non-zero exit (callers inspect the Result, e.g. encoder probes).
+`run_bytes` and `stream_stdout` are for pipelines that must succeed, so they raise.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO
+
+from kinetix.errors import KinetixError
+
+EXIT_NOT_FOUND = 127
+EXIT_TIMEOUT = 124
+_CAUSE_WORDS = ("failed", "error", "invalid", "not found", "no such")
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    code: int
+    stdout: str
+    stderr: str
+
+    @property
+    def ok(self) -> bool:
+        return self.code == 0
+
+    @property
+    def error_line(self) -> str:
+        """The most useful single line of diagnostics.
+
+        ffmpeg prints the cause first and generic fallout after it ("nothing was written"),
+        so the first line that names a failure beats the last line of output.
+        """
+        lines = [ln.strip() for ln in (self.stderr or self.stdout).splitlines() if ln.strip()]
+        if not lines:
+            return f"exit code {self.code}"
+        causes = (ln for ln in lines if any(word in ln.lower() for word in _CAUSE_WORDS))
+        return next(causes, lines[-1])
+
+
+def which(name: str) -> str | None:
+    return shutil.which(name)
+
+
+def require(name: str, *, fix: str) -> str:
+    """Absolute path of a required binary, or a KinetixError carrying the install command."""
+    binary = which(name)
+    if not binary:
+        raise KinetixError(f"{name} not found on PATH", fix=fix)
+    return binary
+
+
+def run(cmd: Sequence[str], *, timeout: float = 30.0, cwd: Path | None = None) -> Result:
+    """Run ``cmd`` and report the outcome; a missing binary or timeout becomes a Result."""
+    try:
+        done = subprocess.run(
+            list(cmd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            cwd=cwd,
+            check=False,
+        )
+    except FileNotFoundError:
+        return Result(EXIT_NOT_FOUND, "", f"executable not found: {cmd[0]}")
+    except subprocess.TimeoutExpired:
+        return Result(EXIT_TIMEOUT, "", f"timed out after {timeout:.0f}s: {cmd[0]}")
+    return Result(done.returncode, done.stdout, done.stderr)
+
+
+def _last_line(raw: bytes) -> str:
+    lines = raw.decode("utf-8", errors="replace").strip().splitlines()
+    return lines[-1] if lines else "no error output"
+
+
+def run_bytes(cmd: Sequence[str], *, timeout: float = 600.0) -> bytes:
+    """Run ``cmd`` and return raw stdout (decoded audio, an image). Raises on failure."""
+    try:
+        done = subprocess.run(list(cmd), capture_output=True, timeout=timeout, check=False)
+    except FileNotFoundError as exc:
+        raise KinetixError(f"executable not found: {cmd[0]}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise KinetixError(f"{cmd[0]} timed out after {timeout:.0f}s") from exc
+    if done.returncode != 0:
+        raise KinetixError(f"{Path(cmd[0]).stem} failed: {_last_line(done.stderr)}")
+    return done.stdout
+
+
+@contextmanager
+def stream_stdout(cmd: Sequence[str]) -> Generator[IO[bytes]]:
+    """Yield a child's stdout for incremental reads (raw video frames).
+
+    stderr goes to a temp file, not a pipe: ffmpeg can emit more diagnostics than a pipe
+    buffer holds, and an unread stderr pipe would deadlock the child mid-stream.
+    """
+    with tempfile.TemporaryFile() as errlog:
+        try:
+            child = subprocess.Popen(list(cmd), stdout=subprocess.PIPE, stderr=errlog)
+        except FileNotFoundError as exc:
+            raise KinetixError(f"executable not found: {cmd[0]}") from exc
+        if child.stdout is None:  # cannot happen with stdout=PIPE; narrows the type
+            raise KinetixError(f"{cmd[0]}: no stdout pipe")
+        try:
+            yield child.stdout
+        except BaseException:
+            child.kill()  # the reader gave up; never leave a decoder running behind it
+            child.wait()
+            raise
+        child.stdout.close()
+        if child.wait() != 0:
+            errlog.seek(0)
+            raise KinetixError(f"{Path(cmd[0]).stem} failed: {_last_line(errlog.read())}")

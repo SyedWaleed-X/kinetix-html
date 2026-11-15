@@ -1,0 +1,33 @@
+# Pinned external research repos + model weights. Single source of truth for
+# `kinetix setup-vendor` and `kinetix models`. Bump a pin only with an ADR in DECISIONS.md.
+# SHAs verified against upstream HEAD on 2026-11-15.
+
+[repos.MatAnyone2]
+url = "https://github.com/pq-yang/MatAnyone2"
+sha = "0079197acd6d16a741f71558809c06c586c579e0"
+license = "NTU S-Lab License 1.0 (non-commercial)"
+role = "alpha video matting from a first-frame mask"
+
+[repos.sam3]
+url = "https://github.com/facebookresearch/sam3"
+sha = "eef6839bcfc3458dd52ea80535dc6bd62aea86b1"
+license = "SAM License (weights gated on Hugging Face)"
+role = "text/box -> mask grounding on keyframes (SAM 3.1)"
+
+[repos.SAM2Matting]
+url = "https://github.com/FudanCVL/SAM2Matting"
+sha = "73dd721d77b56749248aefe5e8824d7f61b9d13c"
+license = "CC BY-NC-SA 4.0 (non-commercial)"
+role = "M4 bake-off candidate: tracker+matting for anime / fast motion"
+
+[models.matanyone2]
+file = "matanyone2.pth"
+url = "https://github.com/pq-yang/MatAnyone2/releases/download/v1.0.0/matanyone2.pth"
+sha256 = "5e9821e4087231427376b437c85bb6e072b41e582314f06fd524f75bc4af5914"
+size = 141429115
+
+[models.sam2_1_hiera_base_plus]
+file = "sam2.1_hiera_base_plus.pt"
+url = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt"
+sha256 = "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5"
+size = 323606802

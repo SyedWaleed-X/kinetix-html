@@ -1,0 +1,186 @@
+"""`kinetix` command-line entry point."""
+
+from __future__ import annotations
+
+import inspect
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from kinetix import __version__, doctor, vendor
+from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
+from kinetix.errors import KinetixError
+
+app = typer.Typer(
+    help="KinetixHTML: single-HTML video editor + AI roto + GPU exporter.", no_args_is_help=True
+)
+console = Console()
+
+_STYLE: dict[doctor.Status, tuple[str, str]] = {
+    "ok": ("OK", "green"),
+    "warn": ("WARN", "yellow"),
+    "fail": ("FAIL", "bold red"),
+    "off": ("off", "dim"),
+}
+_TIER_NOTE: dict[doctor.Tier, str] = {
+    "core": "editor + analyzer + ffmpeg (required)",
+    "export": "headless Chromium WebGL2/WebCodecs render",
+    "gpu": "NVIDIA acceleration (optional)",
+    "roto": "AI matting / tracking / depth (optional: --extra roto)",
+    "audio": "beats + transcription (optional: --extra audio)",
+}
+
+
+@app.command()
+def version() -> None:
+    """Print the KinetixHTML version."""
+    console.print(__version__)
+
+
+@app.command("doctor")
+def doctor_cmd(
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    quick: Annotated[bool, typer.Option("--quick", help="Skip browser launch + torch.")] = False,
+) -> None:
+    """Show what this machine supports and the exact 1-line fix for anything missing."""
+    checks = doctor.run_checks(quick=quick)
+    if as_json:
+        typer.echo(json.dumps(doctor.to_json(checks), indent=2))
+        raise typer.Exit(doctor.exit_code(checks))
+
+    table = Table(title=f"kinetix doctor  (v{__version__})", title_justify="left", expand=False)
+    for column in ("tier", "check", "status", "detail"):
+        table.add_column(column, overflow="fold")
+    for check in checks:
+        text, style = _STYLE[check.status]
+        table.add_row(check.tier, check.name, f"[{style}]{text}[/]", check.detail)
+    console.print(table)
+
+    console.print("[bold]Tiers[/]")
+    for tier, status in doctor.tier_status(checks).items():
+        text, style = _STYLE[status]
+        console.print(f"  [{style}]{text:>4}[/]  {tier:<7} {_TIER_NOTE[tier]}")
+
+    fixes = list(dict.fromkeys(c.fix for c in checks if c.fix and c.status != "ok"))
+    if fixes:
+        console.print("[bold]Fix / enable[/]")
+        for fix in fixes:
+            console.print(f"  $ {fix}", markup=False, highlight=False)
+    raise typer.Exit(doctor.exit_code(checks))
+
+
+@app.command("setup-vendor")
+def setup_vendor(
+    only: Annotated[str | None, typer.Option(help="Sync just this repo name.")] = None,
+) -> None:
+    """Clone every vendor/ repo at its exact pinned commit (idempotent)."""
+    repos = [r for r in vendor.load_manifest().repos if only in (None, r.name)]
+    if not repos:
+        console.print(f"[red]no repo named {only!r} in vendor.toml[/]")
+        raise typer.Exit(2)
+    failed = False
+    for repo in repos:
+        try:
+            outcome = vendor.sync_repo(repo)
+        except vendor.VendorError as exc:
+            failed = True
+            console.print(f"[red]FAIL[/] {repo.name}: {exc}", highlight=False)
+        else:
+            console.print(
+                f"[green]OK[/]   {repo.name} @ {repo.sha[:10]} ({outcome})", highlight=False
+            )
+    raise typer.Exit(1 if failed else 0)
+
+
+@app.command()
+def models(
+    source: Annotated[
+        Path | None,
+        typer.Option("--from", help="Folder that may already hold the weights (hard-linked)."),
+    ] = None,
+    download: Annotated[bool, typer.Option(help="Download anything not found locally.")] = False,
+) -> None:
+    """Place sha256-verified model weights in models/ without re-downloading what you have."""
+    failed = False
+    for model in vendor.load_manifest().models:
+        try:
+            outcome = vendor.fetch_model(model, source_dir=source, download=download)
+        except (vendor.VendorError, OSError) as exc:
+            failed = True
+            console.print(f"[red]FAIL[/] {model.file}: {exc}", highlight=False)
+        else:
+            console.print(f"[green]OK[/]   {model.file} ({outcome})", highlight=False)
+    raise typer.Exit(1 if failed else 0)
+
+
+# --- capabilities: commands generated from the registry, never written by hand ----------
+
+
+def _print_human(result: dict[str, object]) -> None:
+    for key, value in result.items():
+        if isinstance(value, list):
+            preview = ", ".join(str(item) for item in value[:8]) if value[:1] != [{}] else ""
+            scalar_list = all(not isinstance(item, dict | list) for item in value)
+            shown = f"{len(value)} [{preview}{', ...' if len(value) > 8 else ''}]"
+            console.print(
+                f"{key}: {shown if scalar_list else f'{len(value)} items'}", highlight=False
+            )
+        elif isinstance(value, dict):
+            console.print(f"{key}: {json.dumps(value)}", highlight=False, soft_wrap=True)
+        else:
+            console.print(f"{key}: {value}", highlight=False, soft_wrap=True)
+
+
+def _capability_command(capability: Capability) -> Callable[..., None]:
+    """Build a Typer command whose parameters mirror the capability function's signature."""
+
+    def command(**arguments: object) -> None:
+        as_json = bool(arguments.pop("as_json"))
+        try:
+            result = call(capability, **arguments)
+        except KinetixError as exc:
+            if as_json:
+                typer.echo(json.dumps({"error": str(exc), "fix": exc.fix}))
+            else:
+                console.print(f"[red]error:[/] {exc}", highlight=False)
+                if exc.fix:
+                    console.print(f"  fix: {exc.fix}", highlight=False, markup=False)
+            raise typer.Exit(1) from exc
+        if as_json:
+            typer.echo(json.dumps(result))
+        else:
+            _print_human(result)
+
+    json_flag = inspect.Parameter(
+        "as_json",
+        inspect.Parameter.KEYWORD_ONLY,
+        default=False,
+        annotation=Annotated[bool, typer.Option("--json", help="Stable JSON on stdout.")],
+    )
+    mirror_signature(command, capability, extra=[json_flag])
+    return command
+
+
+for _capability in CAPABILITIES:
+    app.command(_capability.cli_name)(_capability_command(_capability))
+
+
+@app.command()
+def mcp(
+    http: Annotated[bool, typer.Option("--http", help="Serve Streamable HTTP, not stdio.")] = False,
+    host: Annotated[str, typer.Option(help="Bind address for --http.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port for --http.")] = 8765,
+) -> None:
+    """Serve every capability as MCP tools so an AI agent can drive the editor."""
+    from kinetix import mcp_server  # imported late: keeps `kinetix doctor` start-up instant
+
+    mcp_server.serve(http=http, host=host, port=port)
+
+
+if __name__ == "__main__":
+    app()

@@ -1,0 +1,158 @@
+"""Tiny loopback HTTP server for edit.html, proxies and the export harness.
+
+Why not file://: WebCodecs, SharedArrayBuffer and fetch() of sibling assets all need a
+secure context. http://127.0.0.1 is one; file:// is not reliable. The server binds to
+loopback only, serves byte ranges (video seeking) and sends COOP/COEP so pages are
+cross-origin isolated.
+"""
+
+from __future__ import annotations
+
+import mimetypes
+import re
+import threading
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import cast
+from urllib.parse import unquote, urlsplit
+
+LOOPBACK = "127.0.0.1"
+_RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
+_CHUNK = 1 << 16
+
+Route = tuple[bytes, str]  # (body, content-type)
+
+
+def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """Resolve a single `Range: bytes=a-b` header to an inclusive (start, end), or None."""
+    match = _RANGE.match(header.strip()) if header else None
+    if not match or size == 0:
+        return None
+    first, last = match.groups()
+    if not first and not last:
+        return None
+    if not first:  # suffix form: last N bytes
+        start, end = max(size - int(last), 0), size - 1
+    else:
+        start, end = int(first), min(int(last), size - 1) if last else size - 1
+    return (start, end) if start <= end < size else None
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, routes: Mapping[str, Route], root: Path | None) -> None:
+        super().__init__((LOOPBACK, 0), _Handler)
+        self.routes = dict(routes)
+        self.root = root.resolve() if root else None
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: object) -> None:
+        return  # quiet by design; failures surface as HTTP status codes to the caller
+
+    @property
+    def _app(self) -> _Server:
+        return cast(_Server, self.server)
+
+    def do_GET(self) -> None:
+        self._respond(send_body=True)
+
+    def do_HEAD(self) -> None:
+        self._respond(send_body=False)
+
+    def _head(self, status: HTTPStatus, ctype: str, length: int, extra: Mapping[str, str]) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        for key, value in extra.items():
+            self.send_header(key, value)
+        self.end_headers()
+
+    def _file_for(self, url_path: str) -> Path | None:
+        root = self._app.root
+        if root is None:
+            return None
+        target = (root / url_path.lstrip("/")).resolve()
+        inside = target == root or root in target.parents  # blocks ../ traversal
+        return target if inside and target.is_file() else None
+
+    def _respond(self, *, send_body: bool) -> None:
+        url_path = unquote(urlsplit(self.path).path)
+        route = self._app.routes.get(url_path)
+        if route is not None:
+            body, ctype = route
+            self._head(HTTPStatus.OK, ctype, len(body), {})
+            if send_body:
+                self.wfile.write(body)
+            return
+        file = self._file_for(url_path)
+        if file is None:
+            body = b"not found"
+            self._head(HTTPStatus.NOT_FOUND, "text/plain", len(body), {})
+            if send_body:
+                self.wfile.write(body)
+            return
+        self._send_file(file, send_body=send_body)
+
+    def _send_file(self, file: Path, *, send_body: bool) -> None:
+        size = file.stat().st_size
+        ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+        span = parse_range(self.headers.get("Range"), size)
+        start, end = span if span else (0, size - 1)
+        length = end - start + 1 if size else 0
+        if span:
+            content_range = {"Content-Range": f"bytes {start}-{end}/{size}"}
+            self._head(HTTPStatus.PARTIAL_CONTENT, ctype, length, content_range)
+        else:
+            self._head(HTTPStatus.OK, ctype, length, {})
+        if not send_body:
+            return
+        with file.open("rb") as handle:
+            handle.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = handle.read(min(_CHUNK, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
+
+@dataclass(frozen=True, slots=True)
+class LocalServer:
+    port: int
+
+    @property
+    def origin(self) -> str:
+        return f"http://{LOOPBACK}:{self.port}"
+
+    def url(self, path: str = "/") -> str:
+        return f"{self.origin}/{path.lstrip('/')}"
+
+
+@contextmanager
+def serve(
+    *, routes: Mapping[str, Route] | None = None, root: Path | None = None
+) -> Generator[LocalServer]:
+    """Serve in-memory ``routes`` and/or files under ``root`` on an ephemeral loopback port."""
+    server = _Server(routes or {}, root)
+    thread = threading.Thread(target=server.serve_forever, name="kinetix-serve", daemon=True)
+    thread.start()
+    try:
+        yield LocalServer(port=server.server_address[1])
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

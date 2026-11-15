@@ -1,0 +1,152 @@
+"""Ears: what happens in the sound. Tempo, beats, onsets, per-frame energy, drops, words.
+
+Everything is reported on the video's frame grid (integer frames), because that is the
+unit the timeline cuts in. Needs the optional `audio` tier; callers check `available()`.
+"""
+
+from __future__ import annotations
+
+import gc
+import importlib
+import importlib.util
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from kinetix.errors import KinetixError
+from kinetix.media import FFMPEG_FIX
+from kinetix.peaks import spaced_top
+from kinetix.proc import require, run_bytes
+
+AUDIO_FIX = "uv sync --extra audio"
+SAMPLE_RATE = 22050  # librosa's native analysis rate; beat tracking gains nothing above it
+DROP_WINDOW_S = 0.5  # energy is compared across windows this long either side of a frame
+DROP_MIN_RISE = 0.2  # of full-scale energy; smaller rises are phrasing, not a drop
+DROP_SPACING_S = 1.0
+MAX_DROPS = 16
+# Tried in order. CTranslate2 needs its own CUDA runtime DLLs, which a torch install does
+# not guarantee, so GPU failure is an expected, reported fallback rather than an error.
+WHISPER_DEVICES: tuple[tuple[str, str], ...] = (("cuda", "float16"), ("cpu", "int8"))
+
+Samples = npt.NDArray[np.float32]
+
+
+@dataclass(frozen=True, slots=True)
+class Ears:
+    tempo_bpm: float
+    beat_frames: list[int]
+    onset_frames: list[int]
+    drop_frames: list[int]  # frames where energy jumps: where the big hits belong
+    energy: list[float]  # per video frame, RMS normalised to 0..1
+
+
+@dataclass(frozen=True, slots=True)
+class Word:
+    start_frame: int
+    end_frame: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Transcript:
+    words: list[Word]
+    language: str
+    device: str
+    note: str  # why a device fallback happened; empty when the first choice worked
+
+
+def available() -> bool:
+    return importlib.util.find_spec("librosa") is not None
+
+
+def decode_mono(src: Path) -> Samples:
+    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn", "-ac", "1"]
+    raw = run_bytes([*cmd, "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"])
+    return np.frombuffer(raw, dtype=np.float32)
+
+
+def frame_energy(samples: Samples, fps: Fraction, frames: int) -> npt.NDArray[np.float64]:
+    """RMS per video frame, normalised to 0..1.
+
+    Samples-per-frame is not an integer (22050 / 23.976), so frame edges are computed
+    exactly and each frame's sum comes from one prefix-sum subtraction: O(n), no drift.
+    """
+    prefix = np.concatenate(([0.0], np.cumsum(samples.astype(np.float64) ** 2)))
+    edges = np.minimum(np.rint(np.arange(frames + 1) * SAMPLE_RATE / float(fps)), samples.size)
+    edges = edges.astype(np.int64)
+    counts = np.maximum(edges[1:] - edges[:-1], 1)
+    rms = np.sqrt((prefix[edges[1:]] - prefix[edges[:-1]]) / counts)
+    peak = float(rms.max()) if rms.size else 0.0
+    return rms / peak if peak > 0 else rms
+
+
+def find_drops(energy: npt.NDArray[np.float64], fps: Fraction) -> list[int]:
+    """Frames where average energy after is much higher than before: the 'drop'."""
+    window = max(1, round(fps * DROP_WINDOW_S))
+    if energy.size < 2 * window + 1:
+        return []
+    prefix = np.concatenate(([0.0], np.cumsum(energy)))
+    centre = np.arange(window, energy.size - window)
+    after = (prefix[centre + window] - prefix[centre]) / window
+    before = (prefix[centre] - prefix[centre - window]) / window
+    rise = after - before
+    candidates = [int(centre[i]) for i in np.flatnonzero(rise > DROP_MIN_RISE)]
+    spacing = max(1, round(fps * DROP_SPACING_S))
+    return spaced_top(
+        candidates, lambda f: float(rise[f - window]), spacing=spacing, limit=MAX_DROPS
+    )
+
+
+def _to_frames(times_s: npt.ArrayLike, fps: Fraction, frames: int) -> list[int]:
+    indices = np.rint(np.asarray(times_s, dtype=np.float64) * float(fps)).astype(np.int64)
+    return sorted({int(i) for i in indices if 0 <= i < frames})
+
+
+def listen(src: Path, fps: Fraction, frames: int) -> Ears:
+    """Beat/onset/energy analysis of ``src`` on the video frame grid."""
+    if not available():
+        raise KinetixError("audio tier is not installed", fix=AUDIO_FIX)
+    librosa: Any = importlib.import_module("librosa")
+    samples = decode_mono(src)
+    if samples.size == 0:
+        raise KinetixError(f"{src.name}: audio stream decoded to zero samples")
+    tempo, beats = librosa.beat.beat_track(y=samples, sr=SAMPLE_RATE, units="time")
+    onsets = librosa.onset.onset_detect(y=samples, sr=SAMPLE_RATE, units="time")
+    energy = frame_energy(samples, fps, frames)
+    return Ears(
+        tempo_bpm=round(float(np.atleast_1d(tempo)[0]), 2),
+        beat_frames=_to_frames(beats, fps, frames),
+        onset_frames=_to_frames(onsets, fps, frames),
+        drop_frames=find_drops(energy, fps),
+        energy=[round(float(value), 4) for value in energy],
+    )
+
+
+def transcribe(src: Path, fps: Fraction, *, model_name: str = "small") -> Transcript:
+    """Word-level transcript on the frame grid. The model is unloaded before returning."""
+    if importlib.util.find_spec("faster_whisper") is None:
+        raise KinetixError("audio tier is not installed", fix=AUDIO_FIX)
+    whisper: Any = importlib.import_module("faster_whisper")
+    samples = decode_mono(src)
+    failures: list[str] = []
+    for device, compute_type in WHISPER_DEVICES:
+        try:
+            model = whisper.WhisperModel(model_name, device=device, compute_type=compute_type)
+            segments, info = model.transcribe(samples, word_timestamps=True, vad_filter=True)
+            words = [
+                Word(round(word.start * fps), round(word.end * fps), str(word.word).strip())
+                for segment in segments  # a lazy generator: decoding happens in this loop
+                for word in segment.words or []
+            ]
+        except (RuntimeError, ValueError, OSError) as exc:
+            failures.append(f"{device}: {str(exc).splitlines()[0][:120]}")
+            continue
+        del model
+        gc.collect()
+        return Transcript(words, str(info.language), device, "; ".join(failures))
+    raise KinetixError(f"whisper failed on every device: {'; '.join(failures)}", fix=AUDIO_FIX)
