@@ -155,12 +155,11 @@ def parse(raw: object) -> Timeline:
         isinstance(fps, list) and len(fps) == 2 and all(isinstance(n, int) and n > 0 for n in fps)
     ):
         raise _fail("fps", "must be [numerator, denominator], e.g. [60, 1] or [24000, 1001]")
-    even = (
+    if not (
         isinstance(size, list)
         and len(size) == 2
         and all(isinstance(n, int) and n > 0 and n % 2 == 0 for n in size)
-    )
-    if not even:
+    ):
         raise _fail("size", "must be [width, height], both even (H.264 4:2:0)")
     if not isinstance(frames, int) or frames <= 0:
         raise _fail("durationFrames", "must be a positive integer")
@@ -172,7 +171,6 @@ def parse(raw: object) -> Timeline:
     ids = [layer.id for layer in layers]
     if len(set(ids)) != len(ids):
         raise _fail("layers", "layer ids must be unique")
-    assert isinstance(size, list)  # narrowed by `even` above
     return Timeline(Fraction(fps[0], fps[1]), size[0], size[1], frames, layers, raw)
 
 

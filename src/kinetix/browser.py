@@ -137,6 +137,11 @@ def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page,
     from playwright.sync_api import sync_playwright
 
     failures: list[str] = []
+    page_errors: list[object] = []
+
+    def record_error(error: object) -> None:  # Playwright cannot wrap a bare list.append
+        page_errors.append(error)
+
     with sync_playwright() as pw:
         for channel in CHANNELS:
             label = channel or "chromium"
@@ -147,8 +152,7 @@ def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page,
                 continue
             try:
                 page = browser.new_page(viewport={"width": width, "height": height})
-                page_errors: list[str] = []
-                page.on("pageerror", lambda error: page_errors.append(str(error)))
+                page.on("pageerror", record_error)
                 page.goto(url)
                 if page_errors:
                     raise KinetixError(f"edit.html failed to start: {page_errors[0]}")

@@ -113,7 +113,9 @@ def test_seek_frame_is_deterministic(tmp_path: Path) -> None:
     (tmp_path / "edit.html").write_text(edit.build(timeline.parse(make_timeline())), "utf-8")
     script = """async () => {
       const k = window.__kinetix; const hashes = [];
-      for (const f of [40, 10, 40, 149, 40]) { await k.seekFrame(f); hashes.push(await k.frameHash()); }
+      for (const f of [40, 10, 40, 149, 40]) {
+        await k.seekFrame(f); hashes.push(await k.frameHash());
+      }
       return hashes;
     }"""
     with (

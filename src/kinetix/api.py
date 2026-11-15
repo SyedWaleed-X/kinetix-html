@@ -16,8 +16,8 @@ from typing import Any
 
 from kinetix import cache, ears, edit, eyes, media
 from kinetix import export as export_pass
-from kinetix import timeline as timeline_model
 from kinetix import proxy as proxy_pass
+from kinetix import timeline as timeline_model
 from kinetix.errors import KinetixError
 from kinetix.export import Export
 from kinetix.eyes import Shot
