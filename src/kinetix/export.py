@@ -16,7 +16,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from kinetix import cache, edit
+from kinetix import assets, cache, edit
+from kinetix.assets import VideoAsset
 from kinetix.browser import chromium_page
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
@@ -43,29 +44,35 @@ class Export:
     seconds: float
 
 
-def plan_segments(timeline: Timeline, bitrate: int) -> list[tuple[int, int, Path]]:
+def plan_segments(
+    timeline: Timeline, bitrate: int, asset_keys: dict[str, str] | None = None
+) -> list[tuple[int, int, Path]]:
     """(start, end, cache path) for every segment, keyed by what determines its pixels."""
     length = max(1, round(timeline.fps * SEGMENT_SECONDS))
     engine = edit.engine_hash()
     plan: list[tuple[int, int, Path]] = []
     for start in range(0, timeline.frames, length):
         end = min(start + length, timeline.frames)
-        key = cache.key_of("segment", engine, bitrate, segment_state(timeline, start, end))
+        state = segment_state(timeline, start, end, asset_keys or {})
+        key = cache.key_of("segment", engine, bitrate, state)
         plan.append((start, end, cache.entry("segments", key, ".h264")))
     return plan
 
 
 def _render(
-    timeline: Timeline, missing: list[tuple[int, int, Path]], bitrate: int
+    timeline: Timeline,
+    resolved: dict[str, VideoAsset],
+    missing: list[tuple[int, int, Path]],
+    bitrate: int,
 ) -> tuple[str, str, float]:
     """Render ``missing`` segments into the cache. Returns (encoder mode, browser, fps)."""
     sink = cache.folder("segments")
     page_dir = cache.folder("edits") / cache.key_of("edit", edit.engine_hash(), timeline.raw)
     page_dir.mkdir(exist_ok=True)
-    (page_dir / "edit.html").write_text(edit.build(timeline), encoding="utf-8")
+    (page_dir / "edit.html").write_text(edit.build(timeline, resolved), encoding="utf-8")
     jobs = [{"start": start, "end": end, "name": path.name} for start, end, path in missing]
     with (
-        serve(root=page_dir, sink=sink) as server,
+        serve(root=page_dir, sink=sink, mounts=assets.mounts()) as server,
         chromium_page(server.url("edit.html"), width=timeline.width, height=timeline.height) as (
             page,
             browser,
@@ -119,11 +126,12 @@ def _count_frames(path: Path) -> int:
 def export(timeline: Timeline, out: Path, *, bitrate: int = 12_000_000) -> Export:
     """Export ``timeline`` to ``out`` (.mp4), re-rendering only dirty segments."""
     started = time.perf_counter()
-    plan = plan_segments(timeline, bitrate)
+    resolved = assets.resolve(timeline)
+    plan = plan_segments(timeline, bitrate, assets.keys(resolved))
     missing = [item for item in plan if not item[2].is_file()]
     encoder, browser, render_fps = "cached", "none", 0.0
     if missing:
-        encoder, browser, render_fps = _render(timeline, missing, bitrate)
+        encoder, browser, render_fps = _render(timeline, resolved, missing, bitrate)
     _splice(timeline, plan, out)
     written = _count_frames(out)
     if written != timeline.frames:

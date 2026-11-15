@@ -19,13 +19,15 @@ VERSION = 1
 EASINGS = frozenset(
     {"linear", "inCubic", "outCubic", "inOutCubic", "inQuint", "outQuint", "outExpo", "outBack"}
 )
-TOP_KEYS = frozenset({"version", "fps", "size", "durationFrames", "background", "layers"})
+TOP_KEYS = frozenset({"version", "fps", "size", "durationFrames", "background", "assets", "layers"})
 ANIMATABLE = ("opacity", "position", "scale", "rotation")
 COMMON_KEYS = frozenset({"id", "type", "in", "out", "size", *ANIMATABLE})
 TYPE_KEYS: dict[str, frozenset[str]] = {
     "solid": frozenset({"color"}),
     "shader": frozenset({"shader", "params"}),
+    "video": frozenset({"asset", "srcIn", "fit"}),
 }
+FITS = frozenset({"cover", "contain", "stretch"})
 SHADER_DIR = Path(__file__).parent / "engine" / "shaders"
 
 Json = dict[str, Any]
@@ -47,6 +49,7 @@ class Timeline:
     height: int
     frames: int
     layers: tuple[Layer, ...]  # bottom -> top
+    assets: dict[str, Path]  # asset id -> absolute source file
     raw: Json
 
 
@@ -103,7 +106,13 @@ def _check_animatable(value: object, where: str) -> None:
         previous = frame
 
 
-def _layer(raw: object, index: int, frames: int, shaders: dict[str, tuple[str, ...]]) -> Layer:
+def _layer(
+    raw: object,
+    index: int,
+    frames: int,
+    shaders: dict[str, tuple[str, ...]],
+    assets: set[str],
+) -> Layer:
     where = f"layers[{index}]"
     if not isinstance(raw, dict):
         raise _fail(where, "must be an object")
@@ -137,11 +146,38 @@ def _layer(raw: object, index: int, frames: int, shaders: dict[str, tuple[str, .
             raise _fail(where, f"`params` may only set {list(shaders[name])}")
         for param, value in params.items():
             _check_animatable(value, f"{where}.params.{param}")
+    if kind == "video":
+        asset = raw.get("asset")
+        if asset not in assets:
+            raise _fail(where, f"unknown asset {asset!r}", f"declared assets: {sorted(assets)}")
+        src_in = raw.get("srcIn", 0)
+        if not isinstance(src_in, int) or isinstance(src_in, bool) or src_in < 0:
+            raise _fail(where, "`srcIn` must be a source frame index >= 0")
+        fit = raw.get("fit", "cover")
+        if fit not in FITS:
+            raise _fail(where, f"unknown fit {fit!r}", f"use one of {sorted(FITS)}")
     return Layer(layer_id, kind, start, end, raw)
 
 
-def parse(raw: object) -> Timeline:
-    """Validate timeline JSON data and return the typed view."""
+def _assets(raw: object, base: Path) -> dict[str, Path]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise _fail("assets", "must be an object: id -> {kind, src}")
+    found: dict[str, Path] = {}
+    for asset_id, spec in raw.items():
+        where = f"assets.{asset_id}"
+        if not isinstance(spec, dict) or set(spec) != {"kind", "src"} or spec["kind"] != "video":
+            raise _fail(where, 'must be {"kind": "video", "src": "<path>"}')
+        if not isinstance(spec["src"], str):
+            raise _fail(where, "`src` must be a path string")
+        # Relative paths are relative to the timeline file, so a project folder can move.
+        found[str(asset_id)] = (base / spec["src"]).resolve()
+    return found
+
+
+def parse(raw: object, base: Path | None = None) -> Timeline:
+    """Validate timeline JSON data. ``base`` resolves relative asset paths (default: cwd)."""
     if not isinstance(raw, dict):
         raise _fail("root", "must be a JSON object")
     if set(raw) - TOP_KEYS:
@@ -167,11 +203,14 @@ def parse(raw: object) -> Timeline:
     if not isinstance(layers_raw, list):
         raise _fail("layers", "must be a list (bottom layer first)")
     shaders = shader_uniforms()
-    layers = tuple(_layer(item, i, frames, shaders) for i, item in enumerate(layers_raw))
+    assets = _assets(raw.get("assets"), base or Path.cwd())
+    layers = tuple(
+        _layer(item, i, frames, shaders, set(assets)) for i, item in enumerate(layers_raw)
+    )
     ids = [layer.id for layer in layers]
     if len(set(ids)) != len(ids):
         raise _fail("layers", "layer ids must be unique")
-    return Timeline(Fraction(fps[0], fps[1]), size[0], size[1], frames, layers, raw)
+    return Timeline(Fraction(fps[0], fps[1]), size[0], size[1], frames, layers, assets, raw)
 
 
 def load(path: Path) -> Timeline:
@@ -181,7 +220,7 @@ def load(path: Path) -> Timeline:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise KinetixError(f"{path.name} is not valid JSON: {exc}") from exc
-    return parse(raw)
+    return parse(raw, path.resolve().parent)
 
 
 # --- dirty-segment support ---------------------------------------------------------------
@@ -203,8 +242,12 @@ def _bracketing(value: object, start: int, end: int) -> object:
     return value[first : last + 1]
 
 
-def segment_state(timeline: Timeline, start: int, end: int) -> Json:
-    """Everything in the timeline that determines the pixels of frames start..end-1."""
+def segment_state(timeline: Timeline, start: int, end: int, asset_keys: dict[str, str]) -> Json:
+    """Everything that determines the pixels of frames start..end-1.
+
+    ``asset_keys`` maps asset id -> content key of its proxy, so replacing footage dirties
+    exactly the segments that show it.
+    """
     layers: list[Json] = []
     for layer in timeline.layers:
         if layer.start >= end or layer.end <= start:
@@ -214,6 +257,8 @@ def segment_state(timeline: Timeline, start: int, end: int) -> Json:
             state["params"] = {
                 k: _bracketing(v, start, end) for k, v in layer.raw["params"].items()
             }
+        if layer.type == "video":
+            state["asset_key"] = asset_keys[layer.raw["asset"]]
         layers.append(state)
     globals_ = {key: timeline.raw.get(key) for key in ("fps", "size", "background")}
     return {"range": [start, end], "globals": globals_, "layers": layers}

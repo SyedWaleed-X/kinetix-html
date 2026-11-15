@@ -16,7 +16,9 @@ Every capability is the same function behind two doors; outputs are identical JS
 | All-intra scrub proxy | `kinetix preview-proxy <src> --json` | `preview_proxy` | M1 |
 | Cuts, motion, flow, beats, words | `kinetix analyze <src> --json` | `analyze` | M1 |
 | Look at one frame (PNG path) | `kinetix inspect-frame <src> <frame> --json` | `inspect_frame` | M1 |
-| Roto / depth / export / re-edit | `rotoscope`, `depth`, `export`, `segment-reedit` | same | M3–M4 |
+| Timeline -> edit.html (engine + player) | `kinetix build-edit <timeline.json> --json` | `build_edit` | M2 |
+| Render to MP4, dirty segments only | `kinetix export <timeline.json> --json` | `export` | M3 |
+| Roto / depth | `rotoscope`, `depth` | same | M4 |
 
 MCP: `uv run kinetix mcp` (stdio) or `uv run kinetix mcp --http --port 8765` (Streamable HTTP).
 Results are cached by content hash: calling twice is free, so call instead of guessing.
@@ -27,7 +29,9 @@ Results are cached by content hash: calling twice is free, so call instead of gu
 2. Pick a **spine**: the audio. Mark drops (energy jumps), calm bars, and the final hit.
 3. Place cuts on beats; place the strongest `impacts` on the drops. Calm shots get calm bars.
 4. `inspect_frame` the frames you cut on. If you have not looked, you are guessing.
-5. Write the TIMELINE as data. Preview. Run `kinetix lint-edit` (M2). Export.
+5. Write the TIMELINE as data (schema: `ARCHITECTURE.md`; examples: `examples/*.json`).
+   `export` it, then `inspect_frame` the MP4 at your cut frames. Re-export after each
+   change: only the segments you touched re-render. (`kinetix lint-edit` arrives in M2.)
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion

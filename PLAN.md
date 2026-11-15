@@ -22,26 +22,32 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
 - [x] Capability registry -> generated CLI (`--json`) + MCP server (stdio + Streamable HTTP)
 - [x] `SKILL.md` skeleton with concrete taste bans
 
-## M2 — Single-HTML AE-grade WebGL2 Shader Engine + Live Player
-- [ ] `TIMELINE` schema v1 (see ARCHITECTURE) + validation in Python; layers-at-frame via
-      sorted starts + bisect (interval query), never a per-frame scan
-- [ ] `kinetix lint-edit`: taste linter over TIMELINE + analysis (off-beat cuts, uniform easing,
-      opacity-only entrances, banned palettes, equal shot runs) — ADR-015
-- [ ] New capabilities `build_edit`, `lint_edit` registered once => CLI + MCP for free
-- [ ] WebGL2 compositor: layers, transforms, blend modes, keyframes + easing, track mattes
-- [ ] Frame-exact video layers via WebCodecs `VideoDecoder` over the all-intra proxy
-- [ ] Shader pack v1: glow, chromatic split, directional blur, shake, speed-ramp, impact frame
-- [ ] Live player: scrubber, play/pause, frame-step, layer list — all inside `edit.html`
-- Exit proof: `seekFrame(f)` twice -> identical pixel hash; 1080p60 preview holds 60 fps
+## M2 — Single-HTML AE-grade WebGL2 Shader Engine + Live Player  (in progress)
+- [x] `TIMELINE` v1 + strict validation (unknown keys are errors); active-layer set cached per
+      change-point span in the engine, never a per-frame scan
+- [x] Engine: solid / shader / video layers, transform + opacity keyframes, 8 easings,
+      premultiplied compositing; pure `seekFrame(f)`, `frameHash()`
+- [x] Frame-exact video layers: Range-fetched all-intra Annex B + `VideoDecoder`, rational
+      frame-rate mapping, cover/contain/stretch (spiked first: `bench/bench_video.py`)
+- [x] Live player in `edit.html`: scrubber, play/pause, frame-step (`kinetix preview`)
+- [x] Capability `build_edit` (CLI + MCP)
+- [ ] `kinetix lint-edit` taste linter (ADR-015) as capability `lint_edit`
+- [ ] Text layers (canvas-rasterised glyph texture), blend modes, track mattes
+- [ ] Effects as post passes (framebuffer ping-pong): directional blur, glow/halation, grain,
+      chromatic split, shake, impact frame; any uniform bindable to beat/energy curves
+- [ ] Audio in preview (proxy `.m4a` drives the play clock)
+- Exit proof so far: same frame -> identical pixel hash after seeking away (tested)
 
-## M3 — Zero-PNG Exporter + < 1 s Dirty-Segment Cache
-- [ ] Capabilities `export`, `segment_reedit` (registry => CLI + MCP)
-- [ ] Headless Chrome drives `seekFrame` -> WebCodecs -> Mediabunny (ADR-008); benchmark
-      against raw-RGBA -> ffmpeg pipe; keep the faster correct path
-- [ ] Fixed closed-GOP segments hashed by (TIMELINE slice + asset hashes + engine version)
-- [ ] Re-edit: re-render dirty segments only, `ffmpeg -c copy` concat, audio mux
-- Exit proof: preview frame == export frame (SSIM >= 0.99 at sampled frames);
-  one-keyframe change on a 60 s edit re-exports in < 1 s after the dirty segment renders
+## M3 — Zero-PNG Exporter + < 1 s Dirty-Segment Cache  (core done)
+- [x] Capability `export`: headless Chrome `seekFrame` -> WebCodecs H.264 -> Annex B segments
+      (ADR-008/017); a re-edit is the same call
+- [x] Segments keyed by engine + shader hash, bracketing keyframes, asset content keys
+- [x] Splice = byte concat + `ffmpeg -c copy`; frame count verified by ffprobe on every export
+- [x] Measured: unchanged re-export 0.22 s; one-keyframe edit re-renders 1 of 5 segments
+- [ ] Warm browser (kept alive by the MCP server / preview) so a dirty re-edit is < 1 s
+      end to end; today it is ~2.7 s, of which ~2 s is Chrome start-up
+- [ ] Audio mux into the MP4; parallel segment encodes; software path B for no-H.264 browsers
+- [ ] Preview-vs-export pixel comparison (SSIM) at sampled frames
 
 ## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering
 - [ ] Capabilities `rotoscope`, `depth` (registry => CLI + MCP): `--range a:b --prompt box|point|text`

@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from kinetix import assets
+from kinetix.assets import VideoAsset
 from kinetix.timeline import SHADER_DIR, Timeline, shader_uniforms
 
 ENGINE_JS = Path(__file__).parent / "engine" / "engine.js"
@@ -32,6 +34,7 @@ _PAGE = """<!doctype html>
 </div>
 <script>
 const TIMELINE = {timeline};
+const ASSETS = {assets};
 const SHADERS = {shaders};
 </script>
 <script>
@@ -70,10 +73,18 @@ def engine_hash() -> str:
     return digest.hexdigest()
 
 
-def build(timeline: Timeline) -> str:
-    """Return the complete edit.html document for ``timeline``."""
+def build(timeline: Timeline, resolved: dict[str, VideoAsset] | None = None) -> str:
+    """Return the complete edit.html document for ``timeline``.
+
+    Code, shaders and the timeline are inlined. Footage cannot be, so video assets are
+    referenced as `assets/<proxy>` and must be served by `kinetix.serve` with
+    `assets.mounts()` (which `kinetix preview` and the exporter do).
+    """
+    if resolved is None:
+        resolved = assets.resolve(timeline)
     return _PAGE.format(
         timeline=_embed(timeline.raw),
+        assets=_embed(assets.manifest(resolved)),
         shaders=_embed(_shaders()),
         engine=ENGINE_JS.read_text(encoding="utf-8"),
     )

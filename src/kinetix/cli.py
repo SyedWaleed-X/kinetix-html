@@ -188,7 +188,7 @@ def preview(
     import tempfile
     import time
 
-    from kinetix import edit
+    from kinetix import assets, edit
     from kinetix import timeline as timeline_model
     from kinetix.serve import serve
 
@@ -199,7 +199,7 @@ def preview(
         raise typer.Exit(1) from exc
     with tempfile.TemporaryDirectory() as folder:
         (Path(folder) / "edit.html").write_text(edit.build(model), encoding="utf-8")
-        with serve(root=Path(folder)) as server:
+        with serve(root=Path(folder), mounts=assets.mounts()) as server:
             console.print(f"preview: {server.url('edit.html')}", highlight=False)
             console.print("space = play/pause, arrows = step, Ctrl+C = stop", style="dim")
             try:

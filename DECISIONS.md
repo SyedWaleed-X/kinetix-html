@@ -95,3 +95,9 @@ Decision: M2 and M3 are built as one thin end-to-end slice first (TIMELINE -> en
 Why: preview == export and the < 1 s re-edit are invariants; they are only trustworthy if every feature is born inside a pipeline that already tests them.
 Revisit: never; new layer types must land with an export test.
 
+**ADR-019 — Proxy = all-intra Annex B + frame offset index; video layers decode via WebCodecs (measured)**
+Decision: the scrub proxy is a raw `.h264` where every frame is an IDR with its own SPS/PPS, plus `.idx.json` byte offsets and a separate `.m4a`. The page Range-fetches frame bytes and decodes them with `VideoDecoder`, one frame at a time. No MP4, no demuxer library.
+Why: measured on wolf.mp4 before building (`bench/bench_video.py`): 4.5 ms per random frame, 1556 fps in order, 285 fps for decode + 1080p draw + re-encode. Frames must carry their own SPS/PPS: without it a mid-stream frame hangs the hardware decoder.
+Honest note: a plain `<video>` element seeks an all-intra file just as fast (4.0 ms). WebCodecs is chosen for frame-exactness and determinism (an explicit frame index in, that frame out), not for speed.
+Revisit: if 4K sources make per-frame `flush()` the bottleneck, add a lookahead decode queue (the spike's pipelined mode).
+

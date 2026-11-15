@@ -74,6 +74,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S310", "ANN"]
+"bench/**" = ["S311"]  # seeded random picks benchmark frames; nothing cryptographic
 
 [tool.ty.environment]
 python-version = "3.12"

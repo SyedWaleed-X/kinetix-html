@@ -39,11 +39,11 @@ Rule of the diagram: everything left of `edit.html` is slow and cached; everythi
 | `mcp_server` | MCP over stdio / Streamable HTTP, tools built from the registry |
 | `cli` | `kinetix <capability> [--json]`, `doctor`, `setup-vendor`, `models`, `mcp` |
 
-Planned: `timeline` (schema + lint, M2),
+Built since M1: `timeline`, `assets`, `edit`, `export`. Planned:
 `export` (M3), `roto` + `depth` (M4). Engine source lives in `engine/` (JS/GLSL) and is
 inlined into `edit.html` by a Python builder.
 
-## Data contract: TIMELINE (v1 draft — frozen in M2)
+## Data contract: TIMELINE (target shape; what is implemented today is listed below it)
 ```jsonc
 {
   "version": 1,
@@ -65,6 +65,12 @@ inlined into `edit.html` by a Python builder.
   ]
 }
 ```
+Implemented today (`kinetix.timeline`, see `examples/`): top-level `version, fps, size,
+durationFrames, background, assets, layers`; layer types `solid` (`color`), `shader`
+(`shader`, `params`), `video` (`asset`, `srcIn`, `fit`); animatable `opacity, position,
+scale, rotation` + `color` + shader params; `ease` names the move arriving at a keyframe.
+Not yet: text, effects, mattes, `bind` curves.
+
 Contract rules: frame integers only (`in`/`out`/`f`); every animatable value is a constant
 or a keyframe list; `bind` wires a parameter to a cached curve; unknown keys are an error.
 
@@ -81,25 +87,39 @@ Export = a plain loop over `f`. Same function, so they cannot diverge.
 
 ## Asset cache layout (`.kinetix-cache/`, gitignored)
 ```
-proxy/<hash>.mp4        all-intra H.264 scrub proxy (-g 1, CFR)      key = src bytes + proxy params
+proxy/<hash>.h264       all-intra Annex B stream, SPS/PPS per frame  key = src bytes + proxy params
+proxy/<hash>.idx.json   byte offset of every frame (random access)
+proxy/<hash>.m4a        source audio (empty file = none)
 analysis/<hash>.json    cuts, motion, beats, onsets, words          key = src + analyzer version
 inspect/<hash>.png      single frames for agents to look at         key = proxy + frame
 index/sha256.json       (path,size,mtime) -> content hash memo
 roto/<hash>.mp4         alpha matte video (per clip interval)       key = src + range + prompt + model sha
 depth/<hash>.mp4        packed depth video                          key = src + range + model sha
-segments/<hash>.mp4     exported closed-GOP segment                 key = TIMELINE slice + asset hashes + engine version
+segments/<hash>.h264    independent Annex B export segment          key = bracketing keyframes + asset keys + engine/shader hash
+edits/<hash>/edit.html  page used by the exporter
 ```
 A hash hit means skip the work. Nothing in the cache is ever edited in place.
 
-## Export paths
-| Path | Flow | Status |
-|---|---|---|
-| A (primary) | WebGL2 canvas -> `VideoFrame` -> WebCodecs H.264 -> Mediabunny MP4 segment -> ffmpeg `-c copy` concat + audio | M3, ADR-008 |
-| B (fallback) | WebGL2 `readPixels` -> raw RGBA over loopback -> ffmpeg stdin -> probed encoder | M3 benchmark |
-| Concat | all segments share codec params, fixed GOP = segment length, closed GOP => stream-copy join | M3 |
+## Export path (measured: `bench/bench_export.py`, `bench/bench_video.py`)
+```
+plan segments (2 s each) -> cache hit? reuse
+                         -> miss: headless Chrome, per frame: prepare(f) -> render(f)
+                                  -> VideoFrame(canvas) -> VideoEncoder (fresh per segment)
+                                  -> PUT /__sink/<key>.h264
+concatenate segment bytes -> ffmpeg -f h264 -framerate n/d -c copy -> MP4 -> ffprobe frame count
+```
+- Each segment is an independent Annex B stream (own SPS/PPS + IDR), so splicing is a byte
+  concat and a re-edit renders only dirty segments. Nothing is dirty => no browser launch.
+- Numbers on RTX 3060, 1080p: canvas -> hardware H.264 271 fps; with a video layer
+  (decode + draw + encode) 197-285 fps; unchanged re-export 0.2 s.
+- Not built yet: audio mux, warm browser, software fallback when a browser has no H.264 encoder.
 
-Dirty-segment re-edit: diff TIMELINE slices -> re-render changed segment hashes -> concat.
-Neither path writes PNGs.
+## Video layers
+`ASSETS[id] = { url, codec, width, height, fps:[n,d], size, offsets:[...] }` is embedded in
+edit.html. Frame k = bytes `[offsets[k], offsets[k+1])` of the proxy, fetched by HTTP Range
+in 32-frame blocks and decoded one frame at a time (4.5 ms per random frame). Timeline frame
+-> source frame uses integer arithmetic on both rational rates. `kinetix.serve` mounts the
+proxy folder at `/assets/`.
 
 ## Cross-platform fallback matrix
 | Capability | Windows/Linux + NVIDIA | macOS (Apple Silicon) | Any CPU-only box |

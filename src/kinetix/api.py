@@ -22,10 +22,10 @@ from kinetix.errors import KinetixError
 from kinetix.export import Export
 from kinetix.eyes import Shot
 from kinetix.media import FFMPEG_FIX, MediaInfo
-from kinetix.proc import require, run
+from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 
-ANALYZER_VERSION = 1  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 2  # bump when eyes/ears output changes: it is part of the cache key
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,15 +150,16 @@ def inspect_frame(src: str, frame: int, height: int = 720) -> FrameImage:
     out = cache.entry("inspect", cache.key_of("inspect", proxy.path, frame), ".png")
     if not out.is_file():
         ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-        # Seek a quarter-frame BEFORE the target. ffmpeg drops frames with pts < seek time,
-        # so seeking exactly to k/fps can lose frame k to float rounding, and seeking past it
-        # returns k+1. A quarter frame early always leaves frame k as the first one kept.
-        seek_s = max(frame - 0.25, 0.0) * proxy.fps_den / proxy.fps_num
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{seek_s:.6f}"]
+        # Every proxy frame is self-contained, so exactness is free: hand ffmpeg the bytes
+        # of that one frame. No seeking, so no off-by-one from timestamp rounding.
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
+        png = run_bytes(
+            [*cmd, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"],
+            stdin=proxy_pass.frame_bytes(proxy, frame),
+            timeout=60.0,
+        )
         with cache.atomic_output(out) as tmp:
-            result = run([*cmd, "-i", proxy.path, "-frames:v", "1", str(tmp)], timeout=60.0)
-            if not result.ok:
-                raise KinetixError(f"frame extract failed: {result.error_line}")
+            tmp.write_bytes(png)
     return FrameImage(
         path=str(out),
         frame=frame,

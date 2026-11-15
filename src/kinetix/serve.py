@@ -48,11 +48,18 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, routes: Mapping[str, Route], root: Path | None, sink: Path | None) -> None:
+    def __init__(
+        self,
+        routes: Mapping[str, Route],
+        root: Path | None,
+        sink: Path | None,
+        mounts: Mapping[str, Path],
+    ) -> None:
         super().__init__((LOOPBACK, 0), _Handler)
         self.routes = dict(routes)
         self.root = root.resolve() if root else None
         self.sink = sink.resolve() if sink else None
+        self.mounts = {f"/{name.strip('/')}/": folder.resolve() for name, folder in mounts.items()}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -114,10 +121,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _file_for(self, url_path: str) -> Path | None:
-        root = self._app.root
+        root, relative = self._app.root, url_path.lstrip("/")
+        for prefix, folder in self._app.mounts.items():
+            if url_path.startswith(prefix):
+                root, relative = folder, url_path[len(prefix) :]
         if root is None:
             return None
-        target = (root / url_path.lstrip("/")).resolve()
+        target = (root / relative).resolve()
         inside = target == root or root in target.parents  # blocks ../ traversal
         return target if inside and target.is_file() else None
 
@@ -181,12 +191,14 @@ def serve(
     routes: Mapping[str, Route] | None = None,
     root: Path | None = None,
     sink: Path | None = None,
+    mounts: Mapping[str, Path] | None = None,
 ) -> Generator[LocalServer]:
     """Serve ``routes`` and/or files under ``root`` on an ephemeral loopback port.
 
     ``sink``: directory that receives `PUT /__sink/<name>` uploads (must already exist).
+    ``mounts``: URL prefix -> directory, e.g. {"assets": proxy_dir} serves /assets/<file>.
     """
-    server = _Server(routes or {}, root, sink)
+    server = _Server(routes or {}, root, sink, mounts or {})
     thread = threading.Thread(target=server.serve_forever, name="kinetix-serve", daemon=True)
     thread.start()
     try:

@@ -13,8 +13,8 @@ Make the best decisions that will elevate all three: the user experience (UX), d
 - Gate: `uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest`
 
 ## One capability, three doors (humans + agents are both first-class)
-- Every capability (`probe`, `preview_proxy`, `analyze`, `inspect_frame`, `rotoscope`, `depth`,
-  `export`, `segment_reedit`) is ONE pure typed function in `kinetix.api`, registered once in
+- Every capability (`probe`, `preview_proxy`, `analyze`, `inspect_frame`, `build_edit`, `export`
+  — which re-renders only dirty segments — then `rotoscope`, `depth`) is ONE pure typed function in `kinetix.api`, registered once in
   `kinetix.capabilities`. The registry generates both the CLI command (`--json` = stable
   machine output) and the MCP tool (`kinetix mcp`, stdio + Streamable HTTP). Never hand-write
   a CLI-only or MCP-only feature; never let the two outputs differ.
@@ -71,10 +71,12 @@ Make the best decisions that will elevate all three: the user experience (UX), d
 
 ## Verification & search rule
 - Search primary sources before using an unfamiliar or fast-moving API (WebCodecs,
-  Mediabunny, MCP SDK, SAM 3.x, torch wheels). Do not guess signatures.
+  MCP SDK, SAM 3.x, torch wheels). Do not guess signatures.
 - A milestone passes only with `pytest` green + real `ffprobe` evidence + a measured timing.
   Report numbers, not adjectives. Say plainly what was not run or not verified.
 - Speed claims against other tools need our own benchmark on the same clip (M5), not vibes.
+- **Spike before building:** anything performance-critical or architecturally new gets a small
+  measured benchmark on real footage first (`bench/`, `wolf.mp4`). Build only on numbers.
 
 ## Creative license
 - Be ambitious where it is a real visual win: depth-sandwiched type, optical-flow directional

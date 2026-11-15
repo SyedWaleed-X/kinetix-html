@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "fps": [60, 1],
+  "size": [1920, 1080],
+  "durationFrames": 600,
+  "background": [0.02, 0.02, 0.025],
+  "assets": {
+    "wolf": { "kind": "video", "src": "../../wolf.mp4" }
+  },
+  "layers": [
+    {
+      "id": "footage",
+      "type": "video",
+      "asset": "wolf",
+      "in": 0,
+      "out": 600,
+      "fit": "cover",
+      "scale": [
+        { "f": 0, "v": 1.0 },
+        { "f": 44, "v": 1.03, "ease": "linear" },
+        { "f": 48, "v": 1.12, "ease": "outExpo" },
+        { "f": 185, "v": 1.06, "ease": "inOutCubic" },
+        { "f": 189, "v": 1.16, "ease": "outExpo" },
+        { "f": 599, "v": 1.08, "ease": "inOutCubic" }
+      ]
+    },
+    {
+      "id": "rule",
+      "type": "solid",
+      "color": [0.94, 0.91, 0.85, 1],
+      "size": [520, 6],
+      "in": 48,
+      "out": 560,
+      "position": [
+        { "f": 48, "v": [-300, 930] },
+        { "f": 60, "v": [420, 930], "ease": "outExpo" },
+        { "f": 540, "v": [440, 930], "ease": "linear" },
+        { "f": 560, "v": [2300, 930], "ease": "inCubic" }
+      ]
+    }
+  ]
+}

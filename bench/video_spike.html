@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>kinetix video-layer spike</title>
+<canvas id="stage" width="1920" height="1080"></canvas>
+<video id="tag" muted playsinline preload="auto" style="display:none"></video>
+<script>
+// Question this spike answers before any engine code is written:
+// can a video layer be an all-intra Annex B stream + a byte-offset index, fetched by HTTP
+// Range and decoded with WebCodecs, with no demuxer library? And how does that compare to
+// seeking a <video> element (what DOM-based renderers do)?
+const canvas = document.getElementById('stage');
+const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
+const prog = gl.createProgram();
+for (const [type, src] of [
+  [gl.VERTEX_SHADER, `#version 300 es
+    in vec2 p; out vec2 uv; void main(){ uv = vec2(p.x, -p.y) * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`],
+  [gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float; in vec2 uv; uniform sampler2D t; out vec4 o; void main(){ o = texture(t, uv); }`],
+]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s); }
+gl.linkProgram(prog); gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+function drawSource(source) {
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+let index = null; // { codec, positions: [...], size }
+const span = (k) => [index.positions[k], (k + 1 < index.positions.length ? index.positions[k + 1] : index.size) - 1];
+
+async function fetchFrames(first, last) {
+  const [from] = span(first), [, to] = span(last);
+  const response = await fetch('wolf.h264', { headers: { Range: `bytes=${from}-${to}` } });
+  return { bytes: new Uint8Array(await response.arrayBuffer()), base: from };
+}
+
+function makeDecoder(onFrame, hardwareAcceleration) {
+  const decoder = new VideoDecoder({ output: onFrame, error: (e) => { throw e; } });
+  decoder.configure({ codec: index.codec, hardwareAcceleration, optimizeForLatency: true });
+  return decoder;
+}
+const chunkOf = (buffer, k) => {
+  const [from, to] = span(k);
+  return new EncodedVideoChunk({
+    type: 'key', timestamp: k, data: buffer.bytes.subarray(from - buffer.base, to + 1 - buffer.base),
+  });
+};
+
+window.spike = {
+  async init() { index = await (await fetch('wolf.json')).json(); return index.positions.length; },
+
+  // Scrub case: jump to arbitrary frames; each is one Range request + one decode.
+  async randomSeeks({ frames, hardwareAcceleration }) {
+    let pending = null;
+    const decoder = makeDecoder((frame) => pending(frame), hardwareAcceleration);
+    const times = [];
+    for (const k of frames) {
+      const started = performance.now();
+      const buffer = await fetchFrames(k, k);
+      const got = new Promise((resolve) => { pending = resolve; });
+      decoder.decode(chunkOf(buffer, k));
+      await decoder.flush();
+      const frame = await got;
+      drawSource(frame); frame.close(); gl.finish();
+      times.push(performance.now() - started);
+    }
+    decoder.close();
+    times.sort((a, b) => a - b);
+    return { seeks: times.length, medianMs: times[times.length >> 1], p95Ms: times[Math.floor(times.length * 0.95)] };
+  },
+
+  // Export case: frames in order, decode pipelined a few ahead, each drawn at 1080p and
+  // re-encoded: the full loop a video layer adds to an export.
+  async sequential({ loops, hardwareAcceleration, encode }) {
+    const total = index.positions.length;
+    const buffer = await fetchFrames(0, total - 1);
+    const ready = new Map(); const waiting = new Map();
+    const decoder = makeDecoder((frame) => {
+      const k = frame.timestamp;
+      if (waiting.has(k)) { waiting.get(k)(frame); waiting.delete(k); } else ready.set(k, frame);
+    }, hardwareAcceleration);
+    const take = (k) => ready.has(k)
+      ? (() => { const f = ready.get(k); ready.delete(k); return Promise.resolve(f); })()
+      : new Promise((resolve) => waiting.set(k, resolve));
+    let encoder = null, bytes = 0;
+    if (encode) {
+      encoder = new VideoEncoder({ output: (c) => { bytes += c.byteLength; }, error: (e) => { throw e; } });
+      encoder.configure({ codec: 'avc1.64002A', width: 1920, height: 1080, framerate: 60,
+        bitrate: 12e6, hardwareAcceleration: 'prefer-hardware', avc: { format: 'annexb' } });
+    }
+    const LOOKAHEAD = 8;
+    const started = performance.now();
+    let n = 0;
+    for (let loop = 0; loop < loops; loop++) {
+      let fed = 0;
+      for (let k = 0; k < total; k++) {
+        while (fed < total && fed < k + LOOKAHEAD) decoder.decode(chunkOf(buffer, fed++));
+        if (fed === total) decoder.flush();
+        const frame = await take(k);
+        drawSource(frame); frame.close();
+        if (encoder) {
+          const out = new VideoFrame(canvas, { timestamp: Math.round(n * 1e6 / 60) });
+          encoder.encode(out, { keyFrame: n % 120 === 0 }); out.close();
+          if (encoder.encodeQueueSize > 8) await new Promise((r) => encoder.addEventListener('dequeue', r, { once: true }));
+        }
+        n++;
+      }
+      await decoder.flush();
+    }
+    if (encoder) { await encoder.flush(); encoder.close(); }
+    gl.finish();
+    const ms = performance.now() - started;
+    decoder.close();
+    return { frames: n, ms, fps: n / (ms / 1000), encodedBytes: bytes };
+  },
+
+  // The DOM way: seek a <video> element and wait until that frame is presentable.
+  async videoTagSeeks({ frames, fps }) {
+    const video = document.getElementById('tag');
+    video.src = 'wolf.mp4';
+    await new Promise((resolve) => video.addEventListener('loadeddata', resolve, { once: true }));
+    const times = [];
+    for (const k of frames) {
+      const started = performance.now();
+      await new Promise((resolve) => {
+        video.addEventListener('seeked', resolve, { once: true });
+        video.currentTime = (k + 0.5) / fps;
+      });
+      drawSource(video); gl.finish();
+      times.push(performance.now() - started);
+    }
+    times.sort((a, b) => a - b);
+    return { seeks: times.length, medianMs: times[times.length >> 1], p95Ms: times[Math.floor(times.length * 0.95)] };
+  },
+};
+</script>

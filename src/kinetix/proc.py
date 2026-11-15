@@ -83,10 +83,12 @@ def _last_line(raw: bytes) -> str:
     return lines[-1] if lines else "no error output"
 
 
-def run_bytes(cmd: Sequence[str], *, timeout: float = 600.0) -> bytes:
-    """Run ``cmd`` and return raw stdout (decoded audio, an image). Raises on failure."""
+def run_bytes(cmd: Sequence[str], *, stdin: bytes | None = None, timeout: float = 600.0) -> bytes:
+    """Run ``cmd`` (optionally feeding ``stdin``) and return raw stdout. Raises on failure."""
     try:
-        done = subprocess.run(list(cmd), capture_output=True, timeout=timeout, check=False)
+        done = subprocess.run(
+            list(cmd), input=stdin, capture_output=True, timeout=timeout, check=False
+        )
     except FileNotFoundError as exc:
         raise KinetixError(f"executable not found: {cmd[0]}") from exc
     except subprocess.TimeoutExpired as exc:

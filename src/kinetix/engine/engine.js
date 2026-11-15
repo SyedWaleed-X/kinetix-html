@@ -87,6 +87,14 @@
   const FRAGMENT_TAIL = `
     void main() { vec4 c = layer(uv); outColor = vec4(c.rgb * c.a, c.a) * opacity; }`;
   const SOLID = 'uniform vec4 color; vec4 layer(vec2 p) { return color; }';
+  // uvScale > 1 on an axis means the footage is narrower than the layer box there
+  // ("contain"): outside the picture the layer is transparent, not smeared edge pixels.
+  const VIDEO = `uniform sampler2D picture; uniform vec2 uvScale;
+    vec4 layer(vec2 p) {
+      vec2 q = 0.5 + (p - 0.5) * uvScale;
+      if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) return vec4(0.0);
+      return vec4(texture(picture, q).rgb, 1.0);
+    }`;
 
   function compile(body) {
     const program = gl.createProgram();
@@ -103,7 +111,7 @@
     return program;
   }
 
-  const programs = { solid: compile(SOLID) };
+  const programs = { solid: compile(SOLID), video: compile(VIDEO) };
   for (const [name, shader] of Object.entries(SHADERS)) programs[`shader:${name}`] = compile(shader.source);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -112,6 +120,106 @@
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // premultiplied "over"
+
+  // ---- video: any frame is one Range request + one decode ---------------------------
+  // The proxy is an all-intra Annex B stream whose every frame carries its own SPS/PPS,
+  // and ASSETS holds each frame's byte offset. So there is no container to demux and no
+  // GOP to walk: frame k is bytes [offsets[k], offsets[k+1]) handed to a VideoDecoder.
+  // Measured before building (bench/bench_video.py): 4.5 ms per random frame, 1500 fps
+  // in order. That is why decode is simply one-frame-at-a-time with no lookahead queue.
+  const BLOCK_FRAMES = 32; // frames fetched per Range request
+  const MAX_BLOCKS = 6;    // per asset; bounds memory while scrubbing a long clip
+
+  function videoSource(asset) {
+    const blocks = new Map(); // block number -> Promise<{ bytes, base }>, oldest first
+    const end = (k) => (k + 1 < asset.offsets.length ? asset.offsets[k + 1] : asset.size);
+    function block(number) {
+      if (!blocks.has(number)) {
+        const first = number * BLOCK_FRAMES;
+        const last = Math.min(first + BLOCK_FRAMES, asset.offsets.length) - 1;
+        const base = asset.offsets[first];
+        const request = fetch(asset.url, { headers: { Range: `bytes=${base}-${end(last) - 1}` } })
+          .then((response) => {
+            if (!response.ok) throw new Error(`${asset.url}: HTTP ${response.status}`);
+            return response.arrayBuffer();
+          })
+          .then((buffer) => ({ bytes: new Uint8Array(buffer), base }));
+        blocks.set(number, request);
+        if (blocks.size > MAX_BLOCKS) blocks.delete(blocks.keys().next().value);
+      }
+      return blocks.get(number);
+    }
+
+    let deliver = null, failure = null;
+    const decoder = new VideoDecoder({ output: (frame) => deliver(frame), error: (e) => { failure = e; } });
+    decoder.configure({ codec: asset.codec, optimizeForLatency: true });
+    let queue = Promise.resolve(); // the decoder has one output slot: decodes run one by one
+
+    return {
+      // Resolves to the VideoFrame for source frame k. The caller must close() it.
+      frame(k) {
+        const result = queue.then(async () => {
+          const { bytes, base } = await block(Math.floor(k / BLOCK_FRAMES));
+          const data = bytes.subarray(asset.offsets[k] - base, end(k) - base);
+          const got = new Promise((resolve) => { deliver = resolve; });
+          decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: k, data }));
+          await decoder.flush();
+          if (failure) throw failure;
+          return got;
+        });
+        queue = result.catch(() => {}); // one failed frame must not poison later seeks
+        return result;
+      },
+    };
+  }
+
+  const sources = {}; // asset id -> videoSource, created on first use
+  const pictures = new Map(); // layer id -> { texture, shown: source frame in the texture }
+
+  // Which source frame a video layer shows at timeline frame f. Integer arithmetic on the
+  // two rational frame rates, so a 24000/1001 clip on a 60/1 timeline never drifts.
+  function sourceFrame(layer, f) {
+    const asset = ASSETS[layer.asset];
+    const [tn, td] = TIMELINE.fps, [an, ad] = asset.fps;
+    const k = (layer.srcIn || 0) + Math.floor(((f - layer.in) * an * td) / (ad * tn));
+    return Math.min(Math.max(k, 0), asset.offsets.length - 1); // hold the last frame past the end
+  }
+
+  // Everything asynchronous a frame needs happens here, so render() can stay synchronous.
+  async function prepare(f) {
+    for (const layer of activeLayers(f)) {
+      if (layer.type !== 'video') continue;
+      const k = sourceFrame(layer, f);
+      let picture = pictures.get(layer.id);
+      if (!picture) {
+        picture = { texture: gl.createTexture(), shown: -1 };
+        gl.bindTexture(gl.TEXTURE_2D, picture.texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        pictures.set(layer.id, picture);
+      }
+      // A 24 fps clip on a 60 fps timeline shows each source frame 2-3 times: skip the
+      // decode and upload when the texture already holds the frame we need.
+      if (picture.shown === k) continue;
+      sources[layer.asset] ||= videoSource(ASSETS[layer.asset]);
+      const frame = await sources[layer.asset].frame(k);
+      gl.bindTexture(gl.TEXTURE_2D, picture.texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      frame.close();
+      picture.shown = k;
+    }
+  }
+
+  // How much of the layer box the picture covers on each axis, as a UV scale.
+  function fitScale(layer, box) {
+    const asset = ASSETS[layer.asset];
+    const sx = box[0] / asset.width, sy = box[1] / asset.height;
+    const fit = layer.fit || 'cover';
+    if (fit === 'stretch') return [1, 1];
+    const s = fit === 'cover' ? Math.max(sx, sy) : Math.min(sx, sy);
+    return [sx / s, sy / s];
+  }
 
   // Layer space is pixels, origin top-left, y down. Column-major mat3 for GLSL.
   function toClip(position, size, scale, rotationDeg) {
@@ -140,6 +248,10 @@
     gl.uniform1f(at('opacity'), sample(layer.opacity, f, 1));
     gl.uniform2f(at('resolution'), WIDTH, HEIGHT);
     if (layer.type === 'solid') gl.uniform4fv(at('color'), sample(layer.color, f));
+    if (layer.type === 'video') {
+      gl.bindTexture(gl.TEXTURE_2D, pictures.get(layer.id).texture);
+      gl.uniform2fv(at('uvScale'), fitScale(layer, layer.size || [WIDTH, HEIGHT]));
+    }
     if (layer.type === 'shader') {
       for (const name of SHADERS[layer.shader].uniforms) {
         gl.uniform1f(at(name), sample((layer.params || {})[name], f, 0));
@@ -173,6 +285,7 @@
     });
     for (let f = start; f < end; f++) {
       if (failure) throw failure;
+      await prepare(f);
       render(f);
       const frame = new VideoFrame(canvas, { timestamp: Math.round(((f - start) * 1e6) / FPS) });
       encoder.encode(frame, { keyFrame: f === start });
@@ -214,11 +327,14 @@
   let current = 0;
   const kinetix = {
     timeline: TIMELINE,
-    ready: Promise.resolve(), // becomes a real wait once video/font assets exist
+    ready: Promise.resolve(), // video is fetched lazily per frame; nothing to preload yet
     frame: () => current,
+    // Resolves once frame f is fully drawn. Calls must not overlap: await each one.
     async seekFrame(f) {
-      current = Math.max(0, Math.min(TIMELINE.durationFrames - 1, Math.round(f)));
-      render(current);
+      const target = Math.max(0, Math.min(TIMELINE.durationFrames - 1, Math.round(f)));
+      await prepare(target);
+      render(target);
+      current = target;
     },
     renderAtTime: (t) => kinetix.seekFrame(t * FPS),
     frameHash,
@@ -231,10 +347,24 @@
   const readout = document.getElementById('readout');
   const toggle = document.getElementById('toggle');
   scrub.max = TIMELINE.durationFrames - 1;
-  function show(f) {
-    kinetix.seekFrame(f);
-    scrub.value = current;
-    readout.textContent = `${String(current).padStart(5, '0')} / ${TIMELINE.durationFrames - 1}   ${(current / FPS).toFixed(2)}s`;
+  // seekFrame is async once video is involved, and scrubbing asks for frames faster than
+  // they can always be drawn. Latest-wins: while one seek runs, only the most recent
+  // request is remembered, so the picture never lags behind a queue of stale frames.
+  let wanted = 0, drawn = -1, seeking = false;
+  async function show(f) {
+    wanted = Math.max(0, Math.min(TIMELINE.durationFrames - 1, Math.round(f)));
+    if (seeking) return;
+    seeking = true;
+    try {
+      while (drawn !== wanted) {
+        await kinetix.seekFrame(wanted);
+        drawn = current;
+        scrub.value = current;
+        readout.textContent = `${String(current).padStart(5, '0')} / ${TIMELINE.durationFrames - 1}   ${(current / FPS).toFixed(2)}s`;
+      }
+    } finally {
+      seeking = false;
+    }
   }
   let playing = null; // { startedAt, fromFrame } while playing
   function tick(now) {
