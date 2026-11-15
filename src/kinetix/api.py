@@ -14,9 +14,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from kinetix import cache, ears, eyes, media
+from kinetix import cache, ears, edit, eyes, media
+from kinetix import export as export_pass
+from kinetix import timeline as timeline_model
 from kinetix import proxy as proxy_pass
 from kinetix.errors import KinetixError
+from kinetix.export import Export
 from kinetix.eyes import Shot
 from kinetix.media import FFMPEG_FIX, MediaInfo
 from kinetix.proc import require, run
@@ -163,3 +166,47 @@ def inspect_frame(src: str, frame: int, height: int = 720) -> FrameImage:
         width=proxy.width,
         height=proxy.height,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class EditFile:
+    path: str
+    frames: int
+    fps_num: int
+    fps_den: int
+    width: int
+    height: int
+    layers: int
+    preview: str  # the command that serves it; edit.html must not be opened via file://
+
+
+def build_edit(timeline: str, out: str = "") -> EditFile:
+    """Validate a TIMELINE .json and build the single self-contained edit.html (engine + live
+    player). Default output: edit.html next to the timeline.
+    """
+    source = Path(timeline)
+    model = timeline_model.load(source)
+    target = Path(out) if out else source.with_name("edit.html")
+    with cache.atomic_output(target) as tmp:
+        tmp.write_text(edit.build(model), encoding="utf-8")
+    return EditFile(
+        path=str(target.resolve()),
+        frames=model.frames,
+        fps_num=model.fps.numerator,
+        fps_den=model.fps.denominator,
+        width=model.width,
+        height=model.height,
+        layers=len(model.layers),
+        preview=f"uv run kinetix preview {source}",
+    )
+
+
+def export(timeline: str, out: str = "", bitrate_mbps: float = 12.0) -> Export:
+    """Render a TIMELINE .json to MP4 on the GPU (WebGL2 -> WebCodecs H.264). Only segments
+    whose pixels changed since the last export are re-rendered; the rest is spliced from
+    cache, so re-exporting after a small edit takes about a second.
+    """
+    source = Path(timeline)
+    model = timeline_model.load(source)
+    target = Path(out) if out else source.with_suffix(".mp4")
+    return export_pass.export(model, target, bitrate=round(bitrate_mbps * 1_000_000))

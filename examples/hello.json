@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "fps": [60, 1],
+  "size": [1920, 1080],
+  "durationFrames": 360,
+  "background": [0.03, 0.03, 0.035],
+  "layers": [
+    {
+      "id": "field",
+      "type": "shader",
+      "shader": "grain_field",
+      "in": 0,
+      "out": 360,
+      "params": { "drift": 0.004, "warmth": [{ "f": 0, "v": 0.1 }, { "f": 359, "v": 0.9, "ease": "inOutCubic" }] }
+    },
+    {
+      "id": "bar",
+      "type": "solid",
+      "color": [0.93, 0.9, 0.84, 1],
+      "size": [760, 10],
+      "in": 30,
+      "out": 330,
+      "position": [
+        { "f": 30, "v": [-420, 760] },
+        { "f": 44, "v": [560, 760], "ease": "outExpo" },
+        { "f": 300, "v": [600, 760], "ease": "linear" },
+        { "f": 330, "v": [2400, 760], "ease": "inCubic" }
+      ],
+      "opacity": [{ "f": 30, "v": 0 }, { "f": 36, "v": 1, "ease": "outCubic" }]
+    },
+    {
+      "id": "block",
+      "type": "solid",
+      "color": [0.86, 0.33, 0.16, 1],
+      "size": [220, 220],
+      "in": 60,
+      "out": 320,
+      "position": [
+        { "f": 60, "v": [1500, 1300] },
+        { "f": 64, "v": [1500, 1330], "ease": "outCubic" },
+        { "f": 78, "v": [1500, 420], "ease": "outExpo" },
+        { "f": 300, "v": [1500, 400], "ease": "linear" },
+        { "f": 320, "v": [1500, -200], "ease": "inCubic" }
+      ],
+      "rotation": [{ "f": 60, "v": -28 }, { "f": 84, "v": 8, "ease": "outQuint" }, { "f": 300, "v": 12 }],
+      "scale": [{ "f": 60, "v": 0.6 }, { "f": 78, "v": 1, "ease": "outBack" }]
+    }
+  ]
+}

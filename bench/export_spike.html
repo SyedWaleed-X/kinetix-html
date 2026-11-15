@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>kinetix export spike</title>
+<canvas id="stage" width="1920" height="1080"></canvas>
+<script>
+// Measures the three ways a frame can leave the page, on the same full-screen shader:
+//   encode()     canvas -> VideoFrame -> WebCodecs H.264   (our export path A)
+//   readback()   canvas -> gl.readPixels RGBA              (lower bound of export path B)
+// The third (CDP screenshots) is driven from Python because it happens outside the page.
+const canvas = document.getElementById('stage');
+const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: false, antialias: false });
+
+const VERT = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
+// Deliberately not trivial: domain-warped noise so the encoder sees real detail and motion.
+const FRAG = `#version 300 es
+precision highp float;
+uniform float f; uniform vec2 r; out vec4 o;
+float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n(vec2 p){ vec2 i = floor(p), u = fract(p); u = u*u*(3.0-2.0*u);
+  return mix(mix(h(i), h(i+vec2(1,0)), u.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), u.x), u.y); }
+void main(){
+  vec2 uv = gl_FragCoord.xy / r; float t = f / 60.0;
+  vec2 q = uv * 6.0 + vec2(t * 0.7, -t * 0.4);
+  float v = n(q + 2.0 * vec2(n(q + t), n(q - t)));
+  o = vec4(v, n(q * 2.0 + v), 0.5 + 0.5 * sin(t + uv.x * 6.283), 1.0);
+}`;
+
+function program() {
+  const prog = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(prog, s);
+  }
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform2f(gl.getUniformLocation(prog, 'r'), canvas.width, canvas.height);
+  return gl.getUniformLocation(prog, 'f');
+}
+const uFrame = program();
+function draw(f) { gl.uniform1f(uFrame, f); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+function toBase64(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
+window.spike = {
+  renderer() {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  },
+  drawOnly(f) { draw(f); },
+
+  async encode({ frames, fps, hardwareAcceleration, bitrate, keep }) {
+    const chunks = []; let bytes = 0, error = null;
+    const encoder = new VideoEncoder({
+      output: (chunk) => {
+        bytes += chunk.byteLength;
+        if (keep) { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); chunks.push(b); }
+      },
+      error: (e) => { error = e; },
+    });
+    const config = {
+      codec: 'avc1.64002A', width: canvas.width, height: canvas.height, framerate: fps,
+      bitrate, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'annexb' },
+    };
+    const support = await VideoEncoder.isConfigSupported(config);
+    if (!support.supported) return { supported: false };
+    encoder.configure(config);
+    const started = performance.now();
+    for (let f = 0; f < frames; f++) {
+      if (error) throw error;
+      draw(f);
+      const frame = new VideoFrame(canvas, { timestamp: Math.round(f * 1e6 / fps) });
+      encoder.encode(frame, { keyFrame: f % fps === 0 });
+      frame.close();
+      // Backpressure: never let frames pile up in the encoder queue (that is VRAM).
+      if (encoder.encodeQueueSize > 8) {
+        await new Promise((resolve) => encoder.addEventListener('dequeue', resolve, { once: true }));
+      }
+    }
+    await encoder.flush();
+    const ms = performance.now() - started;
+    encoder.close();
+    let annexb = null;
+    if (keep) {
+      const joined = new Uint8Array(bytes); let at = 0;
+      for (const c of chunks) { joined.set(c, at); at += c.byteLength; }
+      annexb = toBase64(joined);
+    }
+    return { supported: true, frames, ms, fps: frames / (ms / 1000), bytes, annexb };
+  },
+
+  readback({ frames }) {
+    const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+    const started = performance.now();
+    for (let f = 0; f < frames; f++) {
+      draw(f);
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    }
+    const ms = performance.now() - started;
+    return { frames, ms, fps: frames / (ms / 1000) };
+  },
+};
+</script>

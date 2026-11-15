@@ -5,15 +5,15 @@ Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI liv
 Why: librosa 1.0 and sam3 both need >=3.12; core must install in seconds on any machine.
 Revisit: when torch + all vendor repos are proven on 3.13.
 
-**ADR-002 — Why we can beat hyperframes / Remotion (sources read 2026-11-15; speed unmeasured until M5)**
-Decision: constrain the renderer to one WebGL2 canvas + declarative TIMELINE instead of arbitrary DOM/CSS, and build everything on that constraint:
-1. *Capture.* They render general HTML, so each frame = layout + paint + screenshot + IPC (hyperframes: CDP `HeadlessExperimental.beginFrame` screenshots piped to ffmpeg; Remotion: N browser tabs each screenshotting, PNG/JPEG, PNG documented as slower). Ours: the frame is already a GPU texture -> `VideoFrame(canvas)` -> hardware WebCodecs/NVENC. No screenshot, no image codec, no per-frame IPC.
-2. *GPU.* Remotion docs: headless Chromium disables the GPU by default (needs `--gl`), cloud boxes have none. Ours: GPU verified by `kinetix doctor` (ANGLE on RTX 3060, hardware H.264) and warned when software.
-3. *Video inputs.* `<video>` seeking is async and stalls (Remotion ships three video tags and a "slow method to extract frame" warning; hyperframes pre-extracts frames). Ours: NVDEC-built all-intra proxy, so any frame is one independent decode via WebCodecs.
-4. *Re-edits.* They re-render the timeline (parallel workers shorten it, nothing is reused). Ours: closed-GOP segments keyed by content hash; an edit re-renders only dirty segments and splices with `ffmpeg -c copy` in < 1 s.
-5. *Intelligence.* Neither analyses footage. Ours caches cuts/flow/beats and MatAnyone2/SAM mattes + depth as assets: beat sync, optical-flow blur, depth-sandwiched type become data lookups at render time.
-Why: the bottleneck is architectural (CPU capture of a general page), not tuning. Credit where due: hyperframes already streams frames (no PNGs on disk) and has a macOS in-page fast path; the gap is real but must be measured.
-Revisit: M5 benchmark on the same clip/hardware. If we are not >= 5x on a 60 s 1080p60 edit, this ADR is wrong and gets rewritten.
+**ADR-002 — Why we beat screenshot-based renderers (hyperframes / Remotion) — measured 2026-11-15**
+Decision: constrain the renderer to one WebGL2 canvas + declarative TIMELINE instead of arbitrary DOM/CSS. `bench/bench_export.py`, 1080p, headless Chrome 157, RTX 3060, same shader:
+1. *Capture* — canvas -> `VideoFrame` -> hardware WebCodecs H.264: **271 fps** (valid stream, 600/600 frames via ffprobe). One CDP screenshot per frame, the primitive general HTML renderers build on: **17 fps JPEG, 2.2 fps PNG**. That is 16x / 123x per capture thread.
+2. *No GPU needed to win* — software WebCodecs: 74 fps, still faster than realtime and 4x the JPEG screenshot path.
+3. *Video inputs* — all-intra NVDEC-built proxy (22x realtime to build): any frame is one independent decode; no async `<video>` seek, no pre-extracted frame folders.
+4. *Re-edits* — content-hashed closed-GOP segments: only dirty segments re-render, the rest is byte-concatenated (ADR-017). They re-render the timeline.
+5. *Intelligence* — cuts/flow/beats and MatAnyone2/SAM mattes + depth are cached assets, so beat sync, flow blur and depth-sandwiched type are lookups at render time.
+Why: the gap is architectural (CPU capture of a general page vs. a GPU texture that never leaves the GPU process).
+Caveat: row 1 measures the capture primitive, not their products; both parallelise across tabs/workers and hyperframes has a macOS in-page fast path. Revisit: M5 end-to-end run of both tools on the same edit. Target >= 5x; rewrite this ADR if not.
 
 **ADR-003 — Matting = MatAnyone2; tracking = SAM2.1 B+; text grounding = SAM 3.1 on keyframes only**
 Decision: prompt (box/point, or text via SAM 3.1 image mode on 1 keyframe) -> SAM2.1 B+ mask -> MatAnyone2 propagates alpha. SAM 3.1 never tracks whole clips.
@@ -40,10 +40,10 @@ Decision: `kinetix.serve` loopback server with Range + COOP/COEP for preview and
 Why: WebCodecs/SharedArrayBuffer/fetch need a secure context; verified by doctor's live probe.
 Revisit: never.
 
-**ADR-008 — Export primary = WebGL2 -> WebCodecs -> Mediabunny (in-page), fallback = raw frames -> ffmpeg pipe**
-Decision: render and encode inside system Chrome/Edge (H.264 WebCodecs), mux with Mediabunny 1.66 inlined into the HTML (no CDN); ffmpeg does audio mux + segment concat. Fallback pipes raw RGBA to the probed encoder.
-Why: frames stay in the GPU process (zero PNG); Chrome ships the H.264 encoder, bundled Chromium does not.
-Revisit: M3 measures both paths; fastest correct one wins. Hardware WebCodecs in headless is unverified until then.
+**ADR-008 — Export = WebGL2 -> WebCodecs in the page; ffmpeg only muxes (measured)**
+Decision: path A (in-page hardware H.264) is the exporter. The page emits Annex B elementary-stream segments; ffmpeg stream-copies them into MP4 and adds audio. No JS muxer dependency (Mediabunny dropped).
+Why: measured 271 fps vs 185 fps for `readPixels` alone (path B's floor, before any pipe or encode cost). Annex B needs no muxer in the page and makes segment splicing a byte concat.
+Revisit: if a browser lacks an H.264 encoder (bundled Chromium) add path B as the reported fallback; if B-frames ever appear in the stream, mux with explicit timestamps.
 
 **ADR-009 — Encoder picked by real probe encode, not by `ffmpeg -encoders`**
 Decision: NVENC -> VideoToolbox -> QSV -> AMF -> libx264; first to pass a 6-frame encode wins.
@@ -84,4 +84,14 @@ Revisit: when a ban blocks a deliberate, good edit — add an explicit per-layer
 Decision: cache keys use the real content hash; the hash is computed once per file state and remembered in `.kinetix-cache/index/`.
 Why: partial-file fingerprints are faster but silently collide on in-place edits; a memo gives the same speed on every later call.
 Revisit: if first-touch hashing of multi-GB sources becomes the bottleneck (then hash in parallel with the proxy decode).
+
+**ADR-017 — Segments are independent Annex B streams; a re-edit is a byte concat**
+Decision: each segment is encoded by its own `VideoEncoder` (so it starts with SPS/PPS + IDR and references nothing outside itself), cached as `segments/<key>.h264`. The key hashes only what can change that segment's pixels: engine + shader sources, global settings, and for each overlapping layer just the keyframes that bracket the segment.
+Why: closed GOPs by construction; a keyframe tweak at 0:50 cannot dirty the segment at 0:02; splice = concatenate bytes + one `ffmpeg -c copy`.
+Revisit: per-segment rate control can pump quality at boundaries — move to constant-quantizer mode if visible.
+
+**ADR-018 — Walking skeleton before breadth**
+Decision: M2 and M3 are built as one thin end-to-end slice first (TIMELINE -> engine -> preview -> export -> dirty re-export), then widened with video layers, effects and the player.
+Why: preview == export and the < 1 s re-edit are invariants; they are only trustworthy if every feature is born inside a pipeline that already tests them.
+Revisit: never; new layer types must land with an export test.
 

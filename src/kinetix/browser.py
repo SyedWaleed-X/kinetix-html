@@ -6,9 +6,16 @@ builds ship the proprietary H.264 encoder that WebCodecs export needs.
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
+from kinetix.errors import KinetixError
 from kinetix.serve import serve
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
 
 # None = Playwright's bundled Chromium (last resort: no H.264 WebCodecs encoder).
 CHANNELS: tuple[str | None, ...] = ("chrome", "msedge", None)
@@ -117,3 +124,39 @@ def probe_browser(timeout_ms: int = 30_000) -> BrowserProbe:
                 return BrowserProbe(report, errors)
             errors.append(f"{label}: launched but lacks WebGL2/WebCodecs H.264")
     return BrowserProbe(None, errors)
+
+
+@contextmanager
+def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page, str]]:
+    """Open ``url`` in the first launchable Chromium (system Chrome/Edge first), headless.
+
+    Yields (page, channel). Page-side JavaScript errors are raised as KinetixError instead of
+    leaving the caller waiting on a promise that will never resolve.
+    """
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    failures: list[str] = []
+    with sync_playwright() as pw:
+        for channel in CHANNELS:
+            label = channel or "chromium"
+            try:
+                browser = pw.chromium.launch(channel=channel, headless=True, args=list(GPU_ARGS))
+            except PlaywrightError as exc:
+                failures.append(f"{label}: {str(exc).splitlines()[0]}")
+                continue
+            try:
+                page = browser.new_page(viewport={"width": width, "height": height})
+                page_errors: list[str] = []
+                page.on("pageerror", lambda error: page_errors.append(str(error)))
+                page.goto(url)
+                if page_errors:
+                    raise KinetixError(f"edit.html failed to start: {page_errors[0]}")
+                yield page, label
+            finally:
+                browser.close()
+            return
+    raise KinetixError(
+        f"no Chromium could be launched ({'; '.join(failures)})",
+        fix="install Google Chrome, or run: uv run playwright install chromium",
+    )

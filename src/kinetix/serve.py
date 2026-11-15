@@ -3,7 +3,8 @@
 Why not file://: WebCodecs, SharedArrayBuffer and fetch() of sibling assets all need a
 secure context. http://127.0.0.1 is one; file:// is not reliable. The server binds to
 loopback only, serves byte ranges (video seeking) and sends COOP/COEP so pages are
-cross-origin isolated.
+cross-origin isolated. With a ``sink`` directory it also accepts `PUT /__sink/<name>`,
+which is how the export page hands encoded segments back to Python.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from urllib.parse import unquote, urlsplit
 LOOPBACK = "127.0.0.1"
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 _CHUNK = 1 << 16
+SINK_PREFIX = "/__sink/"
+_SINK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")  # a bare file name: no path parts
 
 Route = tuple[bytes, str]  # (body, content-type)
 
@@ -45,10 +48,11 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, routes: Mapping[str, Route], root: Path | None) -> None:
+    def __init__(self, routes: Mapping[str, Route], root: Path | None, sink: Path | None) -> None:
         super().__init__((LOOPBACK, 0), _Handler)
         self.routes = dict(routes)
         self.root = root.resolve() if root else None
+        self.sink = sink.resolve() if sink else None
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -66,6 +70,35 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         self._respond(send_body=False)
+
+    def do_PUT(self) -> None:
+        url_path = unquote(urlsplit(self.path).path)
+        name = url_path.removeprefix(SINK_PREFIX)
+        sink = self._app.sink
+        length = int(self.headers.get("Content-Length") or -1)
+        if sink is None or not url_path.startswith(SINK_PREFIX) or not _SINK_NAME.match(name):
+            self._head(HTTPStatus.NOT_FOUND, "text/plain", 0, {})
+            return
+        if length < 0:
+            self._head(HTTPStatus.LENGTH_REQUIRED, "text/plain", 0, {})
+            return
+        # Write-then-rename: a reader must never see a partially received segment under
+        # its final name, because a present file is trusted as a finished cache entry.
+        partial = sink / f"{name}.part"
+        with partial.open("wb") as out:
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(_CHUNK, remaining))
+                if not chunk:
+                    break
+                out.write(chunk)
+                remaining -= len(chunk)
+        if remaining:
+            partial.unlink(missing_ok=True)
+            self._head(HTTPStatus.BAD_REQUEST, "text/plain", 0, {})
+            return
+        partial.replace(sink / name)
+        self._head(HTTPStatus.NO_CONTENT, "text/plain", 0, {})
 
     def _head(self, status: HTTPStatus, ctype: str, length: int, extra: Mapping[str, str]) -> None:
         self.send_response(status)
@@ -144,10 +177,16 @@ class LocalServer:
 
 @contextmanager
 def serve(
-    *, routes: Mapping[str, Route] | None = None, root: Path | None = None
+    *,
+    routes: Mapping[str, Route] | None = None,
+    root: Path | None = None,
+    sink: Path | None = None,
 ) -> Generator[LocalServer]:
-    """Serve in-memory ``routes`` and/or files under ``root`` on an ephemeral loopback port."""
-    server = _Server(routes or {}, root)
+    """Serve ``routes`` and/or files under ``root`` on an ephemeral loopback port.
+
+    ``sink``: directory that receives `PUT /__sink/<name>` uploads (must already exist).
+    """
+    server = _Server(routes or {}, root, sink)
     thread = threading.Thread(target=server.serve_forever, name="kinetix-serve", daemon=True)
     thread.start()
     try:

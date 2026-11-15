@@ -1,62 +1,52 @@
-# HANDOFF (Last Updated: 2026-11-15 18:25)
+# HANDOFF (Last Updated: 2026-11-15 19:00)
 
-- **Phase / Milestone:** M0 + M1 complete. Next: M2 (single-HTML WebGL2 engine + live player).
-- **Active Goal:** Build `edit.html`: TIMELINE v1 + WebGL2 compositor + frame-exact WebCodecs
-  video layers over the all-intra proxy, with `seekFrame(f)` determinism.
+- **Phase / Milestone:** M0 + M1 complete. M2/M3 walking skeleton works end to end
+  (TIMELINE -> WebGL2 engine -> live player -> WebCodecs export -> dirty-segment re-export).
+  Next: widen M2 (video layers, text, effects, `lint-edit`).
+- **Active Goal:** Add frame-exact video layers over the all-intra proxy, keeping every new
+  layer type inside the already-tested preview == export pipeline (ADR-018).
 
-- **Environment Status:**
-  - Windows 11, RTX 3060 12 GB (driver 610.88), ffmpeg 8.1, Chrome 157, Python 3.12.14 (uv-managed).
-  - `kinetix doctor`: core OK, export OK (hardware H.264 WebCodecs in headless Chrome), gpu OK,
-    vendor repos pinned, weights linked.
-  - **PENDING:** `uv sync --extra all` (torch 2.11.0+cu130) was still downloading at handoff
-    (slow PyTorch CDN; first attempt timed out). Until it finishes the project `.venv` has
-    core only, and `mcp` (added to core deps + `uv.lock`) is not installed in `.venv` yet.
-    Finish with: `$env:UV_HTTP_TIMEOUT='300'; uv sync --extra all --managed-python`
-  - torch-in-venv CUDA check NOT yet run. ctranslate2 CUDA for whisper NOT yet verified.
+- **Environment Status:** `uv sync --extra all` done. `kinetix doctor`: all five tiers OK
+  (torch 2.11.0+cu130 CUDA on RTX 3060, hardware H.264 WebCodecs in headless Chrome 157).
+  Whisper runs on CPU: ctranslate2 cannot load `cublas64_12.dll` (reported in `notes`).
 
 - **Last Verified Command & Result:**
-  - `uv run --no-sync --with "mcp>=2.3" --with "librosa>=1.0" pytest` -> **42 passed** (31.7 s),
-    incl. real NVENC encode + ffprobe, browser probe, MCP in-memory + Streamable HTTP.
-  - 60 s 1080p30 H.264 -> 720p all-intra proxy: **2.71 s = 22.1x realtime**, GPU decode;
-    ffprobe: 1800 packets, 1800 keyframes, CFR 30/1.
-  - `analyze` on the same clip: 10.9 s cold (librosa dominates), **0.07 s cached**; tempo
-    129.2 vs true 128 BPM; all real cuts found.
-  - `ruff check` + `ruff format --check` clean. `ty check`: only 3 `import-not-found` for
-    `mcp` (resolves once the sync above completes) — re-run the full gate after syncing.
+  - `uv run pytest tests/test_m2.py` -> 15 passed (5.1 s). Full suite last ran at 42 passed
+    BEFORE the M2 files were added; **full gate (ruff, ty, whole pytest) NOT re-run after M2**
+    — run it first thing.
+  - `uv run python bench/bench_export.py`: WebCodecs hardware 271 fps @1080p (600/600 frames
+    decode), software 74 fps, readPixels 185 fps, CDP screenshot JPEG 17 fps / PNG 2.2 fps.
+  - `kinetix export examples/hello.json`: 360 frames 1080p60 at 222 fps, 4.6 s total;
+    ffprobe h264 High, 3 I + 357 P, no B-frames. Unchanged re-export 0.17 s (0 segments).
+    One-keyframe edit: 1 of 3 segments re-rendered, 2.5 s (about 2 s is Chrome start-up).
 
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/api.py` — capability functions, the product surface
-  - `src/kinetix/capabilities.py` — registry generating CLI + MCP
-  - `src/kinetix/mcp_server.py` — MCP stdio/HTTP from registry
-  - `src/kinetix/proxy.py` — all-intra GPU scrub proxy
-  - `src/kinetix/eyes.py`, `ears.py`, `peaks.py` — cuts/flow, beats/energy, top-k
-  - `src/kinetix/cache.py`, `media.py`, `errors.py` — content cache, probe, errors
-  - `AGENTS.md`, `SKILL.md`, `DECISIONS.md`, `PLAN.md` — rules, taste bans, ADRs
-  - `tests/test_m1.py`, `test_mcp.py`, `conftest.py` — synthetic-truth clip tests
+  - `src/kinetix/engine/engine.js` — deterministic WebGL2 compositor + player
+  - `src/kinetix/engine/shaders/grain_field.glsl` — first shader, header-declared uniforms
+  - `src/kinetix/timeline.py` — strict validation, segment dirty-state
+  - `src/kinetix/edit.py` — builds single self-contained edit.html
+  - `src/kinetix/export.py` — segment plan, render, byte-splice
+  - `src/kinetix/serve.py`, `browser.py` — PUT sink, shared page opener
+  - `bench/bench_export.py`, `bench/export_spike.html` — export-path benchmark
+  - `DECISIONS.md` — ADR-002/008 measured, ADR-017/018 added
 
 - **Locked Invariants / Gotchas Discovered:**
-  - NVENC rejects `-g 1` under `-tune hq`; all-intra needs `-tune ll` (see
-    `EncoderSpec.intra_args`). Doctor's probe now tests both arg sets.
-  - NVDEC needs `-threads 1` before `-i`: 16 CPU threads ask for 39 > 32 decode surfaces and
-    `cuvidCreateDecoder` fails. Without it every 1080p proxy silently fell back to CPU decode.
-  - ffmpeg's *first* error line is the cause; the last is generic fallout (`Result.error_line`).
-  - MCP SDK is v2: `from mcp.server import MCPServer`; only `ToolError` messages reach the
-    agent — any other exception becomes an opaque "Error executing tool".
-  - The `uv` on PATH lives inside Sammie-Roto-2 and `python` on PATH is LibreOffice's:
-    always `uv run` / `--managed-python`; never bare `python` for project code.
+  - Each segment uses a fresh `VideoEncoder` => independent Annex B stream; splice = byte
+    concat + `ffmpeg -f h264 -framerate n/d -c copy`. Mediabunny is no longer needed.
+  - Segment cache key hashes only the keyframes bracketing the segment (`timeline._bracketing`),
+    plus engine + shader source hash. Never widen it without a test.
+  - Shader `.glsl` first line `// uniforms: a b` is the single source for engine and validator.
+  - NVENC all-intra needs `-tune ll`; NVDEC needs `-threads 1` before `-i`.
+  - MCP SDK v2: only `ToolError` messages reach the agent.
 
 - **Exact Next 1–3 Steps:**
-  1. Finish the sync above; run the full gate + `uv run kinetix doctor`; confirm torch CUDA row
-     is OK and check `ctranslate2.get_cuda_device_count()`; run `analyze --words` once.
-  2. M2 step 1: `kinetix/timeline.py` (TIMELINE v1 dataclasses + validation, layers-at-frame via
-     sorted starts + bisect) and `engine/` WebGL2 compositor skeleton exposing
-     `window.__kinetix.{ready,seekFrame,renderAtTime,frameHash}`; test: same frame twice ->
-     identical `frameHash` in headless Chrome over `kinetix.serve`.
-  3. M2 step 2: WebCodecs `VideoDecoder` over the all-intra proxy (demux with Mediabunny
-     1.66, inlined — search its current docs first), then `kinetix lint-edit` (ADR-015).
-
-- **Open questions for the user:** proxy quality is `-qp 20` (~29 Mbps at 720p, 218 MB/min);
-  drop to qp 24 if disk matters. Bunny-loop cut at frame ~1009 of the bench clip was not
-  flagged (visually near-identical frames) — acceptable, noted for the M5 chaos set.
+  1. Run the full gate; fix anything in the new M2 files; update `PLAN.md` checkboxes,
+     `ARCHITECTURE.md` (export path, module table) and `SKILL.md` (build_edit/export rows,
+     `export` subsumes `segment_reedit`); commit.
+  2. Video layers: emit the proxy also as Annex B + frame byte-offset index so the page
+     fetches one frame by Range and decodes it with `VideoDecoder` (no demuxer); add asset
+     hashes to the segment key; export test with a real clip.
+  3. Sub-1 s dirty re-edit needs a warm browser (keep Chrome alive in the MCP server /
+     preview process); then `kinetix lint-edit` (ADR-015), text layers, audio mux.
 
 - **Read On Demand:** `ARCHITECTURE.md` | `PLAN.md` | `DECISIONS.md` | `SKILL.md`

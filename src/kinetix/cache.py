@@ -59,6 +59,13 @@ def key_of(*parts: object) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:_KEY_HEX]
 
 
+def folder(kind: str) -> Path:
+    """The directory holding one kind of entry, created on demand."""
+    path = paths.cache_dir() / kind
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def entry(kind: str, key: str, suffix: str) -> Path:
     """Path of a cache entry, e.g. ``entry("proxy", key, ".mp4")``. Does not create it."""
     return paths.cache_dir() / kind / f"{key}{suffix}"
