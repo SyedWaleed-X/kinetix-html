@@ -24,7 +24,9 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and
-   impacts (clip frames), tempo, and **beats and drops in seconds** (comparable across clips).
+   impacts (clip frames), tempo, the **beat grid** (`first_beat_s`, `beat_period_s`) and
+   **drops in seconds** (comparable across clips). Exact beat frames for a section:
+   `analyze <clip> --start a --end b` (lists stop at 400 items; `truncated` says so).
 2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
    Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
 3. Write `edit.html`. `render-frame` the frames that matter; for motion and timing,
@@ -32,6 +34,9 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 4. Re-export after every change: only the 1-second segments whose draw commands changed
    re-render. Through MCP (or `kinetix watch`) the browser stays warm: a one-change re-export
    takes under a second; an unchanged edit re-exports in ~0.5 s without a browser.
+   Long footage is fine: 20 minutes ingests in ~75 s and a full 1080p30 export of it
+   renders at ~150 fps (~4.5 min). Look at any export with `inspect-frames` right away:
+   a video without a proxy is read by seeking, not proxied first.
 
 ## 2. SDK
 ```html

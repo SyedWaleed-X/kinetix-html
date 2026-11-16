@@ -50,6 +50,21 @@ def test_proxy_is_all_intra_cfr_and_cached(clip: Path) -> None:
     assert again.cache_hit and again.path == first.path
 
 
+@pytest.mark.parametrize("software", [False, True], ids=["detected-encoder", "cpu-fallback"])
+def test_proxy_thumb_matches_the_proxy_and_finds_the_cuts(clip: Path, software: bool) -> None:
+    from kinetix import hardware, media
+    from kinetix.proxy import THUMB, build_proxy
+
+    cpu = next(spec for spec in hardware.CANDIDATES if spec.name == "libx264")
+    built = build_proxy(media.probe(clip), height=180, encoder=cpu if software else None)
+    assert built.decode == "software" or not software
+    thumbs = list(eyes.gray_frames(Path(built.thumb)))
+    assert len(thumbs) == built.frames == CLIP_FRAMES
+    assert thumbs[0].shape == (THUMB[1], THUMB[0])
+    seen = eyes.observe(Path(built.thumb), Fraction(FPS))
+    assert seen.cuts == CUTS
+
+
 def test_eyes_find_the_real_cuts(clip: Path) -> None:
     result = api.analyze(str(clip), height=180)
     assert result.frames == CLIP_FRAMES
@@ -144,3 +159,42 @@ def test_cli_error_is_json_with_fix() -> None:
     outcome = CliRunner().invoke(app, ["probe", "nope.mp4", "--json"])
     assert outcome.exit_code == 1
     assert json.loads(outcome.stdout)["fix"]
+
+
+def test_seeking_a_constant_rate_video_returns_the_exact_frame(clip: Path) -> None:
+    from kinetix import media, sheet
+    from kinetix.proxy import build_proxy
+
+    info = media.probe(clip)
+    assert info.video is not None
+    built = build_proxy(info, height=180)
+    probes = [0, 1, 44, 45, 46, 74, 75, 76, CLIP_FRAMES - 1]
+    neighbours = sorted({j for k in probes for j in (k - 1, k, k + 1) if 0 <= j < CLIP_FRAMES})
+    truth = dict(
+        zip(neighbours, sheet.proxy_tiles(built, neighbours).astype(np.int16), strict=True)
+    )
+    size = (info.video.width, info.video.height)
+    seeked = sheet.seek_tiles(clip, info.video.fps, size, probes).astype(np.int16)
+    for k, tile in zip(probes, seeked, strict=True):
+        candidates = [j for j in (k - 1, k, k + 1) if j in truth]
+        error = {j: float(np.abs(truth[j] - tile).mean()) for j in candidates}
+        # Not argmin: shots 2 and 3 are still test cards, so neighbours differ only by
+        # compression noise (< 1 level of 255). Across a cut or in motion they differ by far
+        # more, so an off-by-one there still fails.
+        assert error[k] <= min(error.values()) + 0.5, f"seeking frame {k} looks like {error}"
+
+
+def test_inspect_frames_on_an_unproxied_video_does_not_build_a_proxy(
+    clip: Path, tmp_path: Path
+) -> None:
+    import shutil
+
+    from kinetix import media, proxy
+
+    copy = tmp_path / "fresh.mp4"
+    shutil.copyfile(clip, copy)
+    with copy.open("ab") as handle:  # new bytes => new content hash => nothing cached
+        handle.write(b"\0" * 16)
+    looked = api.inspect_frames(str(copy), "0,45,75")
+    assert looked.frames == [0, 45, 75] and Path(looked.path).is_file()
+    assert proxy.cached_proxy(media.probe(copy)) is None

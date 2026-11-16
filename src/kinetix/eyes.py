@@ -1,7 +1,7 @@
 """Eyes: what happens in the picture. Cuts, per-frame motion, per-shot optical flow, impacts.
 
-One streaming pass over a tiny grayscale decode of the proxy. Everything here is a
-statistic, so 160x90 is plenty and keeps the pass far faster than realtime.
+One streaming pass over the proxy's motion thumb (160x90 gray, written while the proxy is
+built). Everything here is a statistic, so 160x90 is plenty: ~8000 fps.
 """
 
 from __future__ import annotations
@@ -21,8 +21,9 @@ import numpy.typing as npt
 from kinetix.media import FFMPEG_FIX
 from kinetix.peaks import spaced_top
 from kinetix.proc import require, stream_stdout
+from kinetix.proxy import THUMB
 
-GRID_W, GRID_H = 160, 90
+GRID_W, GRID_H = THUMB
 FLOW_SAMPLES_PER_S = 8  # optical flow is the costly part; 8 Hz resolves a shot's direction
 # A cut must clear an absolute floor AND stand out from its neighbourhood. The neighbourhood
 # statistic is a high quantile, not the median, on purpose: anime is drawn "on twos/threes"

@@ -16,7 +16,7 @@ pure function of (frame index, the edit's code, cached assets).
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions**: probe, preview_proxy, analyze, ingest, inspect_frame(s), new_edit, render_frame, export |
+| `api` | **the capability functions**: probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, new_edit, render_frame, export |
 | `capabilities` | registry; generates every CLI command and MCP tool from `api` |
 | `cli`, `mcp_server` | the two doors (CLI `--json`; MCP stdio / Streamable HTTP) |
 | `project` | hosts an edit folder: injects `/kinetix.js`, serves media, builds proxies on request |
@@ -24,7 +24,7 @@ pure function of (frame index, the edit's code, cached assets).
 | `runtime/kinetix.js` | the SDK + renderer + player + export hooks (runs in the page) |
 | `runtime/template.html` | what `new-edit` scaffolds |
 | `runtime/glsl/*.glsl` | effect toolkit; served with the runtime, auto-included by `kx_*` name |
-| `proxy` | all-intra Annex B proxy + frame offset index + audio, NVDEC -> NVENC |
+| `proxy` | all-intra Annex B proxy + frame offset index + audio + 160x90 motion thumb, one NVDEC -> NVENC pass |
 | `sheet` | contact sheets: chosen proxy frames decoded in one ffmpeg call, labelled grid |
 | `roto` | SAM2.1 clicks -> MatAnyone2 alpha, streamed from proxy to a cached gray MP4 |
 | `depth` | Video-Depth-Anything-Small, 32-frame windows streamed per shot -> steady gray MP4 |
@@ -68,7 +68,9 @@ else: open edit headless -> plan() -> segment keys (runtime hash + size + fps + 
 concat segment bytes -> ffmpeg -f h264 -framerate n/d -c copy  (+ adelay/amix audio, -t to picture length)
 -> ffprobe packet count must equal the edit's frame count
 ```
-Video sources: `k.video(src)` -> `GET /__kinetix/asset?src=` builds or fetches the proxy and
+Video sources: `k.video(src)` -> `GET /__kinetix/asset?src=&height=<edit height>` builds or
+fetches a proxy at least as tall as the edit (720/1080/1440/2160, never above the source;
+analysis and AI passes use the 720p one) and
 returns `{key, url, codec, width, height, fps, size, offsets}`; frames are fetched by HTTP
 Range in 32-frame blocks and decoded one at a time (4.5 ms per random frame). Source frame
 for edit frame f uses integer arithmetic on both rational frame rates.
@@ -76,7 +78,7 @@ for edit frame f uses integer arithmetic on both rational frame rates.
 ## Asset cache layout (`.kinetix-cache/`, gitignored)
 ```
 index/sha256.json        (path,size,mtime) -> content hash memo
-proxy/<key>.h264|.idx.json|.m4a|.json   all-intra proxy, frame offsets, audio, metadata
+proxy/<key>.h264|.idx.json|.m4a|.thumb.mp4|.json   proxy, offsets, audio, motion thumb, meta
 analysis/<key>.json      cuts, motion, shots+flow, impacts, beats, energy, drops, words
 inspect/<key>.png        source frames for agents to look at
 frames/<key>.png         rendered edit frames (render-frame)

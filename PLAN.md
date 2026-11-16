@@ -46,7 +46,9 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
 - [x] Frame count verified by ffprobe on every export; author errors reported with cause
 - [x] Warm browser session in `kinetix mcp` / `kinetix watch`; 1 s segments; cached audio mix;
       streamed splice => one-change re-export **0.83 s** warm (ADR-023)
-- [ ] Parallel segment rendering (several pages) for long edits; preview-vs-export SSIM check
+- [x] Long edits (ADR-026): 20-min 1080p30 export 612 s -> 259 s (lookahead decode, one
+      encoder per run); parallel tabs measured (+10%) and rejected
+- [ ] Preview-vs-export SSIM check
 
 ## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering  (roto + depth done)
 - [x] Spike: SAM2.1 B+ 0.7 GB, MatAnyone2 8.6 fps at 1080x720 / 1.1 GB peak VRAM (ADR-024)

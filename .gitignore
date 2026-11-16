@@ -31,3 +31,6 @@ examples/*/clips/
 Thumbs.db
 .vscode/
 .idea/
+
+# Long benchmark footage and edits (regenerate: see bench/README or HANDOFF)
+bench/media/

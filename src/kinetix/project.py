@@ -114,9 +114,20 @@ def _source(edit: Path, query: dict[str, str]) -> Path:
     return source
 
 
-def asset_manifest(source: Path) -> dict[str, object]:
-    """What the runtime needs to decode ``source`` frame by frame."""
-    proxy = build_proxy(media.probe(source))
+# Proxy heights an edit can ask for. An edit renders from frames at least as tall as its
+# output (a 1080p export from the 720p analysis proxy was visibly soft), snapped to a few
+# standard heights so odd edit sizes do not each build their own proxy, and never taller than
+# the source. Edits at 720p and below share the analysis proxy.
+PROXY_HEIGHTS = (720, 1080, 1440, 2160)
+
+
+def proxy_height(edit_height: int) -> int:
+    return next((h for h in PROXY_HEIGHTS if h >= edit_height), PROXY_HEIGHTS[-1])
+
+
+def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
+    """What the runtime needs to decode ``source`` frame by frame, for an edit this tall."""
+    proxy = build_proxy(media.probe(source), height=proxy_height(edit_height))
     stream = Path(proxy.path)
     return {
         "key": stream.stem,  # content key: changes exactly when footage or format changes
@@ -135,7 +146,8 @@ def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
     """Serve an edit project. Yields the server; the page is at ``server.url(EDIT_FILE)``."""
 
     def asset(query: dict[str, str]) -> Route:
-        manifest = asset_manifest(_source(edit, query))
+        height = query.get("height", "")
+        manifest = asset_manifest(_source(edit, query), int(height) if height.isdigit() else 720)
         return json.dumps(manifest, separators=(",", ":")).encode("utf-8"), "application/json"
 
     def original(query: dict[str, str]) -> Path:

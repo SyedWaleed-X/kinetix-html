@@ -290,7 +290,7 @@
     function video(src) {
       const resource = { kind: 'video', id: nextId++, src, asset: null, pool: [], naturalSize: [WIDTH, HEIGHT] };
       resources.push(resource);
-      pending.push(fetch(`/__kinetix/asset?src=${encodeURIComponent(src)}`).then(async (response) => {
+      pending.push(fetch(`/__kinetix/asset?src=${encodeURIComponent(src)}&height=${HEIGHT}`).then(async (response) => {
         if (!response.ok) throw new Error(`video ${src}: ${await response.text()}`);
         const asset = await response.json();
         resource.asset = asset;
@@ -310,21 +310,78 @@
           }
           return blocks.get(number);
         };
-        let deliver = null, failure = null, queue = Promise.resolve();
-        const decoder = new VideoDecoder({ output: (f) => deliver(f), error: (e) => { failure = e; } });
-        decoder.configure({ codec: asset.codec, optimizeForLatency: true });
-        // The decoder has one output slot, so decodes run strictly one after another.
-        resource.decode = (k) => {
-          const result = queue.then(async () => {
-            const { bytes, base } = await block(Math.floor(k / BLOCK_FRAMES));
-            const got = new Promise((resolve) => { deliver = resolve; });
-            decoder.decode(new EncodedVideoChunk({
-              type: 'key', timestamp: k, data: bytes.subarray(asset.offsets[k] - base, end(k) - base),
-            }));
-            await decoder.flush();
-            if (failure) throw failure;
-            return got;
+        // Lookahead decoding. Decoding one frame per flush() costs a round trip to the GPU
+        // process per frame, which all tabs share: a 1080p export stalled at ~70 fps however
+        // many tabs rendered (bench/bench_parallel.py). Frames are mostly asked for in order,
+        // so the decoder is kept LOOKAHEAD chunks ahead and frames are taken as they come out.
+        // A backward or far jump resets it. Frame k is always the decode of chunk k: only
+        // timing depends on the pipeline, never pixels.
+        const LOOKAHEAD = 6, KEEP = 2, STALL_MS = 25;
+        const ready = new Map(); // frame -> decoded VideoFrame not yet taken
+        const waiting = new Map(); // frame -> { resolve, reject }
+        const inFlight = new Set(); // fed to the decoder, not yet output
+        let fed = 0, floor = 0, failure = null, decoder = null, queue = Promise.resolve();
+        const open = () => {
+          decoder = new VideoDecoder({
+            output: (frame) => {
+              const k = frame.timestamp;
+              inFlight.delete(k);
+              // Close what the timeline has already moved past on arrival: a hardware decoder
+              // has a small pool of output frames and stops (and flush() never returns) when
+              // they are all held. That hung an edit that asked for frame 10 first.
+              if (k < floor) { frame.close(); return; }
+              const waiter = waiting.get(k);
+              if (waiter) { waiting.delete(k); waiter.resolve(frame); } else ready.set(k, frame);
+            },
+            error: (e) => {
+              failure = e;
+              for (const waiter of waiting.values()) waiter.reject(e);
+              waiting.clear();
+            },
           });
+          decoder.configure({ codec: asset.codec, optimizeForLatency: true });
+        };
+        const restart = (k) => {
+          if (decoder.state !== 'closed') decoder.close(); // drops in-flight decodes
+          for (const frame of ready.values()) frame.close();
+          ready.clear(); inFlight.clear();
+          failure = null; fed = k;
+          open();
+        };
+        const feed = async (until) => {
+          for (until = Math.min(until, resource.frames); fed < until; fed++) {
+            const { bytes, base } = await block(Math.floor(fed / BLOCK_FRAMES));
+            inFlight.add(fed);
+            decoder.decode(new EncodedVideoChunk({
+              type: 'key', timestamp: fed, data: bytes.subarray(asset.offsets[fed] - base, end(fed) - base),
+            }));
+          }
+        };
+        const take = async (k) => {
+          floor = k - KEEP;
+          for (const [j, frame] of ready) if (j < floor) { frame.close(); ready.delete(j); }
+          if (ready.has(k)) { const frame = ready.get(k); ready.delete(k); return frame; }
+          if (failure || (k < fed && !inFlight.has(k))) restart(k);
+          // Every proxy frame is an IDR: a forward jump starts feeding at k itself instead of
+          // decoding the frames in between.
+          if (k > fed) fed = k;
+          const got = new Promise((resolve, reject) => waiting.set(k, { resolve, reject }));
+          await feed(k + 1 + LOOKAHEAD);
+          // A hardware decoder may hold its last frames until more input or a flush: when
+          // nothing arrives for STALL_MS, flush to release them.
+          while (waiting.has(k)) {
+            const stalled = await Promise.race([
+              got.then(() => false, () => false),
+              new Promise((resolve) => setTimeout(() => resolve(true), STALL_MS)),
+            ]);
+            if (stalled && waiting.has(k)) await decoder.flush();
+          }
+          return got;
+        };
+        open();
+        // Calls are serialised per clip: the decoder is a single in-order pipeline.
+        resource.decode = (k) => {
+          const result = queue.then(() => take(k));
           queue = result.catch(() => {}); // one failed frame must not poison later seeks
           return result;
         };
@@ -663,31 +720,54 @@
           }
         }
         const started = performance.now();
-        for (const { start, end, name } of jobs) {
-          const parts = [];
-          let failure = null;
-          // A fresh encoder per segment: its first frame is an IDR carrying SPS/PPS and
-          // nothing in it can reference another segment, so segments splice by byte concat.
-          const encoder = new VideoEncoder({
-            output: (chunk) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); parts.push(b); },
-            error: (e) => { failure = e; },
-          });
-          encoder.configure({ ...config, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'annexb' } });
+        // One encoder for the whole run, an IDR forced at each segment's first frame. A fresh
+        // encoder per segment (configure + flush + close) cost ~120 ms per 1 s segment: 88 fps
+        // vs 138 at 3 s segments (bench/bench_parallel.py). An IDR resets every reference, so
+        // all of a segment's bytes come out before the next segment's IDR: a segment is
+        // complete, and uploads while the next renders, as soon as a later chunk arrives.
+        // Each IDR carries its own SPS/PPS (checked in tests), so segments still splice by
+        // byte concat and any cached segment can start a file.
+        const stamp = (f) => Math.round((f * 1e6) / RATE);
+        const ordered = [...jobs].sort((a, b) => a.start - b.start);
+        const owner = (timestamp) => {
+          for (let i = ordered.length - 1; i >= 0; i--) if (timestamp >= stamp(ordered[i].start)) return i;
+          return 0;
+        };
+        const parts = ordered.map(() => []);
+        const uploads = [];
+        let open = 0, failure = null;
+        const upload = (i) => {
+          const { name } = ordered[i];
+          uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts[i]) }).then((response) => {
+            if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
+          }));
+          parts[i] = null;
+        };
+        const encoder = new VideoEncoder({
+          output: (chunk) => {
+            const i = owner(chunk.timestamp);
+            while (open < i) upload(open++);
+            const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); parts[i].push(bytes);
+          },
+          error: (e) => { failure = e; },
+        });
+        encoder.configure({ ...config, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'annexb' } });
+        for (const { start, end } of ordered) {
           for (let f = start; f < end; f++) {
             if (failure) throw failure;
             await renderFrame(f);
-            const frame = new VideoFrame(canvas, { timestamp: Math.round(((f - start) * 1e6) / RATE) });
+            const frame = new VideoFrame(canvas, { timestamp: stamp(f) });
             encoder.encode(frame, { keyFrame: f === start });
             frame.close();
             if (encoder.encodeQueueSize > 8) { // backpressure: queued frames are held in VRAM
               await new Promise((resolve) => encoder.addEventListener('dequeue', resolve, { once: true }));
             }
           }
-          await encoder.flush(); encoder.close();
-          if (failure) throw failure;
-          const response = await fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts) });
-          if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
         }
+        await encoder.flush(); encoder.close();
+        if (failure) throw failure;
+        while (open < ordered.length) upload(open++);
+        await Promise.all(uploads);
         return { hardwareAcceleration, ms: performance.now() - started };
       },
       async frameHash() {

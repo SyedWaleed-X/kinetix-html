@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from kinetix import cache, depth, ears, eyes, media, project, roto, sheet
 from kinetix import export as export_pass
@@ -22,12 +25,16 @@ from kinetix.depth import Depth
 from kinetix.errors import KinetixError
 from kinetix.export import Export
 from kinetix.eyes import Shot
-from kinetix.media import FFMPEG_FIX, MediaInfo
+from kinetix.media import FFMPEG_FIX, MediaInfo, VideoStream
 from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 from kinetix.roto import Matte
 
-ANALYZER_VERSION = 3  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 4  # bump when eyes/ears output changes: it is part of the cache key
+# Most items any one list in a response carries. A 20-minute clip has ~3200 beats: listing
+# them all made `analyze` 54K characters of agent context. Responses stay bounded however
+# long the footage is; windows (start/end) give exact detail, the analysis file has all.
+LIST_CAP = 400
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,11 +47,17 @@ class Analysis:
     fps_den: int
     frames: int
     duration_s: float
-    shots: list[Shot]
+    start: int  # the window the lists below cover: clip frames [start, end)
+    end: int
+    shot_count: int  # whole clip
+    beat_count: int  # whole clip
+    beat_period_frames: float | None  # median beat spacing over the whole clip
+    shots: list[Shot]  # shots overlapping the window
     impacts: list[int]
     tempo_bpm: float | None
     beat_frames: list[int]
     drop_frames: list[int]
+    truncated: bool  # a list hit LIST_CAP items: narrow the window for the rest
     word_count: int
     notes: list[str]  # every skipped pass or fallback, with its reason
     seconds: float
@@ -70,20 +83,43 @@ def preview_proxy(src: str, height: int = 720) -> Proxy:
     return proxy_pass.build_proxy(media.probe(Path(src)), height=height)
 
 
-def _summary(full: dict[str, Any], path: Path, seconds: float, *, cache_hit: bool) -> Analysis:
+def _period(beats: list[int]) -> float | None:
+    if len(beats) < 2:
+        return None
+    return round(float(np.median(np.diff(beats))), 3)
+
+
+def _summary(
+    full: dict[str, Any], path: Path, seconds: float, window: tuple[int, int], *, cache_hit: bool
+) -> Analysis:
     audio: dict[str, Any] = full.get("audio") or {}
+    frames = int(full["frames"])
+    start = min(max(0, window[0]), frames)
+    end = frames if window[1] <= 0 else min(window[1], frames)
+    beats: list[int] = list(audio.get("beat_frames", []))
+    shots = [Shot(**s) for s in full["shots"] if s["end"] > start and s["start"] < end]
+    impacts = [f for f in full["impacts"] if start <= f < end]
+    beat_frames = [f for f in beats if start <= f < end]
+    drops = [f for f in audio.get("drop_frames", []) if start <= f < end]
+    lists: list[list[Any]] = [shots, impacts, beat_frames, drops]
     return Analysis(
         path=str(path),
         proxy=str(full["proxy"]["path"]),
         fps_num=int(full["fps"][0]),
         fps_den=int(full["fps"][1]),
-        frames=int(full["frames"]),
+        frames=frames,
         duration_s=float(full["duration_s"]),
-        shots=[Shot(**shot) for shot in full["shots"]],
-        impacts=list(full["impacts"]),
+        start=start,
+        end=end,
+        shot_count=len(full["shots"]),
+        beat_count=len(beats),
+        beat_period_frames=_period(beats),
+        shots=shots[:LIST_CAP],
+        impacts=impacts[:LIST_CAP],
         tempo_bpm=audio.get("tempo_bpm"),
-        beat_frames=list(audio.get("beat_frames", [])),
-        drop_frames=list(audio.get("drop_frames", [])),
+        beat_frames=beat_frames[:LIST_CAP],
+        drop_frames=drops[:LIST_CAP],
+        truncated=any(len(items) > LIST_CAP for items in lists),
         word_count=len(full.get("words") or []),
         notes=list(full["notes"]),
         seconds=round(seconds, 3),
@@ -91,9 +127,14 @@ def _summary(full: dict[str, Any], path: Path, seconds: float, *, cache_hit: boo
     )
 
 
-def analyze(src: str, words: bool = False, height: int = 720) -> Analysis:
+def analyze(
+    src: str, words: bool = False, height: int = 720, start: int = 0, end: int = 0
+) -> Analysis:
     """Analyse footage once: shots/cuts, motion, optical-flow direction, impact frames, tempo,
     beats, energy drops, optional word timestamps (words=True). All positions are frame indices.
+    Lists cover clip frames [start, end) (end 0 = to the end) and stop at 400 items
+    (`truncated` says so): on long footage, analyse the section you are cutting. Counts and
+    the beat period always describe the whole clip. Cached: windows cost nothing extra.
     """
     started = time.perf_counter()
     info = media.probe(Path(src))
@@ -105,23 +146,31 @@ def analyze(src: str, words: bool = False, height: int = 720) -> Analysis:
     out = cache.entry("analysis", key, ".json")
     if out.is_file():
         full = json.loads(out.read_text(encoding="utf-8"))
-        return _summary(full, out, time.perf_counter() - started, cache_hit=True)
+        return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=True)
 
-    proxy = proxy_pass.build_proxy(info, height=height)
     fps = info.video.fps
-    seen = eyes.observe(Path(proxy.path), fps)
-    notes = [proxy.note] if proxy.note else []
-    heard, transcript = None, None
+    notes: list[str] = []
+    hear = info.audio is not None and ears.available()
+    # The audio passes (CPU) run while the proxy builds (GPU): on a 20-minute clip this hid
+    # the 14 s beat analysis behind the 51 s proxy build. They start from the probed frame
+    # count; the proxy's CFR count can differ for VFR sources, and then ears runs again.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kinetix-ears") as pool:
+        hearing = pool.submit(ears.listen, Path(src), fps, info.video.frames) if hear else None
+        reading = pool.submit(ears.transcribe, Path(src), fps) if hear and words else None
+        proxy = proxy_pass.build_proxy(info, height=height)
+        seen = eyes.observe(Path(proxy.thumb), fps)
+        heard = hearing.result() if hearing else None
+        transcript = reading.result() if reading else None
+    if heard is not None and len(heard.energy) != seen.frames:
+        heard = ears.listen(Path(src), fps, seen.frames)
+    if proxy.note:
+        notes.append(proxy.note)
     if info.audio is None:
         notes.append("no audio stream: beats/energy skipped")
     elif not ears.available():
         notes.append(f"audio tier not installed: beats/energy skipped (fix: {ears.AUDIO_FIX})")
-    else:
-        heard = ears.listen(Path(src), fps, seen.frames)
-        if words:
-            transcript = ears.transcribe(Path(src), fps)
-            if transcript.note:
-                notes.append(f"whisper ran on {transcript.device} ({transcript.note})")
+    if transcript is not None and transcript.note:
+        notes.append(f"whisper ran on {transcript.device} ({transcript.note})")
     full = {
         "version": ANALYZER_VERSION,
         "source": asdict(info),
@@ -139,15 +188,46 @@ def analyze(src: str, words: bool = False, height: int = 720) -> Analysis:
     }
     with cache.atomic_output(out) as tmp:
         tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
-    return _summary(full, out, time.perf_counter() - started, cache_hit=False)
+    return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=False)
+
+
+def _look_source(src: str, height: int = 720) -> tuple[MediaInfo, VideoStream, Proxy | None]:
+    """What to read frames from: the proxy if it is already built; a constant-rate video
+    directly by seeking (a fresh export: proxying 20 minutes to look at 9 frames took 58 s);
+    otherwise build the proxy, whose CFR conform is what makes VFR frame indices exact."""
+    info = media.probe(Path(src))
+    if info.video is None:
+        raise KinetixError(f"{Path(src).name} has no video stream", fix="pass a video file")
+    proxy = proxy_pass.cached_proxy(info, height=height)
+    if proxy is None and info.video.vfr:
+        proxy = proxy_pass.build_proxy(info, height=height)
+    return info, info.video, proxy
 
 
 def inspect_frame(src: str, frame: int, height: int = 720) -> FrameImage:
     """Write one exact frame as a PNG and return its path, so you can look before you cut."""
-    proxy = preview_proxy(src, height)
-    if not 0 <= frame < proxy.frames:
+    info, video, proxy = _look_source(src, height)
+    count = proxy.frames if proxy else video.frames
+    if not 0 <= frame < count:
         raise KinetixError(
-            f"frame {frame} is outside 0..{proxy.frames - 1}", fix="use a frame index in range"
+            f"frame {frame} is outside 0..{count - 1}", fix="use a frame index in range"
+        )
+    if proxy is None:
+        out = cache.entry("inspect", cache.key_of("inspect-seek", info.sha256, frame), ".png")
+        if not out.is_file():
+            cmd = sheet.seek_command(Path(src), frame, video.fps)
+            png = run_bytes(
+                [*cmd, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"],
+                timeout=120.0,
+            )
+            with cache.atomic_output(out) as tmp:
+                tmp.write_bytes(png)
+        return FrameImage(
+            path=str(out),
+            frame=frame,
+            time_s=round(float(frame / video.fps), 4),
+            width=video.width,
+            height=video.height,
         )
     out = cache.entry("inspect", cache.key_of("inspect", proxy.path, frame), ".png")
     if not out.is_file():
@@ -195,8 +275,9 @@ def new_edit(folder: str) -> NewEdit:
     path = project.create(Path(folder))
     return NewEdit(
         path=str(path),
-        preview=f"uv run kinetix preview {folder}",
-        export=f"uv run kinetix export {folder}",
+        # Quoted: a path with spaces must survive being pasted into bash, PowerShell or cmd.
+        preview=f'uv run kinetix preview "{folder}"',
+        export=f'uv run kinetix export "{folder}"',
     )
 
 
@@ -250,10 +331,13 @@ class ClipSummary:
     frames: int
     width: int
     height: int
-    shot_starts: list[int]  # clip frames where each shot begins
+    shot_count: int
+    shot_starts: list[int]  # clip frames where each shot begins (first 400)
     impacts: list[int]  # clip frames of the strongest visual hits
     tempo_bpm: float | None
-    beats_s: list[float]  # seconds: comparable across clips with different frame rates
+    beat_count: int  # exact beat frames: `analyze` with a start/end window
+    first_beat_s: float | None  # seconds: comparable across clips with different frame rates
+    beat_period_s: float | None  # median beat spacing
     drops_s: list[float]  # seconds where the energy jumps
     sheet: str  # contact sheet PNG of the clip ("" for audio)
     analysis: str  # full analysis JSON (per-frame motion, energy, words, ...)
@@ -272,11 +356,28 @@ def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
     inclusive, optional step, max 48). Works on any video, including an exported edit, so
     you can check motion and timing around a hit, not just single stills.
     """
-    proxy = preview_proxy(src)
-    chosen = sheet.parse_frames(frames, proxy.frames)
-    rate = proxy.fps_num / proxy.fps_den
+    info, video, proxy = _look_source(src)
+    chosen = sheet.parse_frames(frames, proxy.frames if proxy else video.frames)
+    rate = float(video.fps)
     labels = [f"{k}  {k / rate:.2f}s" for k in chosen]
-    path = sheet.build(proxy, chosen, labels, columns=columns)
+    if proxy is not None:
+        found = proxy
+        path = sheet.build(
+            Path(found.path).stem,
+            chosen,
+            labels,
+            lambda: sheet.proxy_tiles(found, chosen),
+            columns=columns,
+        )
+    else:
+        size = (video.width, video.height)
+        path = sheet.build(
+            info.sha256,
+            chosen,
+            labels,
+            lambda: sheet.seek_tiles(Path(src), video.fps, size, chosen),
+            columns=columns,
+        )
     return FrameSheet(path=str(path), frames=chosen, columns=columns)
 
 
@@ -303,6 +404,7 @@ def _audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
             tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
     else:
         notes.append(f"{name}: audio tier not installed, beats skipped (fix: {ears.AUDIO_FIX})")
+    beats: list[float] = full["beats_s"] if full else []
     return ClipSummary(
         name=name,
         kind="audio",
@@ -312,10 +414,13 @@ def _audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
         frames=0,
         width=0,
         height=0,
+        shot_count=0,
         shot_starts=[],
         impacts=[],
         tempo_bpm=full["tempo_bpm"] if full else None,
-        beats_s=[round(b, 3) for b in full["beats_s"]] if full else [],
+        beat_count=len(beats),
+        first_beat_s=round(beats[0], 3) if beats else None,
+        beat_period_s=round(float(np.median(np.diff(beats))), 3) if len(beats) > 1 else None,
         drops_s=[round(b, 3) for b in full["drops_s"]] if full else [],
         sheet="",
         analysis=str(out) if full else "",
@@ -338,12 +443,21 @@ def _video_summary(source: Path, name: str, words: bool) -> ClipSummary:
         frames=result.frames,
         width=proxy.width,
         height=proxy.height,
+        shot_count=result.shot_count,
         shot_starts=[shot.start for shot in result.shots],
         impacts=result.impacts[:12],
         tempo_bpm=result.tempo_bpm,
-        beats_s=[round(b / rate, 3) for b in result.beat_frames],
+        beat_count=result.beat_count,
+        first_beat_s=round(result.beat_frames[0] / rate, 3) if result.beat_frames else None,
+        beat_period_s=(
+            round(result.beat_period_frames / rate, 3) if result.beat_period_frames else None
+        ),
         drops_s=[round(d / rate, 3) for d in result.drop_frames],
-        sheet=str(sheet.build(proxy, picks, labels)),
+        sheet=str(
+            sheet.build(
+                Path(proxy.path).stem, picks, labels, lambda: sheet.proxy_tiles(proxy, picks)
+            )
+        ),
         analysis=result.path,
     )
 

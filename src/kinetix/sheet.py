@@ -1,14 +1,19 @@
 """Contact sheets: many frames of a clip in one labelled image, so an agent can see footage.
 
-Built straight from the all-intra proxy: every proxy frame is self-contained, so the bytes
-of the chosen frames are concatenated and decoded in ONE ffmpeg call, however far apart
-the frames are. A 24-frame sheet of a 20-minute clip decodes 24 frames, not 72,000.
+Built straight from the all-intra proxy when there is one: every proxy frame is
+self-contained, so the bytes of the chosen frames are concatenated and decoded in ONE ffmpeg
+call, however far apart the frames are. A video with no proxy yet (typically a fresh export)
+is seeked frame by frame instead: proxying a 20-minute export just to look at 9 frames took
+58 s; seeking takes about a second.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 import cv2
@@ -73,7 +78,7 @@ def overview_frames(shots: list[Shot], frames: int, *, tiles: int = 24) -> list[
     return sorted(chosen)
 
 
-def _decode(proxy: Proxy, frames: list[int], width: int) -> np.ndarray:
+def proxy_tiles(proxy: Proxy, frames: list[int], width: int = 0) -> np.ndarray:
     """Decode exactly ``frames`` of the proxy, scaled to ``width``. Shape (n, h, w, 3) BGR."""
     offsets: list[int] = json.loads(Path(proxy.index).read_text(encoding="utf-8"))
     size = Path(proxy.path).stat().st_size
@@ -83,6 +88,7 @@ def _decode(proxy: Proxy, frames: list[int], width: int) -> np.ndarray:
             handle.seek(offsets[k])
             end = offsets[k + 1] if k + 1 < len(offsets) else size
             parts.append(handle.read(end - offsets[k]))
+    width = width or TILE_WIDTH
     height = round(width * proxy.height / proxy.width / 2) * 2
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
@@ -94,6 +100,39 @@ def _decode(proxy: Proxy, frames: list[int], width: int) -> np.ndarray:
     return np.frombuffer(raw, dtype=np.uint8).reshape(count, height, width, 3)
 
 
+def seek_time(frame: int, fps: Fraction) -> float:
+    """Where to seek for exactly ``frame`` of a constant-rate video: a quarter frame early.
+    ffmpeg returns the first frame at or after the seek point; aiming at frame / fps itself
+    can round past it and return frame + 1."""
+    return max(0.0, float((frame - Fraction(1, 4)) / fps))
+
+
+def seek_command(path: Path, frame: int, fps: Fraction) -> list[str]:
+    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+    start = f"{seek_time(frame, fps):.6f}"
+    return [ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", start, "-i", str(path)]
+
+
+def seek_tiles(
+    path: Path, fps: Fraction, size: tuple[int, int], frames: list[int], width: int = 0
+) -> np.ndarray:
+    """Decode ``frames`` of a constant-rate video by seeking, in parallel. (n, h, w, 3) BGR."""
+    width = width or TILE_WIDTH
+    height = round(width * size[1] / size[0] / 2) * 2
+    scale = ["-vf", f"scale={width}:{height}:flags=area", "-frames:v", "1"]
+
+    def one(frame: int) -> bytes:
+        cmd = [*seek_command(path, frame, fps), *scale, "-f", "rawvideo", "-pix_fmt", "bgr24"]
+        raw = run_bytes([*cmd, "pipe:1"], timeout=120.0)
+        if len(raw) != width * height * 3:
+            raise KinetixError(f"could not decode frame {frame} of {path.name}")
+        return raw
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        raws = list(pool.map(one, frames))
+    return np.frombuffer(b"".join(raws), dtype=np.uint8).reshape(len(frames), height, width, 3)
+
+
 def _label(tile: np.ndarray, text: str) -> None:
     # Dark outline under light text: readable on both snow and night footage.
     origin = (8, tile.shape[0] - 10)
@@ -102,23 +141,31 @@ def _label(tile: np.ndarray, text: str) -> None:
     cv2.putText(tile, text, origin, font, scale, (235, 235, 235), 1, cv2.LINE_AA)
 
 
-def build(proxy: Proxy, frames: list[int], labels: list[str], *, columns: int = 6) -> Path:
-    """A labelled grid of ``frames`` from ``proxy``, cached. Returns the PNG path."""
-    key = cache.key_of("sheet", SHEET_VERSION, Path(proxy.path).stem, frames, labels, columns)
+def build(
+    source: str,
+    frames: list[int],
+    labels: list[str],
+    tiles: Callable[[], np.ndarray],
+    *,
+    columns: int = 6,
+) -> Path:
+    """A labelled grid of the frames ``tiles()`` decodes, cached by ``source`` (a content
+    key of the video) and the layout. Returns the PNG path."""
+    key = cache.key_of("sheet", SHEET_VERSION, source, frames, labels, columns)
     out = cache.entry("sheets", key, ".png")
     if out.is_file():
         return out
-    tiles = _decode(proxy, frames, TILE_WIDTH).copy()  # copy: frombuffer is read-only
-    for tile, text in zip(tiles, labels, strict=True):
+    grid_tiles = tiles().copy()  # copy: frombuffer is read-only
+    for tile, text in zip(grid_tiles, labels, strict=True):
         _label(tile, text)
     columns = max(1, min(columns, len(frames)))
     rows = -(-len(frames) // columns)
-    height, width = tiles.shape[1], tiles.shape[2]
+    height, width = grid_tiles.shape[1], grid_tiles.shape[2]
     gap = 4
     grid = np.full(
         (rows * height + (rows - 1) * gap, columns * width + (columns - 1) * gap, 3), 18, np.uint8
     )
-    for i, tile in enumerate(tiles):
+    for i, tile in enumerate(grid_tiles):
         r, c = divmod(i, columns)
         grid[
             r * (height + gap) : r * (height + gap) + height,

@@ -1,60 +1,58 @@
-# HANDOFF (Last Updated: 2026-11-16 23:40)
+# HANDOFF (Last Updated: 2026-11-17 03:10)
 
-- **Phase / Milestone:** M0-M3 done (open contract, toolkit, ingest, warm < 1 s re-edits).
-  M4 roto + depth done (type behind the subject; rack focus + depth fog). Next: long videos.
+- **Phase / Milestone:** M0-M4 done (open contract, toolkit, ingest, warm re-edits, roto,
+  depth). Long footage verified end to end on a real 20-minute clip via MCP (ADR-026).
 - **Active Goal:** Agent drops clips in a folder -> `ingest` -> writes a bespoke edit.html ->
-  looks at its frames -> exports fast. Cached AI passes: `rotoscope` (mattes), `depth`.
-  Next: parallel segment rendering + a real 20-minute clip end to end.
+  looks at its frames -> exports fast, at any length. Next: matte quality, lint-edit,
+  the HyperFrames benchmark, then parallel ingest of many clips.
 
-- **Environment Status:** `kinetix doctor` all tiers OK (torch 2.11.0+cu130 CUDA, hardware
-  H.264 WebCodecs, Chrome 157 with HTML-in-Canvas). Vendor now also pins
-  VideoDepthAnything @ 4f5ae231 + `video_depth_anything_vits.pth` (downloaded, sha256-checked).
-  Whisper runs on CPU (ctranslate2 cannot load `cublas64_12.dll`). Test media: `../wolf.mp4`;
-  `examples/montage/clips/` (gitignored). `examples/wolf/wolf.{matte,depth}.mp4` are
-  gitignored; regenerate with the commands in the edit's comments.
+- **Environment Status:** `kinetix doctor` all tiers OK (torch 2.11.0+cu130, hardware H.264
+  WebCodecs, Chrome 157). Whisper on CPU (no `cublas64_12.dll`). Test media: `../wolf.mp4`;
+  `examples/montage/clips/` and `bench/media/` (both gitignored). Long clip: rebuild with the
+  two ffmpeg commands in ADR-026's context (3 test clips + music, looped to 1200 s, 1080p30).
+  Dogfood loop: `uv run kinetix mcp --http --port 8765` then `bench/mcp_call.py <tool> '<json>'`
+  (restart the server after code changes: it keeps running the old code).
 
 - **Last Verified Command & Result:**
-  - Full gate `ruff check` + `ruff format --check` + `ty check` + `pytest` -> clean, **103 passed**
-    (incl. real SAM2 + MatAnyone2 and Video-Depth-Anything runs).
-  - `kinetix depth ../wolf.mp4 --out examples/wolf/wolf.depth.mp4`: 241 frames in 17.8 s,
-    **22 fps, 3.5 GB peak VRAM**, shimmer 1.06x the picture's (DA-V2-Small: 2.03x).
-  - `kinetix export examples/wolf` (rack focus + fog + matte, 3 decoders): 600 frames 1080p60
-    at **94.7 fps**, 8.6 s cold.
-  - Fused attention vs vendored attention: max abs diff 1e-7 (11 -> 22 fps, 7.1 -> 3.5 GB).
+  - Via MCP on the 20-min clip: cold `ingest` **75.6 s** (was 185), response 1.5K chars (was
+    54K); windowed `analyze` 0.1 s / 2.1K chars; `export` of a 36000-frame 1080p30 edit
+    **259 s, 149.5 fps** (was 612 s / 64.7), 1200.000 s output with audio, frames checked by
+    sheet; `inspect_frames` on the export 0.37 s (was 58 s).
+  - `bench/bench_parallel.py` (30 s slice): 1 tab 181 fps, 2-3 tabs ~198 fps -> rejected.
+  - Full gate: ruff/ty clean, **115 passed in 76 s** (slowest: real depth run 17 s, roto 8 s).
+    A 20-min hang was a decoder bug the suite caught (see gotchas), not a slow suite.
 
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/depth.py` — streamed VDA windows, per-shot depth
-  - `src/kinetix/runtime/glsl/depth.glsl` — kx_focus, kx_depthfog, kx_coc, kx_depth
-  - `src/kinetix/api.py`, `capabilities.py` — `depth` capability (api.depth_pass)
-  - `src/kinetix/proxy.py` — rgb_blocks, gray_video_command (shared, from roto)
-  - `src/kinetix/vendor.py` — require_tier(repos, models, fix) shared
-  - `src/kinetix/roto.py` — uses shared helpers; writable frames
-  - `src/kinetix/cli.py` — escape Rich markup in help/errors
-  - `examples/wolf/edit.html` — rack focus to wolf, depth fog
-  - `vendor.toml`, `pyproject.toml`, `uv.lock` — VDA pin, weights, easydict
-  - `tests/test_depth.py`, `tests/test_toolkit.py` — fake-model windowing, GLSL compile
-  - `bench/depth_spike.py`, `bench/vda_spike.py` — DA-V2 vs VDA measurements
-  - docs: SKILL (depth row, recipe), ARCHITECTURE, PLAN, DECISIONS ADR-025
+  - `src/kinetix/proxy.py` — motion thumb output; cached_proxy lookup
+  - `src/kinetix/eyes.py` — reads thumb, not proxy
+  - `src/kinetix/api.py` — windowed analyze; ears overlap; seek inspect
+  - `src/kinetix/sheet.py` — tiles from proxy or seeking
+  - `src/kinetix/project.py` — proxy height follows edit height
+  - `src/kinetix/runtime/kinetix.js` — lookahead decode; one encoder/run
+  - `src/kinetix/mcp_server.py` — compact text; current agent instructions
+  - `tests/test_m1.py`, `test_edit.py`, `test_ingest.py` — thumb, seek, segments, windows
+  - `bench/mcp_call.py`, `bench_parallel.py`, `eyes_parallel_spike.py` — dogfood + spikes
+  - docs: DECISIONS ADR-026, PLAN M3, SKILL loop, ARCHITECTURE
 
 - **Locked Invariants / Gotchas Discovered:**
-  - Depth is normalised per shot over +-15 frames: values compare within a shot only.
-  - Per-pixel 2.5D parallax warps ghost silhouettes (soft depth edge vs sharp image edge),
-    even with a fixed-point inverse: rejected; parallax = move matte-cut layers.
-  - DoF must gather over the full max radius with per-tap reach (scatter-as-gather);
-    gathering within the pixel's own radius draws a bright rim round blurred dark subjects.
-  - Vendored VDA attention is monkeypatched to `F.scaled_dot_product_attention` at load
-    (no xformers on Windows). VDA's repo has a top-level `utils` package on sys.path.
-  - Typer/Rich parse `[...]` in docstrings as markup: CLI help is escaped centrally.
-  - Running code from a fresh clone in the scratchpad is refused: vendor via `vendor.toml`.
-  - Earlier: Session thread for all browser work; cache locks + unique temps; Hydra reset in
-    roto; no backticks in runtime GLSL comments; 20 Hz drop grid; LF/CRLF via git restore.
+  - Any capability response must stay bounded for 20-minute footage: window + cap 400 +
+    `truncated`, counts for the whole clip. Measure response size via MCP for new tools.
+  - Every export segment must open AUD, SPS, PPS, IDR (one encoder per run forces an IDR
+    per segment; `test_export_is_frame_exact...` checks real files).
+  - Decode is lookahead: never reintroduce a per-frame `flush()`. Outputs below the requested
+    frame are closed on arrival and forward jumps skip straight to k (every proxy frame is an
+    IDR): held VideoFrames exhaust the hardware pool and then `flush()` never returns.
+  - Seeking a CFR file: aim a quarter frame early (`sheet.seek_time`). VFR -> build the proxy.
+  - A long-lived MCP server runs the code it started with; restart it to test changes.
+  - Earlier: Session thread for browser work; cache locks; Hydra reset; no backticks in GLSL
+    comments; 20 Hz drop grid; depth per shot +-15 frames; scatter-as-gather DoF.
 
 - **Exact Next 1–3 Steps:**
-  1. Long videos: render segments in 2-3 pages in parallel (measure 1 vs 2 vs 3 pages);
-     then ingest + export a real 20-minute clip end to end; measure every stage.
-  2. Matte quality: re-seed for objects entering later (SAM2 video predictor or keyframe
-     re-clicks); layer parallax recipe from mattes.
-  3. `lint-edit` taste linter, then the real benchmark against HyperFrames (ADR-002).
+  1. Matte quality: re-seed for objects entering later (SAM2 video predictor or keyframe
+     re-clicks); a layer-parallax recipe from mattes; test via MCP `rotoscope`.
+  2. `lint-edit` taste linter (ADR-015) as a capability; then the real HyperFrames benchmark
+     (ADR-002) on the same clip.
+  3. Ingest of many clips: spike 1 vs 2 workers (NVENC is one chip; overlap CPU passes).
 
 - **Open questions for the user:** none blocking.
 

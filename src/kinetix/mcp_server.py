@@ -6,32 +6,44 @@ A tool returns exactly the JSON the CLI prints with `--json`.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, TextContent
 
 from kinetix import __version__, session
 from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
 from kinetix.errors import KinetixError
 
 INSTRUCTIONS = (
-    "KinetixHTML video editor. Call `analyze` on footage before making any cut decision; "
-    "all positions are integer frame indices. Results are cached by content hash, so "
-    "repeat calls are free. Use `inspect_frame` to look at a frame (returns a PNG path). "
-    "Read SKILL.md in the project root for the editing craft rules."
+    "KinetixHTML video editor. Start with `ingest` on the folder of clips: one call gives "
+    "every clip's shots, impacts, tempo, beat grid and drops plus a contact sheet PNG to look "
+    "at. For exact beats/shots in a section use `analyze` with start/end (frame indices; "
+    "long footage is analysed section by section). Look with `inspect_frames` before cutting. "
+    "Then `new_edit`, write edit.html (HTML/CSS/JS/GLSL; SKILL.md in the project root is the "
+    "SDK and the craft rules), check your own frames with `render_frame`, and `export` "
+    "(only changed segments re-render). `rotoscope` and `depth` are cached AI passes for "
+    "type behind a subject, focus pulls and depth fog. Everything is cached by content hash."
 )
 
 
-def _tool(capability: Capability) -> Callable[..., dict[str, object]]:
-    def tool(**arguments: object) -> dict[str, object]:
+def _tool(capability: Capability) -> Callable[..., CallToolResult]:
+    def tool(**arguments: object) -> CallToolResult:
         try:
-            return call(capability, **arguments)
+            result = call(capability, **arguments)
         except KinetixError as exc:
             # ToolError is the SDK's "the caller can fix this" channel: its message reaches
             # the agent verbatim. Any other exception is reported as an opaque crash, which
             # would hide the fix line the agent needs to recover on its own.
             raise ToolError(f"{exc} | fix: {exc.fix}" if exc.fix else str(exc)) from exc
+        # Compact text: the SDK's default text copy is indented JSON, 1.5x the structured
+        # result, and the text is what most clients put in the model's context.
+        text = json.dumps(result, separators=(",", ":"))
+        return CallToolResult(
+            content=[TextContent(type="text", text=text)], structured_content=result
+        )
 
     mirror_signature(tool, capability, returns=dict[str, object])
     return tool

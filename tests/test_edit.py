@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -60,10 +61,34 @@ def brightness(path: Path) -> list[float]:
     return [float(frame.astype(np.float64).mean()) for frame in eyes.gray_frames(path)]
 
 
+def _segment_frames(segment: Path) -> int:
+    ffprobe = which("ffprobe")
+    assert ffprobe
+    shown = ["-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"]
+    probe = run([ffprobe, "-v", "error", "-f", "h264", "-i", str(segment), *shown], timeout=60.0)
+    return int(probe.stdout.strip().strip(","))
+
+
 def test_export_is_frame_exact_and_cached_by_draw_commands(tmp_path: Path) -> None:
+    from kinetix import paths
+
     edit = make_edit(tmp_path / "e", basic())
+    folder = paths.cache_dir() / "segments"
+    before = set(folder.glob("*.h264"))
     first = api.export(str(edit), bitrate_mbps=2.0)
     assert (first.frames, first.segments, first.segments_rendered) == (FRAMES, SEGMENTS, SEGMENTS)
+    # One encoder renders the whole run; each segment must still be a self-contained stream
+    # (own SPS, exactly its frames) so any cached segment can start a file.
+    made = sorted(set(folder.glob("*.h264")) - before)
+    assert len(made) == SEGMENTS
+    for segment in made:
+        data = segment.read_bytes()
+        types = [data[m.end()] & 0x1F for m in re.finditer(rb"\x00\x00\x01", data[:4096])]
+        first_slice = next(i for i, t in enumerate(types) if t in (1, 5))
+        assert types[first_slice] == 5, f"{segment.name} must open on an IDR: {types}"
+        assert {7, 8} <= set(types[:first_slice]), f"{segment.name} needs its own SPS/PPS"
+    assert sum(_segment_frames(p) for p in made) == FRAMES
+    assert {_segment_frames(p) for p in made} == {round(FPS * export.SEGMENT_SECONDS)}
 
     levels = brightness(Path(first.path))
     assert max(levels[:SWITCH]) < 60 and min(levels[SWITCH:]) > 200, "DOM change on its exact frame"
@@ -162,6 +187,15 @@ def test_author_mistakes_are_reported_with_their_cause(
     assert expected in str(excinfo.value) and excinfo.value.fix
 
 
+def test_new_edit_commands_survive_spaces_in_the_path(tmp_path: Path) -> None:
+    import shlex
+
+    folder = str(tmp_path / "my edit")
+    created = api.new_edit(folder)
+    assert shlex.split(created.export)[-1] == folder
+    assert shlex.split(created.preview)[-1] == folder
+
+
 def test_new_edit_scaffold_exports(tmp_path: Path) -> None:
     created = api.new_edit(str(tmp_path / "fresh"))
     assert Path(created.path).name == "edit.html"
@@ -169,3 +203,20 @@ def test_new_edit_scaffold_exports(tmp_path: Path) -> None:
     assert result.frames == 300 and (result.width, result.height) == (1920, 1080)
     with pytest.raises(KinetixError, match="already exists"):
         api.new_edit(str(tmp_path / "fresh"))
+
+
+@pytest.mark.parametrize(
+    ("edit_height", "proxy"), [(180, 720), (720, 720), (1080, 1080), (1350, 1440), (4320, 2160)]
+)
+def test_edits_render_from_frames_at_least_as_tall_as_the_output(
+    edit_height: int, proxy: int
+) -> None:
+    from kinetix import project
+
+    assert project.proxy_height(edit_height) == proxy
+
+
+def test_asset_proxy_is_never_taller_than_the_source(clip: Path) -> None:
+    from kinetix import project
+
+    assert project.asset_manifest(clip, 1080)["height"] == 360, "the test clip is 640x360"

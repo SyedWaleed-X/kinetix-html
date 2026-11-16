@@ -104,8 +104,11 @@ def test_ingest_summarises_every_clip(footage: Path) -> None:
 def test_beats_agree_in_seconds_between_a_video_and_its_audio(footage: Path) -> None:
     clips = {c.name: c for c in api.ingest(str(footage)).clips}
     video, audio = clips["a.mp4"], clips["music.m4a"]
-    assert video.beats_s and len(video.beats_s) == len(audio.beats_s)
-    assert max(abs(a - b) for a, b in zip(video.beats_s, audio.beats_s, strict=True)) < 0.05
+    assert video.beat_count and video.beat_count == audio.beat_count
+    assert video.first_beat_s is not None and audio.first_beat_s is not None
+    assert abs(video.first_beat_s - audio.first_beat_s) < 0.05
+    assert video.beat_period_s and audio.beat_period_s
+    assert abs(video.beat_period_s - audio.beat_period_s) < 0.01
     assert len(video.drops_s) == len(audio.drops_s)
 
 
@@ -120,3 +123,14 @@ def test_inspect_frames_builds_one_labelled_grid(clip: Path) -> None:
     assert Path(result.path).suffix == ".png" and Path(result.path).stat().st_size > 1000
     again = api.inspect_frames(str(clip), "0-120:20", columns=4)
     assert again.path == result.path, "sheets are cached by content"
+
+
+def test_analyze_window_and_cap_keep_responses_bounded(clip: Path) -> None:
+    whole = api.analyze(str(clip))
+    window = api.analyze(str(clip), start=45, end=75)
+    assert (window.start, window.end) == (45, 75)
+    assert [shot.start for shot in window.shots] == [45]
+    assert all(45 <= f < 75 for f in window.beat_frames)
+    assert window.beat_frames == [f for f in whole.beat_frames if 45 <= f < 75]
+    assert (window.shot_count, window.beat_count) == (whole.shot_count, whole.beat_count)
+    assert not whole.truncated
