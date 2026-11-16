@@ -116,3 +116,8 @@ Decision: `runtime/glsl/*.glsl` define `kx_*` functions; a shader that calls one
 Why: functions compose freely (blur along a layer's own velocity, ink only on the drop) where presets cannot; one pass per post stage keeps cost flat. Measured (`bench/bench_post.py`, wolf.mp4, 1080p60 + HW encode): every effect and a 5-effect chain render at 196-211 fps vs 198 baseline — shading is free, decode/encode is the ceiling. The included text is part of the shader's command hash, so editing a snippet re-renders exactly the segments that use it.
 Revisit: when an effect needs a separate buffer (true wide bloom, temporal echo), add a named render target to the runtime rather than faking it in one pass.
 
+
+**ADR-023 — Warm browser session + 1 s segments + cached audio mix (measured)**
+Decision: long-running entry points (`kinetix mcp`, `kinetix watch`) install a `session.Session`: one Chrome on one dedicated thread (Playwright's sync API is thread-bound; MCP calls tools from worker threads), one tab per edit, re-navigated per use. Segments are 1 s. The audio mix is cached by its inputs; the splice streams segment bytes into ffmpeg's stdin. Playwright is imported lazily.
+Why: profiling a one-change re-export (3.3 s) showed Chrome start + page open 1.25 s, render 0.93 s, splice + audio re-mix 0.45 s, imports 0.5 s — no single fix reaches < 1 s. `bench/bench_reedit.py` (wolf edit, median of 4): 2 s segments cold 2.95 s / warm 2.02 s; **1 s segments warm 0.83 s** (+6% file size); 0.5 s warm 0.98 s (more encoder start-ups). CLI import time 0.72 -> 0.45 s.
+Revisit: one-shot CLI re-edits stay ~2-3 s (cold Chrome); if humans need that faster, add a detached daemon reachable over CDP (attach measured at 0.41 s vs 0.84 s cold launch, `bench/bench_warm.py`).

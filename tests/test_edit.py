@@ -1,6 +1,7 @@
 """The open edit contract: arbitrary HTML/JS/GLSL edits, deterministic, cached by commands."""
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,8 @@ from kinetix.proc import run, which
 pytestmark = pytest.mark.slow  # every test here drives a real headless browser
 
 FPS = 30
-FRAMES = 150  # 5 s => three 2-second segments: [0,60) [60,120) [120,150)
+FRAMES = 150  # 5 s; the late keyframe below (frames 130-149) sits in the last segment
+SEGMENTS = math.ceil(FRAMES / round(FPS * export.SEGMENT_SECONDS))
 SWITCH = 75  # the HTML layer turns white on this frame
 
 PAGE = """<!doctype html><meta charset="utf-8">
@@ -61,7 +63,7 @@ def brightness(path: Path) -> list[float]:
 def test_export_is_frame_exact_and_cached_by_draw_commands(tmp_path: Path) -> None:
     edit = make_edit(tmp_path / "e", basic())
     first = api.export(str(edit), bitrate_mbps=2.0)
-    assert (first.frames, first.segments, first.segments_rendered) == (FRAMES, 3, 3)
+    assert (first.frames, first.segments, first.segments_rendered) == (FRAMES, SEGMENTS, SEGMENTS)
 
     levels = brightness(Path(first.path))
     assert max(levels[:SWITCH]) < 60 and min(levels[SWITCH:]) > 200, "DOM change on its exact frame"

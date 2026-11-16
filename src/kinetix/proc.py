@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,3 +123,33 @@ def stream_stdout(cmd: Sequence[str]) -> Generator[IO[bytes]]:
         if child.wait() != 0:
             errlog.seek(0)
             raise KinetixError(f"{Path(cmd[0]).stem} failed: {_last_line(errlog.read())}")
+
+
+def feed(cmd: Sequence[str], chunks: Iterable[bytes], *, timeout: float = 1800.0) -> Result:
+    """Run ``cmd`` writing ``chunks`` to its stdin (e.g. video bytes into ffmpeg).
+
+    Saves writing an intermediate file. stderr goes to a temp file for the same deadlock
+    reason as stream_stdout; stdout is discarded (the output is a file named in cmd).
+    """
+    with tempfile.TemporaryFile() as errlog:
+        try:
+            child = subprocess.Popen(
+                list(cmd), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errlog
+            )
+        except FileNotFoundError:
+            return Result(EXIT_NOT_FOUND, "", f"executable not found: {cmd[0]}")
+        if child.stdin is None:  # cannot happen with stdin=PIPE; narrows the type
+            raise KinetixError(f"{cmd[0]}: no stdin pipe")
+        # A child that exits early closes the pipe; that is not an error here because its
+        # exit code and stderr, checked below, say what actually went wrong.
+        with contextlib.suppress(BrokenPipeError), child.stdin:
+            for chunk in chunks:
+                child.stdin.write(chunk)
+        try:
+            code = child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            return Result(EXIT_TIMEOUT, "", f"timed out after {timeout:.0f}s: {cmd[0]}")
+        errlog.seek(0)
+        return Result(code, "", errlog.read().decode("utf-8", errors="replace"))

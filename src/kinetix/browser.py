@@ -15,7 +15,7 @@ from kinetix.errors import KinetixError
 from kinetix.serve import serve
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Browser, Page, Playwright
 
 # None = Playwright's bundled Chromium (last resort: no H.264 WebCodecs encoder).
 CHANNELS: tuple[str | None, ...] = ("chrome", "msedge", None)
@@ -130,44 +130,49 @@ def probe_browser(timeout_ms: int = 30_000) -> BrowserProbe:
     return BrowserProbe(None, errors)
 
 
-@contextmanager
-def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page, str]]:
-    """Open ``url`` in the first launchable Chromium (system Chrome/Edge first), headless.
-
-    Yields (page, channel). Page-side JavaScript errors are raised as KinetixError instead of
-    leaving the caller waiting on a promise that will never resolve.
-    """
+def launch(pw: Playwright) -> tuple[Browser, str]:
+    """Launch the first available Chromium (system Chrome/Edge first), headless, tuned for
+    rendering. Returns (browser, channel name)."""
     from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
 
     failures: list[str] = []
+    for channel in CHANNELS:
+        label = channel or "chromium"
+        try:
+            return pw.chromium.launch(channel=channel, headless=True, args=list(RENDER_ARGS)), label
+        except PlaywrightError as exc:
+            failures.append(f"{label}: {str(exc).splitlines()[0]}")
+    raise KinetixError(
+        f"no Chromium could be launched ({'; '.join(failures)})",
+        fix="install Google Chrome, or run: uv run playwright install chromium",
+    )
+
+
+@contextmanager
+def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page, str]]:
+    """Open ``url`` in a freshly launched headless Chromium. Yields (page, channel).
+
+    Page-side JavaScript errors during load are raised as KinetixError instead of leaving the
+    caller waiting on a promise that will never resolve.
+    """
+    from playwright.sync_api import sync_playwright
+
     page_errors: list[object] = []
 
     def record_error(error: object) -> None:  # Playwright cannot wrap a bare list.append
         page_errors.append(error)
 
     with sync_playwright() as pw:
-        for channel in CHANNELS:
-            label = channel or "chromium"
-            try:
-                browser = pw.chromium.launch(channel=channel, headless=True, args=list(RENDER_ARGS))
-            except PlaywrightError as exc:
-                failures.append(f"{label}: {str(exc).splitlines()[0]}")
-                continue
-            try:
-                page = browser.new_page(viewport={"width": width, "height": height})
-                page.on("pageerror", record_error)
-                page.goto(url)
-                if page_errors:
-                    raise KinetixError(
-                        f"edit.html failed to start: {page_errors[0]}",
-                        fix="fix the script error in edit.html",
-                    )
-                yield page, label
-            finally:
-                browser.close()
-            return
-    raise KinetixError(
-        f"no Chromium could be launched ({'; '.join(failures)})",
-        fix="install Google Chrome, or run: uv run playwright install chromium",
-    )
+        browser, label = launch(pw)
+        try:
+            page = browser.new_page(viewport={"width": width, "height": height})
+            page.on("pageerror", record_error)
+            page.goto(url)
+            if page_errors:
+                raise KinetixError(
+                    f"edit.html failed to start: {page_errors[0]}",
+                    fix="fix the script error in edit.html",
+                )
+            yield page, label
+        finally:
+            browser.close()

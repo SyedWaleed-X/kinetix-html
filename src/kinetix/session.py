@@ -1,0 +1,148 @@
+"""A browser that outlives one command, for long-running processes (MCP server, `watch`).
+
+Cold, every export pays ~1.3 s to start Chrome and open the edit, plus ~0.5 s of Python
+start-up (profiled 2026-11-16, see HANDOFF). A session starts Chrome once and keeps one tab
+per edit, which is re-navigated (not recreated) on each use, so a re-export pays for the
+frames it renders and little else.
+
+Playwright's sync API is bound to the thread that started it, while the MCP server may
+call tools from any worker thread. So a session owns exactly one thread and every
+browser-touching call is submitted to it through `run`.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+
+from kinetix import paths, project
+from kinetix.browser import launch
+from kinetix.errors import KinetixError
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, Page, Playwright
+
+T = TypeVar("T")
+
+# The session long-running entry points install. Capability functions dispatch to it when
+# present and otherwise fall back to a one-shot browser, so the same code serves both.
+ACTIVE: Session | None = None
+
+
+@dataclass
+class _Tab:
+    page: Page
+    url: str
+    stack: ExitStack  # owns the loopback server serving this edit
+    errors: list[object] = field(default_factory=list)
+
+
+class Session:
+    def __init__(self) -> None:
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kinetix-browser")
+        self._thread: int | None = None
+        self._playwright: Playwright | None = None
+        self._browser: Browser | None = None
+        self._tabs: dict[Path, _Tab] = {}
+        self.browser_name = ""
+
+    def on_thread(self) -> bool:
+        return threading.get_ident() == self._thread
+
+    def run(self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:  # noqa: ANN401
+        """Call ``fn`` on the session's browser thread and return its result."""
+        if self.on_thread():
+            return fn(*args, **kwargs)
+        return cast(T, self._worker.submit(self._enter, fn, args, kwargs).result())
+
+    def _enter(self, fn: Callable[..., T], args: tuple[Any, ...], kwargs: dict[str, Any]) -> T:
+        self._thread = threading.get_ident()
+        return fn(*args, **kwargs)
+
+    def _ensure_browser(self) -> Browser:
+        if self._browser is not None and self._browser.is_connected():
+            return self._browser
+        from playwright.sync_api import sync_playwright
+
+        self._tabs.clear()  # tabs of a dead browser are dead too
+        if self._playwright is None:
+            self._playwright = sync_playwright().start()
+        self._browser, self.browser_name = launch(self._playwright)
+        return self._browser
+
+    def _tab(self, edit: Path) -> _Tab:
+        tab = self._tabs.get(edit)
+        if tab is not None and not tab.page.is_closed():
+            return tab
+        browser = self._ensure_browser()
+        stack = ExitStack()
+        server = stack.enter_context(project.hosted(edit, sink=paths.cache_dir()))
+        # The viewport does not affect output (see export.opened).
+        page = browser.new_page(viewport={"width": 1280, "height": 720})
+        tab = _Tab(page, project.page_url(server, edit), stack)
+
+        # A named function: Playwright cannot register a bare builtin like list.append.
+        def record(error: object) -> None:
+            tab.errors.append(error)
+
+        page.on("pageerror", record)
+        self._tabs[edit] = tab
+        return tab
+
+    @contextmanager
+    def page(self, edit: Path) -> Generator[Page]:
+        """A freshly loaded tab showing ``edit``. Must be used on the session thread."""
+        if not self.on_thread():
+            raise RuntimeError("Session.page() must run on the session thread: use run()")
+        from playwright.sync_api import Error as PlaywrightError
+
+        tab = self._tab(edit)
+        tab.errors.clear()
+        try:
+            # A full navigation, not a cached tab state: the edit's files may have changed
+            # and a scene callback may have mutated the DOM during the previous use.
+            tab.page.goto(tab.url)
+        except PlaywrightError:
+            self._drop(edit)
+            raise
+        if tab.errors:
+            raise KinetixError(
+                f"edit.html failed to start: {tab.errors[0]}",
+                fix="fix the script error in edit.html",
+            )
+        yield tab.page
+
+    def _drop(self, edit: Path) -> None:
+        tab = self._tabs.pop(edit, None)
+        if tab is not None:
+            tab.stack.close()
+
+    def close(self) -> None:
+        def shutdown() -> None:
+            for edit in list(self._tabs):
+                self._drop(edit)
+            if self._browser is not None:
+                self._browser.close()
+            if self._playwright is not None:
+                self._playwright.stop()
+
+        self.run(shutdown)
+        self._worker.shutdown(wait=True)
+
+
+@contextmanager
+def activated() -> Generator[Session]:
+    """Install a session as ACTIVE for the duration of a long-running command."""
+    global ACTIVE
+    session = Session()
+    ACTIVE = session
+    try:
+        yield session
+    finally:
+        ACTIVE = None
+        session.close()

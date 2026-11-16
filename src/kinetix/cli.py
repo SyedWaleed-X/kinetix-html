@@ -204,5 +204,53 @@ def preview(
             console.print("stopped", style="dim")
 
 
+@app.command()
+def watch(
+    edit: Annotated[Path, typer.Argument(help="Edit folder or edit.html.")],
+    out: Annotated[
+        Path | None, typer.Option(help="Output MP4 (default: out.mp4 in the edit).")
+    ] = None,
+    bitrate_mbps: Annotated[float, typer.Option(help="Video bitrate.")] = 12.0,
+) -> None:
+    """Re-export whenever a file of the edit changes, using one warm browser (Ctrl+C to stop)."""
+    import time
+
+    from kinetix import export as export_pass
+    from kinetix import project, session
+
+    try:
+        source = project.locate(edit)
+    except KinetixError as exc:
+        console.print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(1) from exc
+    target = out or source.parent / "out.mp4"
+    seen = ""
+    console.print(f"watching {source.parent} -> {target}  (Ctrl+C to stop)", highlight=False)
+    with session.activated():
+        try:
+            while True:
+                stamp = project.fingerprint(source, exclude=target)
+                if stamp != seen:
+                    seen = stamp
+                    try:
+                        result = export_pass.export(
+                            source, target, bitrate=round(bitrate_mbps * 1e6)
+                        )
+                    except KinetixError as exc:
+                        console.print(f"[red]error:[/] {exc}", highlight=False, markup=False)
+                    else:
+                        console.print(
+                            f"exported in {result.seconds:.2f}s "
+                            f"({result.segments_rendered}/{result.segments} segments rendered)",
+                            highlight=False,
+                        )
+                    # The export itself may touch files (e.g. out.mp4 outside the edit's
+                    # folder is excluded, but editors write temp files): re-read the stamp.
+                    seen = project.fingerprint(source, exclude=target)
+                time.sleep(0.2)
+        except KeyboardInterrupt:
+            console.print("stopped", style="dim")
+
+
 if __name__ == "__main__":
     app()

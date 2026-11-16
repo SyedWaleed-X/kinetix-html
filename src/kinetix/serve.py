@@ -29,7 +29,9 @@ LOOPBACK = "127.0.0.1"
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 _CHUNK = 1 << 16
 SINK_PREFIX = "/__sink/"
-_SINK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")  # a bare file name: no path parts
+# A file name, optionally inside ONE existing sub-folder of the sink ("segments/x.h264"):
+# no "..", no absolute paths, no deeper nesting.
+_SINK_NAME = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 Route = tuple[bytes, str]  # (body, content-type)
 # A handler answers GET <path>?<query>. It returns a body, or a file to stream (with
@@ -92,7 +94,8 @@ class _Handler(BaseHTTPRequestHandler):
         name = url_path.removeprefix(SINK_PREFIX)
         sink = self._app.sink
         length = int(self.headers.get("Content-Length") or -1)
-        if sink is None or not url_path.startswith(SINK_PREFIX) or not _SINK_NAME.match(name):
+        valid = sink is not None and url_path.startswith(SINK_PREFIX) and _SINK_NAME.match(name)
+        if not valid or sink is None or not (sink / name).parent.is_dir():
             self._head(HTTPStatus.NOT_FOUND, "text/plain", 0, {})
             return
         if length < 0:

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from kinetix import __version__
+from kinetix import __version__, session
 from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
 from kinetix.errors import KinetixError
 
@@ -47,7 +47,10 @@ def build() -> MCPServer:
 def serve(*, http: bool, host: str, port: int) -> None:
     """Block serving MCP. stdio by default (stdout is the wire); ``http`` listens on a port."""
     server = build()
-    if http:
-        server.run(transport="streamable-http", host=host, port=port)
-    else:
-        server.run()
+    # One warm browser for the server's lifetime: an agent re-exports and re-renders frames
+    # many times per edit, and each would otherwise pay a cold Chrome start.
+    with session.activated():
+        if http:
+            server.run(transport="streamable-http", host=host, port=port)
+        else:
+            server.run()

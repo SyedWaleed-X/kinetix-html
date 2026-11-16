@@ -6,32 +6,33 @@
 
 A segment is an independent H.264 elementary stream (ADR-017), so the splice is a byte
 concatenation and a re-edit costs only its dirty segments. If no project file changed
-since the last export, the browser is not launched at all.
+since the last export, the browser is not launched at all. Inside a long-running process
+(`kinetix mcp`, `kinetix watch`) the browser is a warm `session.Session`.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page
-
-from kinetix import cache, project
-from kinetix.browser import chromium_page
+from kinetix import cache, paths, project, session
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run
+from kinetix.proc import feed, require, run
 
-SEGMENT_SECONDS = 2  # short enough that an edit dirties little, long enough to amortise
-#                      the ~tens of ms it costs to spin up an encoder per segment
+if TYPE_CHECKING:  # playwright costs ~0.3 s to import: only pay for it when a page opens
+    from playwright.sync_api import Page
+
+# Measured (bench/bench_reedit.py, wolf edit, one keyframe changed): 1 s segments re-export
+# in 0.83 s warm vs 2.0 s for 2 s segments, for +6% file size (one more IDR per second);
+# 0.5 s is slower again (more encoder start-ups). An edit dirties whole segments, so this
+# is the granularity of every re-edit.
+SEGMENT_SECONDS: float = 1.0
 _COPY_CHUNK = 1 << 20
 _READY = """async () => {
   if (!window.__kinetix) throw new Error('edit.html never called Kinetix.edit()');
@@ -60,6 +61,8 @@ class Export:
 def _page_call(page: Page, script: str, argument: object = None) -> Any:  # noqa: ANN401
     # Any is honest here: the value is whatever JSON the page script returned.
     """Run page code; an error thrown in the edit becomes a KinetixError with its message."""
+    from playwright.sync_api import Error as PlaywrightError
+
     try:
         return page.evaluate(script, argument)
     except PlaywrightError as exc:
@@ -68,15 +71,24 @@ def _page_call(page: Page, script: str, argument: object = None) -> Any:  # noqa
 
 
 @contextmanager
-def opened(edit: Path, *, sink: Path | None = None) -> Generator[tuple[Page, str, dict[str, Any]]]:
-    """Serve an edit, open it headless and wait until it is ready.
+def opened(edit: Path) -> Generator[tuple[Page, str, dict[str, Any]]]:
+    """Open an edit headless and wait until it is ready, in the warm session if one is
+    active (and we are on its thread), else in a one-shot browser.
 
     Yields (page, browser name, info) where info is {width, height, fps, frames, htmlMode}.
+    The page may upload to `/__sink/<folder>/<file>` for any folder of the cache.
     """
+    active = session.ACTIVE
+    if active is not None and active.on_thread():
+        with active.page(edit) as page:
+            yield page, active.browser_name, _page_call(page, _READY)
+        return
+    from kinetix.browser import chromium_page
+
     # The viewport does not affect output: the canvas keeps its true pixel size and is only
     # visually scaled, and VideoFrame reads the backing store.
     with (
-        project.hosted(edit, sink=sink) as server,
+        project.hosted(edit, sink=paths.cache_dir()) as server,
         chromium_page(project.page_url(server, edit), width=1280, height=720) as (page, name),
     ):
         yield page, name, _page_call(page, _READY)
@@ -108,8 +120,8 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str
         if unchanged and all(Path(p).is_file() for p in saved["segments"]):
             return {**saved, "rendered": 0}, "cached", "none", 0.0
 
-    sink = cache.folder("segments")
-    with opened(edit, sink=sink) as (page, browser, info):
+    cache.folder("segments")  # the page uploads into it by name
+    with opened(edit) as (page, browser, info):
         page.evaluate("stamp => window.__kinetix.setFingerprint(stamp)", stamp)
         rate = info["fps"][0] / info["fps"][1]
         described = _page_call(
@@ -122,7 +134,8 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str
             path = cache.entry("segments", key, ".h264")
             paths.append(str(path))
             if not path.is_file():
-                jobs.append({"start": segment["start"], "end": segment["end"], "name": path.name})
+                name = f"segments/{path.name}"
+                jobs.append({"start": segment["start"], "end": segment["end"], "name": name})
         encoder, render_fps = "cached", 0.0
         if jobs:
             report = _page_call(
@@ -149,65 +162,75 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str
     return {**plan, "rendered": len(jobs)}, encoder, browser, render_fps
 
 
-def _audio_args(
-    edit: Path, tracks: list[dict[str, Any]], rate: float
-) -> tuple[list[str], list[str]]:
-    """ffmpeg inputs + filter graph that place every audio track on the edit's timeline."""
+def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any]) -> Path:
+    """The edit's audio mixed to one AAC file, cached by everything that determines it.
+
+    Re-encoding the mix on every export cost ~0.45 s for 10 s of audio and grows with the
+    video's length; a picture-only edit should not pay for audio that did not change.
+    """
+    rate = info["fps"][0] / info["fps"][1]
+    sources = [(edit.parent / track["src"]).resolve() for track in tracks]
+    missing = [t["src"] for t, s in zip(tracks, sources, strict=True) if not s.is_file()]
+    if missing:
+        raise KinetixError(
+            f"audio file not found: {missing[0]}", fix="path is relative to the edit"
+        )
+    states = [[str(s), s.stat().st_size, s.stat().st_mtime_ns] for s in sources]
+    key = cache.key_of("audio", tracks, states, info["frames"], info["fps"])
+    out = cache.entry("audio", key, ".m4a")
+    if out.is_file():
+        return out
     inputs: list[str] = []
     chains: list[str] = []
-    for index, track in enumerate(tracks, start=1):  # input 0 is the video stream
-        source = (edit.parent / track["src"]).resolve()
-        if not source.is_file():
-            raise KinetixError(
-                f"audio file not found: {track['src']}", fix="path is relative to the edit"
-            )
+    for index, (track, source) in enumerate(zip(tracks, sources, strict=True)):
         inputs += ["-i", str(source)]
         delay_ms = round(track["at"] / rate * 1000)
         chains.append(f"[{index}:a]adelay={delay_ms}:all=1,volume={track['gain']}[a{index}]")
-    labels = "".join(f"[a{i}]" for i in range(1, len(tracks) + 1))
+    labels = "".join(f"[a{i}]" for i in range(len(tracks)))
     # normalize=0: amix otherwise divides every track's level by the number of inputs.
-    mix = f"{labels}amix=inputs={len(tracks)}:normalize=0[mix]" if len(tracks) > 1 else ""
-    graph = ";".join([*chains, mix] if mix else chains)
-    final = "[mix]" if mix else "[a1]"
-    return inputs, [
-        "-filter_complex",
-        graph,
-        "-map",
-        "0:v:0",
-        "-map",
-        final,
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-    ]
+    graph = ";".join([*chains, f"{labels}amix=inputs={len(tracks)}:normalize=0[mix]"])
+    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph]
+    # -t: audio longer than the picture is cut at the last frame.
+    cmd += ["-map", "[mix]", "-c:a", "aac", "-b:a", "192k", "-t", f"{info['frames'] / rate:.6f}"]
+    with cache.atomic_output(out) as tmp:
+        result = run([*cmd, str(tmp)], timeout=1800.0)
+        if not result.ok:
+            raise KinetixError(f"audio mix failed: {result.error_line}")
+    return out
+
+
+def _segment_bytes(segments: list[str]) -> Iterator[bytes]:
+    for segment in segments:
+        with Path(segment).open("rb") as source:
+            while chunk := source.read(_COPY_CHUNK):
+                yield chunk
 
 
 def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
+    """Segments -> one MP4. Video bytes are streamed into ffmpeg's stdin (no joined temp
+    file); audio, if any, is the cached mix. Both streams are copied, never re-encoded."""
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     info = plan["info"]
-    rate = info["fps"][0] / info["fps"][1]
-    joined = cache.folder("segments") / f".joined-{os.getpid()}.h264"
-    try:
-        with joined.open("wb") as sink:
-            for segment in plan["segments"]:
-                with Path(segment).open("rb") as source:
-                    shutil.copyfileobj(source, sink, _COPY_CHUNK)
-        # A raw H.264 stream carries no timestamps; -framerate tells the demuxer the grid.
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "h264"]
-        cmd += ["-framerate", f"{info['fps'][0]}/{info['fps'][1]}", "-i", str(joined)]
-        if plan["audio"]:
-            inputs, mapping = _audio_args(edit, plan["audio"], rate)
-            # -t: audio longer than the picture is cut at the last frame.
-            cmd += [*inputs, *mapping, "-t", f"{info['frames'] / rate:.6f}"]
-        with cache.atomic_output(out) as tmp_out:
-            result = run(
-                [*cmd, "-c:v", "copy", "-movflags", "+faststart", str(tmp_out)], timeout=1800.0
-            )
-            if not result.ok:
-                raise KinetixError(f"mux failed: {result.error_line}")
-    finally:
-        joined.unlink(missing_ok=True)
+    # A raw H.264 stream carries no timestamps; -framerate tells the demuxer the grid.
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "h264"]
+    cmd += ["-framerate", f"{info['fps'][0]}/{info['fps'][1]}", "-i", "pipe:0"]
+    if plan["audio"]:
+        cmd += [
+            "-i",
+            str(_audio_track(edit, plan["audio"], info)),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+        ]
+    with cache.atomic_output(out) as tmp_out:
+        result = feed(
+            [*cmd, "-c", "copy", "-movflags", "+faststart", str(tmp_out)],
+            _segment_bytes(plan["segments"]),
+        )
+        if not result.ok:
+            raise KinetixError(f"mux failed: {result.error_line}")
 
 
 def _count_frames(path: Path) -> int:
@@ -224,6 +247,9 @@ def _count_frames(path: Path) -> int:
 
 def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
     """Export the edit at ``edit`` to ``out`` (.mp4), re-rendering only dirty segments."""
+    active = session.ACTIVE
+    if active is not None and not active.on_thread():
+        return active.run(export, edit, out, bitrate=bitrate)
     started = time.perf_counter()
     plan, encoder, browser, render_fps = _plan(edit, out, bitrate)
     _splice(edit, plan, out)
@@ -250,9 +276,12 @@ def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
 
 def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:
     """Render one frame of the edit to a PNG in the cache. Returns (png path, edit info)."""
-    sink = cache.folder("frames")
+    active = session.ACTIVE
+    if active is not None and not active.on_thread():
+        return active.run(render_frame, edit, frame)
+    folder = cache.folder("frames")
     name = f"{cache.key_of('frame', str(edit), frame, time.time_ns())}.png"
-    with opened(edit, sink=sink) as (page, _, info):
+    with opened(edit) as (page, _, info):
         if not 0 <= frame < info["frames"]:
             raise KinetixError(
                 f"frame {frame} is outside 0..{info['frames'] - 1}", fix="use a frame in range"
@@ -260,6 +289,6 @@ def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:
         _page_call(
             page,
             "job => window.__kinetix.savePng(job.frame, job.name)",
-            {"frame": frame, "name": name},
+            {"frame": frame, "name": f"frames/{name}"},
         )
-    return sink / name, info
+    return folder / name, info
