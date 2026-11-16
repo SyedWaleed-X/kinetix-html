@@ -59,6 +59,33 @@
     return ((h ^= h >>> 16) >>> 0) / 4294967296;
   }
 
+  // Envelope for hits: 1 on a hit frame, falling to 0 over `tail` frames (curve `power`),
+  // 0 before it. `hits` must be sorted (analyze output is). Binary search, so a 20-minute
+  // beat list costs the same as three hits.
+  function pulse(f, hits, tail = 12, power = 3) {
+    let lo = 0, hi = hits.length; // first hit strictly after f
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (hits[mid] <= f) lo = mid + 1; else hi = mid; }
+    if (lo === 0) return 0;
+    const since = f - hits[lo - 1];
+    return since < tail ? (1 - since / tail) ** power : 0;
+  }
+
+  // Camera-shake offset [dx, dy] in pixels: smooth value noise (not per-frame jitter, which
+  // reads as a glitch), `amount` px peak, `speed` = noise cycles per frame. 0.18 is ~11 Hz
+  // at 60 fps, the range real impact shake lives in; 0.35 already reads as vibration.
+  // Multiply amount by a pulse() for an impulse that decays into stillness.
+  function shake(f, amount, seed = 0, speed = 0.18) {
+    const x = f * speed, i = Math.floor(x), t = x - i, s = t * t * (3 - 2 * t);
+    const axis = (k) => {
+      const a = random(i, seed, k) * 2 - 1, b = random(i + 1, seed, k) * 2 - 1;
+      return (a + (b - a) * s) * amount;
+    };
+    return [axis(1), axis(2)];
+  }
+
+  // Edit frame for a frame of a clip at another rate (analyze reports clip frames).
+  const toFrame = (clipFrame, clipFps, editFps) => Math.round((clipFrame * editFps) / clipFps);
+
   // cyrb53: a fast 53-bit string hash. Two seeds are chained for the segment keys below.
   function hash53(text, seed = 0) {
     let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
@@ -108,14 +135,23 @@
     const bar = document.createElement('div'); bar.id = 'k-bar';
     bar.innerHTML = '<button id="k-toggle">play</button><input id="k-scrub" type="range" min="0" value="0" step="1"><span id="k-readout"></span>';
     const errorBox = document.createElement('div'); errorBox.id = 'k-error';
-    document.body.append(fit, bar, errorBox);
     // The canvas keeps its true pixel size in layout (DOM snapshots depend on it) and is
     // only visually scaled to fit the window.
     const refit = () => {
       const s = Math.min(fit.clientWidth / WIDTH, fit.clientHeight / HEIGHT, 1);
       canvas.style.transform = `scale(${s})`;
     };
-    new ResizeObserver(refit).observe(fit); refit();
+    // A script in <head>, or a page with no body markup, runs before <body> exists; the
+    // stage is mounted once the document is parsed. DOM layers wait for this (see ready).
+    const mounted = new Promise((resolve) => {
+      const mount = () => {
+        document.body.append(fit, bar, errorBox);
+        new ResizeObserver(refit).observe(fit); refit();
+        resolve();
+      };
+      if (document.body) mount();
+      else document.addEventListener('DOMContentLoaded', mount, { once: true });
+    });
 
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: true });
     if (!gl) throw new Error('WebGL2 is not available');
@@ -147,7 +183,11 @@
         if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) return vec4(0.0);
         if (srcFlip) q.y = 1.0 - q.y;
         return texture(src, q);
-      }`;
+      }
+      // tex() with coordinates held inside the picture. Use it for anything that samples
+      // around the pixel (blurs, splits, glows): past the edge tex() is transparent, which
+      // darkens or tints the border.
+      vec4 texc(vec2 p) { return tex(clamp(p, 0.5 / resolution, 1.0 - 0.5 / resolution)); }`;
     const TAIL = `
       void main() { outColor = pixel(uv) * opacity; }`;
     const PASS_THROUGH = 'vec4 pixel(vec2 uv) { return tex(uv); }';
@@ -311,8 +351,29 @@
       return resource;
     }
 
+    // Prepend the toolkit files whose kx_* functions the shader calls, dependencies first.
+    // The full text is what gets hashed, so editing a snippet re-renders what uses it.
+    function withLibrary(source) {
+      const lib = window.Kinetix.glsl || { files: {}, functions: {} };
+      const order = [];
+      const visit = (file) => {
+        if (order.includes(file)) return;
+        for (const dep of lib.files[file].needs) visit(dep);
+        order.push(file);
+      };
+      for (const [, name] of source.matchAll(/\b(kx_\w+)\s*\(/g)) {
+        if (lib.functions[name]) { visit(lib.functions[name]); continue; }
+        const ownDefinition = new RegExp(`\\b(?:void|float|int|bool|vec[234]|mat[234])\\s+${name}\\s*\\(`);
+        if (!ownDefinition.test(source)) {
+          throw new Error(`GLSL toolkit has no function ${name}; available: ${Object.keys(lib.functions).join(', ')}`);
+        }
+      }
+      return order.map((file) => lib.files[file].code).join('\n') + '\n' + source;
+    }
+
     function shader(source) {
-      return { kind: 'shader', source, key: hash53(source).toString(36) };
+      const full = withLibrary(source);
+      return { kind: 'shader', source: full, key: hash53(full).toString(36) };
     }
 
     // Audio is mixed into the export by ffmpeg and played in preview; `at` is an edit frame.
@@ -610,8 +671,9 @@
     window.__kinetix = host;
 
     // ---- live player: UI only. It picks WHICH frame to show; rendering never sees a clock.
-    const scrub = document.getElementById('k-scrub'), readout = document.getElementById('k-readout');
-    const toggle = document.getElementById('k-toggle');
+    // Looked up on `bar`, not `document`: the bar may not be mounted yet (see `mounted`).
+    const scrub = bar.querySelector('#k-scrub'), readout = bar.querySelector('#k-readout');
+    const toggle = bar.querySelector('#k-toggle');
     scrub.max = FRAMES - 1;
     // Latest-wins: scrubbing can ask for frames faster than they draw. While one seek runs,
     // only the newest request is kept, so the picture never trails a queue of stale frames.
@@ -669,7 +731,10 @@
     host.ready = new Promise((resolve, reject) => {
       setTimeout(async () => {
         try {
-          await Promise.all(pending);
+          await Promise.all([mounted, ...pending]);
+          // Web fonts must be loaded before the first DOM snapshot, or frame 0 is drawn in a
+          // fallback font and later frames in the real one.
+          await document.fonts.ready;
           if (!scenes.length) throw new Error('the edit declares no scenes: call k.scene(name, start, end, draw)');
           for (const track of audioTracks) {
             const element = new Audio(`/__kinetix/media?src=${encodeURIComponent(track.src)}`);
@@ -689,5 +754,5 @@
     return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene };
   }
 
-  window.Kinetix = { edit, ease, key, lerp, clamp, remap, random, hash: hash53 };
+  window.Kinetix = { edit, ease, key, lerp, clamp, remap, random, pulse, shake, toFrame, hash: hash53 };
 })();

@@ -18,7 +18,7 @@
   #title .thin { font: 300 150px/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.04em; }
   #credit {
     width: 520px; padding-top: 14px; border-top: 3px solid #f3efe8;
-    font: 500 22px/1.5 ui-monospace, "Cascadia Mono", monospace; letter-spacing: 0.28em; color: #f3efe8;
+    font: 600 27px/1.5 ui-monospace, "Cascadia Mono", monospace; letter-spacing: 0.28em; color: #f3efe8;
   }
 </style>
 
@@ -35,89 +35,81 @@
   const title = k.html('#title');
   const credit = k.html('#credit');
 
-  const HITS = [48, 185, 255];
-  // 1 on the hit frame, decaying to 0 over `tail` frames; 0 before the hit.
-  const impact = (f, tail) => Math.max(...HITS.map((h) => (f < h ? 0 : Math.max(0, 1 - (f - h) / tail) ** 3)));
+  // Energy drops `kinetix analyze` found in wolf.mp4 (24 fps clip frames), on our 60 fps grid.
+  const HITS = [19, 74, 102].map((f) => K.toFrame(f, 24, 60)); // -> 48, 185, 255
+  const BIG = HITS[1]; // the drop the title lands on
 
-  // Footage shader: zoom blur toward the centre + channel split, both driven by `punch`.
+  // Footage: zoom punch toward the wolf + a lens split, both only for the hit's tail.
   const punched = k.shader(`
     uniform float punch;
     vec4 pixel(vec2 uv) {
-      vec2 dir = uv - 0.5;
-      vec3 acc = vec3(0.0);
-      for (int i = 0; i < 14; i++) {
-        float t = float(i) / 13.0;
-        // clamp: sampling past the picture edge returns transparent and darkens the border
-        vec2 p = clamp(uv - dir * punch * 0.22 * t, 0.02, 0.98);
-        acc.r += tex(p + dir * punch * 0.018).r;
-        acc.g += tex(p).g;
-        acc.b += tex(p - dir * punch * 0.018).b;
-      }
-      return vec4(acc / 14.0, 1.0);
+      vec4 c = kx_zoomblur(uv, vec2(0.5, 0.42), punch * 0.18);
+      vec3 split = kx_chroma(uv, vec2(0.5, 0.42), punch * 0.02).rgb;
+      return vec4(mix(c.rgb, split, punch * 0.6), 1.0);
     }`);
 
-  // Type shader: the letters tear horizontally for a few frames as they land.
-  const torn = k.shader(`
+  // Type: real motion blur from the title's own velocity (px/frame along x), plus a few
+  // frames of horizontal tearing as it lands.
+  const typeIn = k.shader(`
+    uniform float speed;
     uniform float tear;
-    float hash(float n) { return fract(sin(n * 91.345) * 47453.5453); }
     vec4 pixel(vec2 uv) {
       float band = floor(uv.y * 26.0);
-      float shift = (hash(band + floor(frame * 0.5)) - 0.5) * tear * 0.35;
-      return tex(vec2(uv.x + shift, uv.y));
+      float shift = (kx_hash(vec2(band, floor(frame * 0.5))) - 0.5) * tear * 0.3;
+      vec2 p = vec2(uv.x + shift, uv.y);
+      return speed > 0.5 ? kx_dirblur(p, vec2(speed / 1100.0, 0.0)) : tex(p);
     }`);
 
-  // Finish: highlight halation, soft vignette, fine grain, and a one-frame invert on hits.
+  // The look: warm halation on the fog's highlights, lifted blacks, vignette, grain; on the
+  // big drop two frames of manga ink, on the others one negative frame.
   const finish = k.shader(`
+    uniform float ink;
     uniform float flash;
-    float hash(vec2 p) {
-      vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33);
-      return fract((q.x + q.y) * q.z);
-    }
     vec4 pixel(vec2 uv) {
       vec3 c = tex(uv).rgb;
-      vec3 glow = vec3(0.0);
-      for (int i = 0; i < 12; i++) {
-        float a = float(i) * 0.5236;
-        vec3 s = tex(uv + vec2(cos(a), sin(a)) * vec2(0.012, 0.021)).rgb;
-        glow += max(s - 0.72, 0.0);
-      }
-      c += glow / 12.0 * vec3(1.25, 0.72, 0.5);          // warm bleed around highlights only
-      c *= 1.0 - 0.42 * dot(uv - 0.5, uv - 0.5) * 2.2;    // vignette
-      c = mix(c, 1.0 - c, flash);                         // impact frame
-      vec2 jump = vec2(hash(vec2(frame, 1.0)), hash(vec2(1.0, frame))) * 913.0;
-      c += (hash(floor(gl_FragCoord.xy) + jump) - 0.5) * 0.045;
-      return vec4(c, 1.0);
+      c += kx_halation(uv, 0.82, 36.0, vec3(1.0, 0.5, 0.3)) * 0.55;
+      c = kx_grade(c, vec3(0.025, 0.02, 0.03), vec3(0.95), vec3(1.02, 1.0, 0.97), 0.6);
+      c = kx_contrast(c, 0.25);
+      c = kx_vignette(c, uv, 0.35, 0.7);
+      c = kx_ink(c, 0.5, 0.02, ink);
+      c = kx_invert(c, flash);
+      return vec4(kx_grain(c, 0.05), 1.0);
     }`);
 
   k.scene('wolf', 0, 600, (s) => {
     const f = s.frame;
-    const hit = impact(f, 22);
-    // Camera impulse: a few pixels of decaying shake on each hit, then stillness.
-    const shake = impact(f, 12) * 9;
+    const hit = K.pulse(f, HITS, 22);
+    // Camera impulse: smooth shake scaled by a short pulse, so it decays into stillness.
+    const [dx, dy] = K.shake(f, 10 * K.pulse(f, HITS, 14, 2), 7);
     s.draw(wolf, {
-      x: 960 + (K.random(f, 1) - 0.5) * shake, y: 540 + (K.random(f, 2) - 0.5) * shake,
-      scale: 1.04 + 0.05 * hit + 0.02 * (f / 600),
+      x: 960 + dx, y: 540 + dy,
+      scale: 1.04 + 0.05 * hit + 0.02 * (f / 600), // slow push-in, kicked on each hit
       shader: punched, uniforms: { punch: hit },
     });
 
-    if (f >= 185 && f < 520) {
-      const local = f - 185;
+    // The ink frames are the impact; the type arrives right after them, not inside them.
+    if (f >= BIG + 2 && f < 520) {
+      const local = f - BIG - 2;
+      const x = (g) => K.key(g, [[0, 2300], [9, 1380, 'outExpo'], [300, 1350], [334, 2500, 'inCubic']]);
       s.draw(title, {
-        x: K.key(local, [[0, 2300], [9, 1380, 'outExpo'], [300, 1350], [334, 2500, 'inCubic']]),
-        y: 610,
+        x: x(local), y: 610,
         scale: K.key(local, [[0, 1.25], [14, 1, 'outQuint']]),
-        shader: torn, uniforms: { tear: K.key(local, [[0, 1], [16, 0, 'outCubic']]) },
+        shader: typeIn,
+        uniforms: { speed: Math.abs(x(local) - x(local - 1)), tear: K.key(local, [[0, 1], [16, 0, 'outCubic']]) },
         blend: 'screen',
       });
     }
-    if (f >= 255 && f < 520) {
-      const local = f - 255;
+    if (f >= HITS[2] && f < 520) {
+      const local = f - HITS[2];
       s.draw(credit, {
         x: K.key(local, [[0, 1160], [12, 1190, 'outExpo']]), y: 880,
         opacity: K.key(local, [[0, 0], [8, 1, 'outCubic'], [240, 1], [264, 0, 'inCubic']]),
       });
     }
-    s.post(finish, { flash: HITS.includes(f) ? 1 : 0 });
+    s.post(finish, {
+      ink: f === BIG || f === BIG + 1 ? 1 : 0,
+      flash: f === HITS[0] || f === HITS[2] ? 1 : 0,
+    });
   });
 </script>
 </html>

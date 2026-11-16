@@ -30,10 +30,12 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
 - [x] Frame-exact video layers (Range + `VideoDecoder`, 4-slot texture pool, rational fps map)
 - [x] Live player with audio (`kinetix preview <folder>`); capabilities `new_edit`, `render_frame`
 - [x] `examples/wolf/edit.html`: a real edit over wolf.mp4 placed on its analysed drops
-- [ ] AE shader toolkit as copy-pasteable GLSL snippets in `runtime/snippets/` (directional
-      blur from flow, halation, grain, impact invert, camera impulse) + SKILL.md recipes
+- [x] GLSL toolkit `runtime/glsl/` auto-included by name (dirblur, zoomblur, chroma,
+      halation, grade, vignette, grain, ink, invert, halftone, speedlines) + `K.pulse`,
+      `K.shake`, `K.toFrame`; cost measured (`bench/bench_post.py`): ~200 fps at 1080p each
 - [ ] `kinetix lint-edit` (ADR-015) over recorded commands + analysis
-- [ ] three.js example; web-font loading wait in `ready`
+- [x] `ready` waits for web fonts and for the document body (script-only pages work)
+- [ ] three.js example
 
 ## M3 — Zero-PNG Exporter + Dirty-Segment Cache  (core done)
 - [x] Export: plan (command hashes) -> dirty segments only -> byte concat -> ffmpeg mux

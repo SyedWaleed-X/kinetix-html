@@ -111,3 +111,8 @@ Decision: an edit is an `edit.html` (HTML/CSS/JS/GLSL, plus three.js or any canv
 Why: a closed preset schema caps what an agent can make; open code does not. Recording commands keeps determinism, keeps callbacks synchronous, and makes dirty-segment caching exact for arbitrary code: the segment key is the hash of its command strings (shader text, uniforms, source frame, DOM content + stylesheet hash). Measured: planning a 20-minute 60 fps edit (72,000 frames, video + DOM + post) takes 0.22 s (3 µs/frame); a comment-only change re-renders 0 segments; a late keyframe change re-renders 1 of 5.
 Revisit: opaque canvases (three.js) need an author `key` or they re-render after any file change — if that becomes common, hash the canvas pixels at plan time instead.
 
+**ADR-022 — Effects are a GLSL function library included by name, not presets or a node graph**
+Decision: `runtime/glsl/*.glsl` define `kx_*` functions; a shader that calls one gets that file (and its `// needs:` deps) prepended. Authors compose effects as ordinary GLSL in one pass. Motion helpers (`K.pulse`, `K.shake`, `K.toFrame`) live in JS.
+Why: functions compose freely (blur along a layer's own velocity, ink only on the drop) where presets cannot; one pass per post stage keeps cost flat. Measured (`bench/bench_post.py`, wolf.mp4, 1080p60 + HW encode): every effect and a 5-effect chain render at 196-211 fps vs 198 baseline — shading is free, decode/encode is the ceiling. The included text is part of the shader's command hash, so editing a snippet re-renders exactly the segments that use it.
+Revisit: when an effect needs a separate buffer (true wide bloom, temporal echo), add a named render target to the runtime rather than faking it in one pass.
+

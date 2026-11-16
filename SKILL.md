@@ -61,9 +61,21 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 - GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour. Available: `tex(uv)`
   (the source, already fitted), `uv` (0..1 in the layer, origin top-left), `screen` (0..1 in
   the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
+  Use `texc(p)` (clamped) when sampling around the pixel, or the frame edge goes dark.
 - Helpers: `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES at that
   stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic),
-  `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1).
+  `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1),
+  `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
+  speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`.
+- **GLSL toolkit** — call any `kx_*` function in a shader; it is included automatically
+  (`runtime/glsl/*.glsl`, all measured at ~200 fps 1080p, i.e. free next to decode):
+  `kx_dirblur(uv, dirUv)`, `kx_dirblur_deg(uv, deg, px)` (motion blur; use analyze's
+  `flow_dir_deg`, or a layer's own velocity), `kx_zoomblur(uv, center, 0..1)`,
+  `kx_chroma(uv, center, amt)`, `kx_halation(uv, threshold, radiusPx, tint)` (returns light
+  to add), `kx_grade(c, lift, gamma, gain, sat)`, `kx_contrast(c, amt)`,
+  `kx_vignette(c, uv, amt, softness)`, `kx_grain(c, amt)`, `kx_invert(c, amt)`,
+  `kx_ink(c, threshold, softness, amt)` (manga impact), `kx_halftone(c, cellPx, amt)`,
+  `kx_speedlines(uv, center, density, amt)` (returns coverage), `kx_hash`, `kx_ign`, `kx_luma`.
 - DOM layers: change text/styles/attributes inside the callback (`title.el.textContent = …`);
   CSS, SVG, web fonts and GSAP-style inline styles all work. Only changed elements re-upload.
 - three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
@@ -107,9 +119,11 @@ Colour, type, layout
   One strong idea per moment.
 
 ## 4. Craft toolkit — reach for these instead
-- **Whip-in, silky settle:** 70% of travel in the first 30% of frames, long soft tail.
-- **Impact frame:** on the drop: 1–2 frame invert/threshold/flash, 3–6 px shake decaying
-  over ~8 frames, then stillness. The stillness is the effect.
+- **Whip-in, silky settle:** 70% of travel in the first 30% of frames, long soft tail. Give
+  the move real motion blur: `speed = |x(f) - x(f-1)|` -> `kx_dirblur(uv, vec2(speed/w, 0))`.
+- **Impact frame:** on the drop: 1–2 frames of `kx_ink`/`kx_invert`, then
+  `K.shake(f, 10 * K.pulse(f, hits, 14, 2))` and a `kx_zoomblur` punch on `K.pulse(f, hits,
+  22)`, then stillness. The stillness is the effect. Type lands *after* the ink frames.
 - **Directional blur from optical flow:** blur along the shot's real motion vector
   (`flow_dir_deg`, `flow_mag` from `analyze`); never a generic radial blur.
 - **Depth-sandwiched typography:** large type between background and roto subject (M4).

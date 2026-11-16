@@ -23,6 +23,7 @@ pure function of (frame index, the edit's code, cached assets).
 | `export` | plan -> render dirty segments in headless Chrome -> splice + audio mux -> verify |
 | `runtime/kinetix.js` | the SDK + renderer + player + export hooks (runs in the page) |
 | `runtime/template.html` | what `new-edit` scaffolds |
+| `runtime/glsl/*.glsl` | effect toolkit; served with the runtime, auto-included by `kx_*` name |
 | `proxy` | all-intra Annex B proxy + frame offset index + audio, NVDEC -> NVENC |
 | `media`, `eyes`, `ears`, `peaks` | ffprobe model; picture analysis; sound analysis; top-k |
 | `serve`, `browser` | loopback server (routes, mounts, handlers, PUT sink); Chrome launch/probe |

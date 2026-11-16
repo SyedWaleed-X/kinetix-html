@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypedDict
 
 from kinetix import cache, media
 from kinetix.errors import KinetixError
@@ -20,6 +22,9 @@ from kinetix.proxy import build_proxy
 from kinetix.serve import LocalServer, Route, serve
 
 RUNTIME_JS = Path(__file__).parent / "runtime" / "kinetix.js"
+GLSL_DIR = Path(__file__).parent / "runtime" / "glsl"
+# A library function is any top-level `<type> kx_name(` definition in a .glsl file.
+_GLSL_DEF = re.compile(r"^\s*(?:float|vec[234]|int|bool|mat[234])\s+(kx_\w+)\s*\(", re.M)
 TEMPLATE_HTML = Path(__file__).parent / "runtime" / "template.html"
 EDIT_FILE = "edit.html"
 ASSET_MOUNT = "__assets"
@@ -35,10 +40,48 @@ def locate(path: Path) -> Path:
     return file.resolve()
 
 
+class GlslFile(TypedDict):
+    code: str
+    needs: list[str]  # other toolkit files this one calls into
+
+
+class GlslLibrary(TypedDict):
+    files: dict[str, GlslFile]
+    functions: dict[str, str]  # kx_* function name -> file that defines it
+
+
+def glsl_library() -> GlslLibrary:
+    """The GLSL toolkit as data for the page: {files: {name: {code, needs}}, functions: {fn: file}}.
+
+    Shaders never import anything by hand: the runtime scans a shader for `kx_*` calls and
+    prepends exactly the files that define them, plus their `// needs:` dependencies.
+    """
+    files: dict[str, GlslFile] = {}
+    functions: dict[str, str] = {}
+    for file in sorted(GLSL_DIR.glob("*.glsl")):
+        code = file.read_text(encoding="utf-8")
+        header = [line for line in code.splitlines() if line.startswith("// needs:")]
+        needs = header[0].removeprefix("// needs:").split() if header else []
+        files[file.stem] = GlslFile(code=code, needs=needs)
+        for name in _GLSL_DEF.findall(code):
+            if name in functions:
+                where = f"{functions[name]} and {file.stem}"
+                raise KinetixError(f"GLSL toolkit: {name} is defined in both {where}")
+            functions[name] = file.stem
+    return GlslLibrary(files=files, functions=functions)
+
+
+def runtime_source() -> bytes:
+    """What the page loads as /kinetix.js: the runtime plus the GLSL toolkit."""
+    library = json.dumps(glsl_library(), separators=(",", ":")).replace("</", "<\\/")
+    return RUNTIME_JS.read_bytes() + f"\nwindow.Kinetix.glsl = {library};\n".encode()
+
+
 def runtime_hash() -> str:
-    """Identity of the runtime. Part of every segment key: pixels made by an older runtime
-    must never be reused after its code changes."""
-    return hashlib.sha256(RUNTIME_JS.read_bytes()).hexdigest()[:16]
+    """Identity of the runtime + toolkit. Part of every segment key: pixels made by older
+    runtime code must never be reused after it changes. (Snippet text a shader actually uses
+    is also inside that shader's command hash, so this is belt and braces.)"""
+    return hashlib.sha256(runtime_source()).hexdigest()[:16]
 
 
 def fingerprint(edit: Path, *, exclude: Path | None = None) -> str:
@@ -98,7 +141,7 @@ def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
     def original(query: dict[str, str]) -> Path:
         return _source(edit, query)
 
-    runtime: Route = (RUNTIME_JS.read_bytes(), "text/javascript; charset=utf-8")
+    runtime: Route = (runtime_source(), "text/javascript; charset=utf-8")
     with serve(
         root=edit.parent,
         routes={"/kinetix.js": runtime},
