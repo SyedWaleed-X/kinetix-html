@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from kinetix.errors import KinetixError
+from kinetix.errors import KinetixError, page_start_error
 from kinetix.serve import serve
 
 if TYPE_CHECKING:
@@ -169,10 +169,7 @@ def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page,
             page.on("pageerror", record_error)
             page.goto(url)
             if page_errors:
-                raise KinetixError(
-                    f"edit.html failed to start: {page_errors[0]}",
-                    fix="fix the script error in edit.html",
-                )
+                raise page_start_error(page_errors[0])
             yield page, label
         finally:
             browser.close()

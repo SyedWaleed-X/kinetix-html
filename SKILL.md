@@ -92,16 +92,28 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
   Depth (sampler from `kinetix depth`): `kx_depth(depth, uv)` (1 = near),
   `kx_focus(uv, depth, focus, band, maxPx)` (depth of field, no halos),
   `kx_depthfog(c, d, near, far, fogColor, amt)`, `kx_coc(d, focus, band, maxPx)`.
-- DOM layers: change text/styles/attributes inside the callback (`title.el.textContent = …`);
-  CSS, SVG, web fonts and GSAP-style inline styles all work. Only changed elements re-upload.
+- DOM layers: any HTML/CSS/SVG (a full 1920x1080 composition is one layer); animate it with
+  CSS, WAAPI, GSAP or in the callback. Only layers whose markup or animation progress
+  changed re-upload.
 - three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
   `renderer.render(scene, camera)` unless `s.planning`, then
   `s.draw(k.canvas(renderer.domElement), { key: [anything that determines the image] })`.
   Without `key` that layer is re-rendered on every export after any file change.
 
-**The one rule:** a scene callback is a pure function of its frame. No `Date.now()`,
-`Math.random()`, `requestAnimationFrame`, timers, or state carried from frame to frame.
-Derive everything from `s.frame` (state machines: recompute from frame 0 or use `K.key`).
+**Write web motion the way you already do: the runtime owns time.** CSS `@keyframes` and
+transitions, `element.animate()`, GSAP timelines, `requestAnimationFrame` loops, Lottie,
+anime.js, `performance.now()`, `Date.now()` and `Math.random()` all run on a virtual clock
+that reads the frame being rendered, so they are frame-exact in preview and export.
+- Pinned libraries load offline, no CDN: `<script src="/lib/gsap.min.js">`,
+  `/lib/lottie.min.js`, `/lib/anime.min.js`, `import * as THREE from '/lib/three.module.min.js'`.
+  Put them AFTER `<script src="/kinetix.js">` (it installs the clock first).
+- Prefer seekable motion (scene callbacks, CSS, WAAPI, GSAP, shaders): any frame renders
+  alone and only changed 1 s segments re-render. Code that accumulates state in rAF (a
+  particle sim) is exact too, but its frames are tied to the project files: any file change
+  re-renders the whole edit. For particles, a shader of `time` is cached and faster.
+- `Kinetix.time.{frame, seconds, planning}` for code outside callbacks; skip heavy work
+  while `planning` (frames are only being hashed).
+- An HTML layer that contains a `<canvas>` or `<video>` re-snapshots every frame.
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
@@ -165,7 +177,11 @@ Colour, type, layout
   { frame })` to choose the exact source frame yourself.
 - **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
   contrast first, the effects second.
-- Worked examples: `examples/wolf/edit.html` (one clip, hits on drops, velocity motion
+- **Type behind a subject on a bright plate:** dark ink on fog/snow/sky reads; white with
+  `screen` washes out. Rotoscope from the title's FIRST frame, or the type crosses over the
+  subject before the matte starts. Keep the title inside the frame at its widest spacing.
+- Worked examples: `examples/opener/edit.html` (GSAP letter stagger + CSS SVG line draw +
+  CSS typewriter, behind a rotoscoped wolf, rack focus, shader snow), `examples/wolf/edit.html` (one clip, hits on drops, velocity motion
   blur, rack focus + depth fog, title behind the rotoscoped wolf) and `examples/montage/edit.html` (three clips + music: beat-cut list as data,
   monochrome until the big drop, whip cuts, title in the lower third, comedic punch-in).
 

@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from kinetix import cache, depth, ears, eyes, media, project, roto, sheet
+from kinetix import cache, depth, ears, eyes, media, project, roto, sheet, vendor
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
 from kinetix.depth import Depth
@@ -256,6 +256,8 @@ class NewEdit:
     path: str
     preview: str
     export: str
+    libraries: list[str]  # <script src> paths of the pinned libraries the edit can load
+    notes: list[str]  # libraries that could not be fetched, with the fix
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,8 +275,13 @@ def new_edit(folder: str) -> NewEdit:
     JS and GLSL against the Kinetix SDK. Read SKILL.md for the SDK.
     """
     path = project.create(Path(folder))
+    notes = vendor.ensure_libs()
+    libs = vendor.load_manifest().libs
+    present = [f"/lib/{lib.file}" for lib in libs if (vendor.libs_dir() / lib.file).is_file()]
     return NewEdit(
         path=str(path),
+        libraries=present,
+        notes=notes,
         # Quoted: a path with spaces must survive being pasted into bash, PowerShell or cmd.
         preview=f'uv run kinetix preview "{folder}"',
         export=f'uv run kinetix export "{folder}"',

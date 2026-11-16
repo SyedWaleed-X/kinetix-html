@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>opener</title>
+<!--
+  A cinematic opener: native web motion (GSAP, CSS keyframes, SVG) composited by the GPU
+  pipeline over real footage with AI passes (depth focus, rotoscope matte). The runtime
+  owns time, so GSAP and CSS animate exactly as in a browser, but frame-exact.
+  Footage ../../../wolf.mp4; passes from examples/wolf (see the commands in its edit.html).
+-->
+<style>
+  #titles { width: 1920px; height: 1080px; position: relative; }
+  #brackets { position: absolute; inset: 0; }
+  #brackets path { fill: none; stroke: #16171b; stroke-width: 3; stroke-dasharray: 420;
+    stroke-dashoffset: 420; animation: draw 1.1s cubic-bezier(.65,0,.35,1) 0.4s forwards; }
+  #brackets path:nth-child(2) { animation-delay: 0.55s; }
+  #brackets path:nth-child(3) { animation-delay: 0.7s; }
+  #brackets path:nth-child(4) { animation-delay: 0.85s; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  /* Dark ink on the whiteout: the fog is the page, and the black wolf crosses the type. */
+  #name { position: absolute; left: 0; right: 0; top: 430px; text-align: center;
+    font: 900 148px/1 "Arial Black", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.02em;
+    color: #16171b; white-space: nowrap; }
+  #name span { display: inline-block; }
+  #name .gap { width: 0.32em; }
+  #credit { position: absolute; left: 50%; top: 620px; transform: translateX(-50%);
+    font: 600 26px/1 ui-monospace, "Cascadia Mono", monospace; letter-spacing: 0.42em; color: #16171b;
+    white-space: nowrap; overflow: hidden; width: 0; border-right: 2px solid transparent;
+    animation: type 1.3s steps(24) 2.3s forwards; }
+  @keyframes type { to { width: 24.6ch; } }
+</style>
+
+<div id="titles">
+  <svg id="brackets" viewBox="0 0 1920 1080">
+    <path d="M 300 330 L 300 250 L 520 250"/>
+    <path d="M 1620 330 L 1620 250 L 1400 250"/>
+    <path d="M 300 750 L 300 830 L 520 830"/>
+    <path d="M 1620 750 L 1620 830 L 1400 830"/>
+  </svg>
+  <div id="name"></div>
+  <div id="credit">A KINETIX FILM  ·  2026</div>
+</div>
+
+<script src="/kinetix.js"></script>
+<script src="/lib/gsap.min.js"></script>
+<script>
+  // Split the title into letters, the way you would for any GSAP text animation.
+  const name = document.querySelector('#name');
+  for (const ch of 'THE LONG WINTER') {
+    const span = document.createElement('span');
+    span.textContent = ch === ' ' ? '' : ch;
+    if (ch === ' ') span.className = 'gap';
+    name.append(span);
+  }
+  const letters = [...name.querySelectorAll('span')];
+  gsap.timeline({ delay: 0.9 })
+    .from(letters, { y: 120, opacity: 0, filter: 'blur(14px)', duration: 0.9, ease: 'expo.out',
+      stagger: { each: 0.045, from: 'center' } })
+    .from(name, { letterSpacing: '0.05em', duration: 2.2, ease: 'power3.out' }, 0)
+    .to(letters, { y: -90, opacity: 0, filter: 'blur(10px)', duration: 0.6, ease: 'power2.in',
+      stagger: { each: 0.03, from: 'edges' } }, 5.6)
+    .to('#brackets, #credit', { opacity: 0, duration: 0.5 }, 5.8);
+
+  const K = Kinetix;
+  const k = K.edit({ size: [1920, 1080], fps: 60, frames: 480 });
+  const wolf = k.video('../../../wolf.mp4');
+  const depth = k.video('../wolf/wolf.depth.mp4');
+  // kinetix rotoscope ../wolf.mp4 "0.48,0.39;0.49,0.60;0.35,0.482;0.60,0.468" --start 0
+  //   --end 215 --out examples/opener/wolf.matte.mp4   (wolf + sword from the first frame)
+  const matte = k.video('wolf.matte.mp4');
+  const MATTE = { start: 0, end: 215 };
+  k.audio('../../../wolf.mp4');
+  const titles = k.html('#titles');
+
+  const lens = k.shader(`
+    uniform float focus;
+    uniform float cutout;
+    uniform sampler2D depth;
+    uniform sampler2D matte;
+    vec4 pixel(vec2 uv) {
+      vec3 c = kx_focus(uv, depth, focus, 0.06, 12.0).rgb;
+      c = kx_depthfog(c, kx_depth(depth, uv), 0.5, 0.03, vec3(0.9, 0.91, 0.93), 0.5);
+      if (cutout < 0.5) return vec4(c, 1.0);
+      float a = texOf(matte, uv).r;
+      return vec4(c * a, a);
+    }`);
+
+  // Snow as a pure function of time: three depths of flakes, the near ones soft and fast.
+  const snow = k.shader(`
+    float flakes(vec2 uv, float scale, float speed, float size, float seed) {
+      vec2 p = uv * vec2(resolution.x / resolution.y, 1.0) * scale;
+      p.y -= time * speed; p.x += sin(time * 0.6 + p.y * 0.35 + seed) * 0.35;
+      vec2 cell = floor(p), f = fract(p);
+      vec2 at = vec2(kx_hash(cell + seed), kx_hash(cell + seed + 7.1)) * 0.8 + 0.1;
+      return smoothstep(size, size * 0.25, length(f - at)) * step(0.55, kx_hash(cell + seed + 3.3));
+    }
+    vec4 pixel(vec2 uv) {
+      float s = flakes(uv, 22.0, 0.9, 0.06, 1.0) * 0.45
+              + flakes(uv, 11.0, 1.6, 0.08, 4.0) * 0.7
+              + flakes(uv, 5.0, 2.6, 0.12, 9.0) * 0.55;
+      return vec4(vec3(0.96), 1.0) * s;
+    }`);
+
+  const finish = k.shader(`
+    vec4 pixel(vec2 uv) {
+      vec3 c = tex(uv).rgb;
+      c += kx_halation(uv, 0.82, 32.0, vec3(1.0, 0.55, 0.35)) * 0.45;
+      c = kx_grade(c, vec3(0.02, 0.02, 0.03), vec3(0.96), vec3(1.0, 1.0, 1.03), 0.55);
+      c = kx_contrast(c, 0.2);
+      c = kx_vignette(c, uv, 0.4, 0.65);
+      return vec4(kx_grain(c, 0.05), 1.0);
+    }`);
+
+  k.scene('opener', 0, 480, (s) => {
+    const f = s.frame;
+    const source = wolf.frameAt(f);
+    // Rack focus: the snow-lit distance first, then the wolf as the title lands.
+    const look = { focus: K.key(f, [[0, 0.1], [40, 0.1], [110, 0.7, 'inOutCubic']]), cutout: 0 };
+    const textures = { depth: [depth, source] };
+    s.draw(wolf, { scale: 1.06 - 0.04 * (f / 480), shader: lens, uniforms: look, textures });
+    s.draw(titles);
+    // The wolf and its sword are always in front of the title: type lives in the fog.
+    if (source >= MATTE.start && source < MATTE.end) {
+      s.draw(wolf, {
+        scale: 1.06 - 0.04 * (f / 480), shader: lens, uniforms: { ...look, cutout: 1 },
+        textures: { ...textures, matte: [matte, source - MATTE.start] },
+      });
+    }
+    s.fill(snow, {}, { blend: 'screen' });
+    s.post(finish);
+  });
+</script>
+</html>

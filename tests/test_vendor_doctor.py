@@ -87,3 +87,21 @@ def test_browser_probe_reports_secure_loopback_context() -> None:
     assert probe.report.secure_context, "127.0.0.1 must be a secure context for WebCodecs"
     assert probe.report.cross_origin_isolated, "COOP/COEP headers must isolate the page"
     assert probe.report.webgl2
+
+
+def test_pinned_web_libraries_are_exact() -> None:
+    libs = {lib.name: lib for lib in vendor.load_manifest().libs}
+    assert {"gsap", "three", "lottie", "anime"} <= set(libs)
+    for lib in libs.values():
+        assert re.fullmatch(r"[0-9a-f]{64}", lib.sha256), lib.name
+        assert lib.url.startswith("https://") and lib.size > 0
+
+
+def test_a_missing_library_global_names_the_line_that_loads_it() -> None:
+    from kinetix.errors import page_start_error
+
+    error = page_start_error("ReferenceError: gsap is not defined")
+    assert '<script src="/lib/gsap.min.js"></script>' in error.fix
+    assert "setup-vendor" in error.fix
+    other = page_start_error("TypeError: x is undefined")
+    assert other.fix == "fix the script error in edit.html"

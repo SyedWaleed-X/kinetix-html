@@ -206,7 +206,12 @@ class _Handler(BaseHTTPRequestHandler):
                 chunk = handle.read(min(_CHUNK, remaining))
                 if not chunk:
                     break
-                self.wfile.write(chunk)
+                try:
+                    self.wfile.write(chunk)
+                except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                    # The page dropped a Range request it no longer needs (a seek, a closed
+                    # tab): routine, not an error worth a traceback in the user's terminal.
+                    return
                 remaining -= len(chunk)
 
 

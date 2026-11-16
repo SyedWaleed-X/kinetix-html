@@ -47,6 +47,7 @@ class ModelSpec:
 class Manifest:
     repos: tuple[RepoSpec, ...]
     models: tuple[ModelSpec, ...]
+    libs: tuple[ModelSpec, ...]  # web libraries served to edits at /lib/<file>
 
 
 def load_manifest(path: Path | None = None) -> Manifest:
@@ -55,10 +56,11 @@ def load_manifest(path: Path | None = None) -> Manifest:
         data = tomllib.load(handle)
     repos = tuple(RepoSpec(name=name, **spec) for name, spec in data.get("repos", {}).items())
     models = tuple(ModelSpec(name=name, **spec) for name, spec in data.get("models", {}).items())
+    libs = tuple(ModelSpec(name=name, **spec) for name, spec in data.get("libs", {}).items())
     for repo in repos:
         if len(repo.sha) != _SHA_LEN or not repo.url.startswith("https://"):
             raise VendorError(f"{repo.name}: needs an https url and a full 40-char commit sha")
-    return Manifest(repos, models)
+    return Manifest(repos, models, libs)
 
 
 # --- repos ----------------------------------------------------------------------------
@@ -113,6 +115,25 @@ def model_path(model: ModelSpec) -> Path:
     return paths.models_dir() / model.file
 
 
+def libs_dir() -> Path:
+    return paths.models_dir() / "libs"
+
+
+def ensure_libs(*, download: bool = True) -> list[str]:
+    """Make every pinned web library available under libs_dir(). Returns one note per
+    library that could not be fetched (offline, say); an empty list means all present."""
+    notes: list[str] = []
+    for lib in load_manifest().libs:
+        target = libs_dir() / lib.file
+        if target.is_file() and target.stat().st_size == lib.size:
+            continue
+        try:
+            fetch_file(lib, target, source_dir=None, download=download)
+        except (VendorError, OSError) as exc:
+            notes.append(f"/lib/{lib.file} unavailable ({exc}); fix: uv run kinetix setup-vendor")
+    return notes
+
+
 def model_present(model: ModelSpec) -> bool:
     """Cheap presence check (size only); full sha256 is verified when the file is fetched."""
     target = model_path(model)
@@ -132,7 +153,7 @@ def _link_or_copy(source: Path, target: Path) -> str:
     return "hard-linked"
 
 
-def _download(model: ModelSpec, target: Path) -> None:
+def _download(model: ModelSpec, target: Path) -> None:  # a model or a library
     partial = target.with_suffix(target.suffix + ".part")
     request = urllib.request.Request(model.url, headers={"User-Agent": "kinetix-html"})  # noqa: S310
     with urllib.request.urlopen(request, timeout=60) as response, partial.open("wb") as out:  # noqa: S310
@@ -145,7 +166,11 @@ def _download(model: ModelSpec, target: Path) -> None:
 
 def fetch_model(model: ModelSpec, *, source_dir: Path | None, download: bool) -> str:
     """Ensure models/<file> exists and matches its sha256. Returns how it was satisfied."""
-    target = model_path(model)
+    return fetch_file(model, model_path(model), source_dir=source_dir, download=download)
+
+
+def fetch_file(model: ModelSpec, target: Path, *, source_dir: Path | None, download: bool) -> str:
+    """Ensure ``target`` exists and matches the spec's sha256. Returns how."""
     if target.is_file():
         if _verified(target, model):
             return "already verified"

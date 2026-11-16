@@ -13,9 +13,93 @@
 //      changed re-render. No declared dependencies, no source-file hashing.
 //
 // The contract an edit must keep: a scene callback is a pure function of its frame.
-// No Date.now(), no Math.random() (use k.random), no state carried between frames.
+//
+// The runtime owns time, so ordinary web animation code is frame-exact too: CSS
+// @keyframes/transitions and element.animate() are paused and seeked to the frame, a GSAP
+// global timeline is driven to the frame, and performance.now(), Date.now(),
+// requestAnimationFrame and Math.random() are virtual (the clock reads the frame being
+// rendered, rAF callbacks run once per rendered frame, random is reseeded per frame).
+// Everything seekable (scene callbacks, CSS, WAAPI, GSAP) can be rendered in any order;
+// code that accumulates state in rAF callbacks is exact only when rendered from frame 0.
 (() => {
   'use strict';
+
+  // ---- time: the runtime owns the clock --------------------------------------------------
+  // Installed the moment this script runs, i.e. before any library the edit loads after it:
+  // a GSAP timeline or a Lottie player created at load sees time 0, not page-load jitter.
+  const real = {
+    now: performance.now.bind(performance),
+    raf: window.requestAnimationFrame.bind(window),
+  };
+  const EPOCH_MS = Date.UTC(2026, 0, 1);
+  const clock = { ms: 0, frame: 0, planning: false };
+  let rafQueue = new Map(), rafId = 0, seed = 0x2545f491;
+  performance.now = () => clock.ms;
+  Date.now = () => EPOCH_MS + Math.round(clock.ms);
+  let pumped = -1; // last frame whose rAF ticks have run
+  window.requestAnimationFrame = (callback) => { rafQueue.set(++rafId, callback); return rafId; };
+  window.cancelAnimationFrame = (id) => { rafQueue.delete(id); };
+  Math.random = () => { // mulberry32: deterministic, and reseeded on every frame
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const born = new WeakMap(); // Animation -> clock.ms when the runtime first saw it
+  let gsapTaken = false;
+  // Move every time source to frame f (at fps rate) before the frame is recorded.
+  function setClock(f, rate, planning) {
+    clock.frame = f; clock.ms = (f * 1000) / rate; clock.planning = planning;
+    // CSS animations/transitions and element.animate(): paused, then seeked. One created
+    // later (a class added at frame 120) counts from the frame it appeared on.
+    for (const animation of document.getAnimations()) {
+      if (!born.has(animation)) { born.set(animation, clock.ms); animation.pause(); }
+      animation.currentTime = clock.ms - born.get(animation);
+    }
+    // GSAP: render its root timeline at exactly this time (works backwards too; its own
+    // ticker would smooth "lag" and refuse to run time backwards).
+    const gsap = window.gsap;
+    if (gsap && gsap.updateRoot && gsap.ticker) {
+      if (!gsapTaken) {
+        // The root drops finished children by default: an export plans every frame first,
+        // then renders from frame 0, and a dropped tween could never be rewound. Its ticker
+        // is put to sleep: it would otherwise count as rAF-driven (stateful) code.
+        gsap.globalTimeline.autoRemoveChildren = false;
+        gsap.ticker.remove(gsap.updateRoot); gsap.ticker.lagSmoothing(0); gsap.ticker.sleep();
+        gsapTaken = true;
+      }
+      gsap.updateRoot(clock.ms / 1000);
+    }
+    // rAF callbacks are code that carries state from frame to frame (a particle system).
+    // They never run while planning, and a render runs every tick since the last one, in
+    // order, so frame f sees the same state as a straight run from frame 0.
+    if (!planning) {
+      for (let g = pumped + 1; g <= f; g++) {
+        clock.ms = (g * 1000) / rate;
+        seed = (Math.imul(g + 1, 0x9e3779b1) ^ 0x2545f491) | 0;
+        const due = rafQueue; rafQueue = new Map();
+        for (const callback of due.values()) callback(clock.ms);
+      }
+      pumped = Math.max(pumped, f);
+      clock.ms = (f * 1000) / rate;
+    }
+    seed = (Math.imul(f + 1, 0x9e3779b1) ^ 0x2545f491) | 0;
+  }
+  // True when the edit runs rAF-driven code. Planning never runs rAF ticks and every
+  // export / render_frame opens a freshly loaded page, so renders only ever move forward
+  // from a clean state; seeking backwards in the live player replays nothing (preview only).
+  // (A live rAF loop always has its next tick queued; GSAP's ticker sleeps after takeover.)
+  const stateful = () => rafQueue.size > 0;
+  // What an HTML layer looks like beyond its markup: the progress of every animation in it.
+  // Progress (not time) so a finished animation stops changing the frame's identity.
+  function animationState(el) {
+    let state = '';
+    for (const animation of el.getAnimations({ subtree: true })) {
+      const timing = animation.effect ? animation.effect.getComputedTiming() : null;
+      state += timing ? `${timing.progress};${timing.currentIteration}|` : '?|';
+    }
+    return state;
+  }
 
   // ---- pure helpers (exposed on Kinetix) ----------------------------------------------
   const ease = {
@@ -470,6 +554,7 @@
       });
     }
     function record(f, planning = false) {
+      setClock(f, RATE, planning);
       const commands = [];
       for (const sc of scenes) {
         if (f < sc.start || f >= sc.end) continue;
@@ -506,6 +591,12 @@
       return commands;
     }
 
+    // Everything that decides an HTML layer's pixels: markup + inline styles (GSAP and style
+    // writes land there), animation progress, and, for a layer holding a <canvas> or <video>
+    // (whose pixels no markup describes), the frame itself, like k.canvas without a key.
+    const htmlState = (el, f) => el.outerHTML + animationState(el)
+      + (el.querySelector('canvas, video') ? `@${fingerprint}.${f}` : '');
+
     const stylesKey = () => hash53([...document.styleSheets].map((sheet) => {
       try { return [...sheet.cssRules].map((rule) => rule.cssText).join(''); } catch { return sheet.href || ''; }
     }).join('')).toString(36);
@@ -521,7 +612,7 @@
         // outerHTML carries text, attributes and inline styles (which is where GSAP and
         // direct style writes land); the stylesheet hash covers everything class-driven.
         const what = (r, sourceFrame, key) => (r.kind === 'video' ? `v${r.asset.key}@${sourceFrame}`
-          : r.kind === 'html' ? `h${hash53(r.el.outerHTML).toString(36)}.${cssKey}`
+          : r.kind === 'html' ? `h${hash53(htmlState(r.el, f)).toString(36)}.${cssKey}`
             : `c${r.id}:${key !== undefined ? num(key) : `opaque.${fingerprint}.${f}`}`);
         const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
         if (c.op !== 'draw') { parts.push(`${c.op}|${sh}|${un}|${c.local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
@@ -573,10 +664,10 @@
             frame.close();
             slot.frame = u.sourceFrame;
           }
-          slot.used = performance.now();
+          slot.used = real.now();
           u.texture = slot.texture;
         } else if (r.kind === 'html') {
-          const content = r.el.outerHTML;
+          const content = htmlState(r.el, clock.frame);
           if (content !== r.uploaded && !stale.includes(r)) { stale.push(r); r.next = content; }
         } else {
           r.texture ||= newTexture();
@@ -699,16 +790,24 @@
       plan(segmentFrames) {
         const cssKey = stylesKey();
         const segments = [];
+        let live = null; // rAF-driven code: known once frame 0 has run (after GSAP's takeover)
         for (let start = 0; start < FRAMES; start += segmentFrames) {
           const end = Math.min(start + segmentFrames, FRAMES);
           let a = 0, b = 0;
           for (let f = start; f < end; f++) {
-            const text = describe(record(f, true), f, cssKey);
+            let text = describe(record(f, true), f, cssKey);
+            if (live === null) live = stateful();
+            // No command describes what rAF code drew: such frames are tied to the files.
+            if (live) text += `
+R${fingerprint}.${f}`;
             a = hash53(text, a); b = hash53(text, b ^ 0x9e3779b9);
           }
           segments.push({ start, end, hash: a.toString(36) + b.toString(36) });
         }
-        return { ...host.info, segments, audio: audioTracks, scenes: scenes.map(({ name, start, end }) => ({ name, start, end })) };
+        return {
+          ...host.info, segments, audio: audioTracks, stateful: Boolean(live),
+          scenes: scenes.map(({ name, start, end }) => ({ name, start, end })),
+        };
       },
       async exportSegments(jobs, options) {
         const config = { codec: 'avc1.64002A', width: WIDTH, height: HEIGHT, framerate: RATE, bitrate: options.bitrate };
@@ -719,7 +818,7 @@
             throw new Error('this browser has no H.264 WebCodecs encoder');
           }
         }
-        const started = performance.now();
+        const started = real.now();
         // One encoder for the whole run, an IDR forced at each segment's first frame. A fresh
         // encoder per segment (configure + flush + close) cost ~120 ms per 1 s segment: 88 fps
         // vs 138 at 3 s segments (bench/bench_parallel.py). An IDR resets every reference, so
@@ -768,7 +867,7 @@
         if (failure) throw failure;
         while (open < ordered.length) upload(open++);
         await Promise.all(uploads);
-        return { hardwareAcceleration, ms: performance.now() - started };
+        return { hardwareAcceleration, ms: real.now() - started };
       },
       async frameHash() {
         const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
@@ -817,14 +916,14 @@
     let playing = null;
     function setPlaying(on) {
       const from = drawn >= FRAMES - 1 ? 0 : Math.max(drawn, 0);
-      playing = on ? { startedAt: performance.now(), from } : null;
+      playing = on ? { startedAt: real.now(), from } : null;
       toggle.textContent = on ? 'pause' : 'play';
       for (const { element, track } of players) {
         if (!on) { element.pause(); continue; }
         const offset = (from - track.at) / RATE;
         if (offset >= 0) { element.currentTime = offset; element.play().catch(() => {}); }
       }
-      if (on) requestAnimationFrame(tick);
+      if (on) real.raf(tick);
     }
     function tick(now) {
       if (!playing) return;
@@ -833,7 +932,7 @@
       // Tracks that start later in the edit begin when the playhead reaches them.
       for (const { element, track } of players) if (element.paused && f >= track.at && f < track.at + 2) element.play().catch(() => {});
       show(f);
-      requestAnimationFrame(tick);
+      real.raf(tick);
     }
     toggle.addEventListener('click', () => setPlaying(!playing));
     scrub.addEventListener('input', () => { setPlaying(false); show(Number(scrub.value)); });
@@ -870,5 +969,12 @@
     return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene };
   }
 
-  window.Kinetix = { edit, ease, key, lerp, clamp, remap, random, pulse, shake, toFrame, hash: hash53 };
+  // Kinetix.time: the frame being rendered, for code outside scene callbacks (an rAF loop,
+  // a library hook). planning = only hashing commands: skip heavy rendering then.
+  const time = {
+    get frame() { return clock.frame; },
+    get seconds() { return clock.ms / 1000; },
+    get planning() { return clock.planning; },
+  };
+  window.Kinetix = { edit, ease, key, lerp, clamp, remap, random, pulse, shake, toFrame, time, hash: hash53 };
 })();

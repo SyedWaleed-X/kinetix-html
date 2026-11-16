@@ -3,9 +3,9 @@
 <meta charset="utf-8">
 <title>Kinetix edit</title>
 <!--
-  An edit is ordinary HTML + CSS + JS + GLSL. Write anything; the only rule is that a
-  scene callback is a pure function of its frame (no Date.now, no Math.random, no state
-  kept between frames: use s.frame, K.key, K.random).
+  An edit is ordinary HTML + CSS + JS + GLSL. Write anything. The runtime owns time: CSS
+  animations, element.animate(), GSAP (<script src="/lib/gsap.min.js"> after kinetix.js),
+  requestAnimationFrame, Date.now and Math.random all follow the frame being rendered.
 
   Preview:  uv run kinetix preview <this folder>
   Export:   uv run kinetix export <this folder>

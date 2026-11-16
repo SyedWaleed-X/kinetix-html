@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from kinetix import paths, project
 from kinetix.browser import launch
-from kinetix.errors import KinetixError
+from kinetix.errors import page_start_error
 
 if TYPE_CHECKING:
     from playwright.sync_api import Browser, Page, Playwright
@@ -111,10 +111,7 @@ class Session:
             self._drop(edit)
             raise
         if tab.errors:
-            raise KinetixError(
-                f"edit.html failed to start: {tab.errors[0]}",
-                fix="fix the script error in edit.html",
-            )
+            raise page_start_error(tab.errors[0])
         yield tab.page
 
     def _drop(self, edit: Path) -> None:

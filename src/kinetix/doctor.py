@@ -198,6 +198,12 @@ def check_vendor() -> list[Check]:
             checks.append(Check("roto", name, "ok", f"{model.size / 1e6:.0f} MB"))
         else:
             checks.append(Check("roto", name, "off", "missing", "uv run kinetix models --download"))
+    for lib in manifest.libs:
+        present = (vendor.libs_dir() / lib.file).is_file()
+        status, detail = ("ok", f"/lib/{lib.file}") if present else ("warn", "not fetched")
+        checks.append(
+            Check("export", f"lib {lib.name}", status, detail, "uv run kinetix setup-vendor")
+        )
     return checks
 
 

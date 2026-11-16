@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypedDict
 
-from kinetix import cache, media
+from kinetix import cache, media, vendor
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import LocalServer, Route, serve
@@ -157,7 +157,8 @@ def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
     with serve(
         root=edit.parent,
         routes={"/kinetix.js": runtime},
-        mounts={ASSET_MOUNT: cache.folder("proxy")},
+        # /lib/<file>: the pinned web libraries (vendor.toml [libs]), offline and cached.
+        mounts={ASSET_MOUNT: cache.folder("proxy"), "lib": vendor.libs_dir()},
         handlers={"/__kinetix/asset": asset, "/__kinetix/media": original},
         sink=sink,
     ) as server:

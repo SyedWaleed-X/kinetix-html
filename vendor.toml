@@ -50,3 +50,34 @@ file = "video_depth_anything_vits.pth"
 url = "https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/256875362cff76724b920335dfb4b29dd611f66e/video_depth_anything_vits.pth"
 sha256 = "13379300b739e659f076a59d52e9801bd8d38c541a7e71f73bbca4dcfb013609"
 size = 116440756
+
+# Web animation libraries an edit can load offline from /lib/<file> (ADR-027). Agents
+# already write GSAP / three.js / Lottie / anime.js fluently; the runtime drives their time.
+# Fetched by `kinetix setup-vendor` and by `new_edit`; never committed.
+[libs.gsap]
+# GSAP Standard "No Charge" License: free, including commercial use.
+file = "gsap.min.js"
+url = "https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"
+sha256 = "28033e449a31ebcc396e5be8b13b63152bf03094288fb5867034321927bce087"
+size = 72214
+
+[libs.three]
+# MIT. An ES module: <script type="module">import * as THREE from '/lib/three.module.min.js'
+file = "three.module.min.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
+sha256 = "08fd7545d13d2c7fb65ab691530a802dafefd638596501854f267d0fb13c39e7"
+size = 691648
+
+[libs.lottie]
+# MIT
+file = "lottie.min.js"
+url = "https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"
+sha256 = "a0757321f974527bda3cc2593bf56cc7ffe4578421249ced6ae49ffb1c529f90"
+size = 305543
+
+[libs.anime]
+# MIT
+file = "anime.min.js"
+url = "https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js"
+sha256 = "b5ce1be3c3f530f192e0f2571d1942846096d66119cbada34bfdc912c4873f35"
+size = 17384

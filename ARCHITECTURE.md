@@ -46,6 +46,15 @@ Recording first is what buys the three properties:
   20-minute edit planned in 0.22 s). A segment's key = hash of its frames' command strings
   (shader text, uniform values, source frame + asset key, DOM content + stylesheet hash).
   Opaque canvases (three.js) are keyed by the author's `key` or by the project fingerprint.
+- Time (ADR-027): `setClock(f)` runs before each frame is recorded. `performance.now`,
+  `Date.now`, `requestAnimationFrame`, `Math.random` are virtual (installed when kinetix.js
+  loads, before any library); every `document.getAnimations()` entry is paused and seeked;
+  GSAP's root is driven via `gsap.updateRoot(t)` (children kept, ticker asleep). rAF ticks
+  never run while planning and run in order up to f when rendering. HTML layer identity =
+  markup + animation progress (+ frame if it holds a canvas/video); edits with a live rAF
+  loop add the project fingerprint to every frame's identity.
+- `/lib/<file>`: pinned web libraries (vendor.toml `[libs]`: GSAP, three, Lottie, anime.js)
+  served from `models/libs/`, fetched by `setup-vendor` and `new_edit`.
 
 `window.__kinetix` (host side): `ready`, `info {width,height,fps,frames,htmlMode}`,
 `seekFrame(f)`, `plan(segmentFrames)`, `exportSegments(jobs, opts)`, `frameHash()`,

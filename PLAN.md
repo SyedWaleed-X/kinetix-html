@@ -37,6 +37,8 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
       `K.shake`, `K.toFrame`; cost measured (`bench/bench_post.py`): ~200 fps at 1080p each
 - [ ] `kinetix lint-edit` (ADR-015) over recorded commands + analysis
 - [x] `ready` waits for web fonts and for the document body (script-only pages work)
+- [x] Runtime owns time (ADR-027): CSS/WAAPI/GSAP seeked, rAF/now/Date/random virtual;
+      pinned offline libs at /lib (GSAP, three, Lottie, anime.js); `examples/opener`
 - [ ] three.js example
 
 ## M3 — Zero-PNG Exporter + Dirty-Segment Cache  (core done)

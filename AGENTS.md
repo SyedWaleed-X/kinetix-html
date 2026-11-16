@@ -54,9 +54,9 @@ Make the best decisions that will elevate all three: the user experience (UX), d
 
 ## Determinism invariant
 - An edit is open code (HTML/CSS/JS/GLSL) against `runtime/kinetix.js`; no preset schema.
-  Scene callbacks are pure functions of the frame (no `Date.now`, `Math.random`, timers or
-  carried state). The runtime records draw commands, then renders them: same frame => same
-  pixels, and a segment's cache key is the hash of its commands (ADR-021).
+  The runtime owns time (ADR-027): CSS/WAAPI/GSAP are seeked, rAF/now/Date/random are
+  virtual, so authors write ordinary web motion. It records draw commands, then renders
+  them: same frame => same pixels; a segment's key is the hash of its commands (ADR-021).
 - Live preview and export call the same render path. No second code path.
 - Export segments are independent Annex B streams: only segments whose commands changed
   re-render; the rest is byte-concatenated and muxed with `ffmpeg -c copy`.
@@ -81,6 +81,8 @@ Make the best decisions that will elevate all three: the user experience (UX), d
   measured benchmark on real footage first (`bench/`, `wolf.mp4`). Build only on numbers.
 
 ## Creative license
+- The editor is never the bottleneck: if the web code a model writes naturally (GSAP, CSS,
+  WAAPI, three.js, Lottie, canvas) does not just work frame-exact and fast, that is a runtime bug.
 - Be ambitious where it is a real visual win: depth-sandwiched type, optical-flow directional
   blur, impact frames, beat-bound uniforms, halation + grain, a live scrubber in `edit.html`.
 - Constraint: every effect is a pure function of (frame, the edit's code, cached assets).
