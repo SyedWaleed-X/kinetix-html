@@ -50,6 +50,9 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
   k.audio('clips/a.mp4', { at: 0, gain: 1 });                        // mixed into the export
   const title = k.html('#title');           // a live DOM element as a texture
   const look = k.shader(`uniform float amt; vec4 pixel(vec2 uv) { return tex(uv) * amt; }`);
+  const grade = k.shader(`uniform float flash;
+    vec4 pixel(vec2 uv) { vec3 c = kx_grade(tex(uv).rgb, vec3(0.02), vec3(1.0), vec3(1.0), 0.9);
+                          return vec4(kx_invert(kx_grain(c, 0.04), flash), 1.0); }`);
   k.scene('open', 0, 600, (s) => {          // [start, end) in edit frames
     s.draw(clip, { scale: K.key(s.frame, [[0, 1], [599, 1.08, 'inOutCubic']]) });
     s.draw(title, { x: 1300, y: 600, shader: look, uniforms: { amt: 1 }, blend: 'screen' });
@@ -141,8 +144,9 @@ Colour, type, layout
   pill badges, progress bars, emoji. Type sits on the image or *in* it (behind the subject).
 - BAN centre-everything. Use thirds, edges, deliberate negative space; leave 30%+ of the
   frame quiet in calm shots.
-- BAN more than 2 typefaces or 3 weights; BAN default Inter/Roboto/Arial for display type;
-  BAN word-by-word yellow karaoke captions.
+- BAN more than 2 typefaces or 3 weights; BAN default Inter/Roboto/Arial for display type
+  (until the `/fonts` library lands, PLAN P1, a heavy system face set tight and dark is the
+  least-bad choice); BAN word-by-word yellow karaoke captions.
 - BAN effects stacked to hide a weak cut (shake + glow + RGB split + flash together).
   One strong idea per moment.
 
@@ -180,10 +184,13 @@ Colour, type, layout
 - **Type behind a subject on a bright plate:** dark ink on fog/snow/sky reads; white with
   `screen` washes out. Rotoscope from the title's FIRST frame, or the type crosses over the
   subject before the matte starts. Keep the title inside the frame at its widest spacing.
-- Worked examples: `examples/opener/edit.html` (GSAP letter stagger + CSS SVG line draw +
-  CSS typewriter, behind a rotoscoped wolf, rack focus, shader snow), `examples/wolf/edit.html` (one clip, hits on drops, velocity motion
-  blur, rack focus + depth fog, title behind the rotoscoped wolf) and `examples/montage/edit.html` (three clips + music: beat-cut list as data,
-  monochrome until the big drop, whip cuts, title in the lower third, comedic punch-in).
+- Worked examples:
+  - `examples/opener/edit.html`: GSAP letter stagger, CSS SVG line draw and typewriter, ink
+    title behind a wolf rotoscoped from frame 0, rack focus, shader snow.
+  - `examples/wolf/edit.html`: one clip, hits on analysed drops, velocity motion blur, rack
+    focus + depth fog, title behind the rotoscoped wolf.
+  - `examples/montage/edit.html`: three clips + music, beat-cut list as data, monochrome
+    until the big drop, whip cuts, lower-third title, comedic punch-in.
 
 ## 5. Self-check before showing an edit
 - `render-frame` every hit and every title landing; look at each image.

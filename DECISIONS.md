@@ -6,6 +6,7 @@ Why: librosa 1.0 and sam3 both need >=3.12; core must install in seconds on any 
 Revisit: when torch + all vendor repos are proven on 3.13.
 
 **ADR-002 — Why we beat screenshot-based renderers (hyperframes / Remotion) — measured 2026-11-15**
+Superseded in part: the declarative TIMELINE became open code (ADR-021) and arbitrary DOM/CSS/GSAP is now first-class (ADR-020, ADR-027); the capture argument below still holds.
 Decision: constrain the renderer to one WebGL2 canvas + declarative TIMELINE instead of arbitrary DOM/CSS. `bench/bench_export.py`, 1080p, headless Chrome 157, RTX 3060, same shader:
 1. *Capture* — canvas -> `VideoFrame` -> hardware WebCodecs H.264: **271 fps** (valid stream, 600/600 frames via ffprobe). One CDP screenshot per frame, the primitive general HTML renderers build on: **17 fps JPEG, 2.2 fps PNG**. That is 16x / 123x per capture thread.
 2. *No GPU needed to win* — software WebCodecs: 74 fps, still faster than realtime and 4x the JPEG screenshot path.
@@ -25,7 +26,7 @@ Decision: vendor it pinned; benchmark SAM2Matting-SAM2.1B+ vs ADR-003 in M4 (qua
 Why: it explicitly targets anime + rapid motion and unifies tracking+matting, but pins torch 2.8 / torch-tensorrt and is unproven here.
 Revisit: winner of the M4 benchmark becomes default; loser is removed from vendor.toml.
 
-**ADR-005 — Depth = Depth-Anything-V2-Small via `transformers`, no vendored repo**
+**ADR-005 — Depth = Depth-Anything-V2-Small via `transformers`, no vendored repo** (superseded by ADR-025: it shimmered 2.0x; VDA-Small 0.8x)
 Decision: load `depth-anything/Depth-Anything-V2-Small-hf` through transformers.
 Why: Apache-2.0, ~25M params, no repo clone to maintain; depth is used for layering, not metric accuracy.
 Revisit: if temporal flicker hurts Z-layering, evaluate Video-Depth-Anything / DA3 in M4.
@@ -89,6 +90,7 @@ Revisit: if first-touch hashing of multi-GB sources becomes the bottleneck (then
 Decision: each segment is encoded by its own `VideoEncoder` (so it starts with SPS/PPS + IDR and references nothing outside itself), cached as `segments/<key>.h264`. The key is the hash of that segment's recorded draw commands (ADR-021), plus runtime hash, size, fps and bitrate.
 Why: closed GOPs by construction; a keyframe tweak at 0:50 cannot dirty the segment at 0:02; splice = concatenate bytes + one `ffmpeg -c copy`.
 Revisit: per-segment rate control can pump quality at boundaries — move to constant-quantizer mode if visible.
+Update (ADR-026): one encoder per run with an IDR forced per segment replaced the encoder per segment (88 -> 181 fps); segments still open AUD/SPS/PPS/IDR and splice by byte concat.
 
 **ADR-018 — Walking skeleton before breadth**
 Decision: M2 and M3 are built as one thin end-to-end slice first (edit -> engine -> preview -> export -> dirty re-export), then widened with video layers, effects and the player.
@@ -100,6 +102,7 @@ Decision: the scrub proxy is a raw `.h264` where every frame is an IDR with its 
 Why: measured on wolf.mp4 before building (`bench/bench_video.py`): 4.5 ms per random frame, 1556 fps in order, 285 fps for decode + 1080p draw + re-encode. Frames must carry their own SPS/PPS: without it a mid-stream frame hangs the hardware decoder.
 Honest note: a plain `<video>` element seeks an all-intra file just as fast (4.0 ms). WebCodecs is chosen for frame-exactness and determinism (an explicit frame index in, that frame out), not for speed.
 Revisit: if 4K sources make per-frame `flush()` the bottleneck, add a lookahead decode queue (the spike's pipelined mode).
+Update (ADR-026): done — per-frame flush capped exports at ~70 fps at 1080p; decode is now lookahead.
 
 **ADR-020 — DOM layers via HTML-in-Canvas; foreignObject fallback (measured on this machine, 2026-11-15)**
 Decision: `k.html(el)` puts the element in `<canvas content="drawable">` with `drawable`, waits one rendering update (`requestPaint` -> `paint`), uploads with `gl.texElementSubImage2D`. Export Chrome runs with `--disable-frame-rate-limit --disable-gpu-vsync`.

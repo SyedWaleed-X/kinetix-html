@@ -1,79 +1,72 @@
 # PLAN
 
-Each milestone ends with: `pytest` green, real `ffprobe` evidence, a measured timing, and
-an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexible.
+**Vision.** Drop clips in a folder; an AI agent sees everything (shots, beats, drops, faces,
+depth), writes a bespoke edit in the web code it already knows, looks at its own frames,
+and exports an After-Effects-grade video in seconds to minutes, at any length. The editor
+is never the bottleneck: speed, determinism and caching are the runtime's job; taste and
+ideas are the agent's.
 
-## M0 — Doctor + Isolated Packaging  ✅ (2026-11-15)
-- [x] uv project, Python 3.12, tiered extras, committed `uv.lock`
-- [x] `kinetix doctor` with real probes + 1-line fixes, `--json`, `--quick`
-- [x] Encoder fallback chain (NVENC -> VideoToolbox -> QSV -> AMF -> libx264)
-- [x] `vendor.toml` pins, `kinetix setup-vendor`, `kinetix models --from`
-- [x] Loopback server (Range + COOP/COEP) and live Chromium WebGL2/WebCodecs probe
+Every item ends with: tests green, real evidence (ffprobe / frame hashes / frames looked
+at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.md`.
 
-## M1 — Eyes & Ears Analyzer + All-Intra Scrub Proxy  ✅ (2026-11-15)
-- [x] `probe`: ffprobe -> typed `MediaInfo` (rational fps, VFR flag, bit depth, sha256)
-- [x] `preview_proxy`: all-intra CFR H.264, NVDEC -> scale_cuda -> NVENC, software-decode
-      fallback (reported), content-addressed cache, atomic writes
-- [x] Eyes: cuts (robust to animation on twos/threes), motion curve, DIS optical flow per shot,
-      impact frames
-- [x] Ears (`--extra audio`): tempo, beats, onsets, per-frame energy, drops; words via faster-whisper
-- [x] `analyze` -> one `analysis.json` per clip; summary returned, curves stay in the file
-- [x] `inspect_frame`: frame-exact PNG so agents can look before cutting
-- [x] Capability registry -> generated CLI (`--json`) + MCP server (stdio + Streamable HTTP)
-- [x] `SKILL.md` skeleton with concrete taste bans
+## Where we are (2026-11-17)
+| Area | State |
+|---|---|
+| Install, doctor, vendor pins, three doors (CLI / MCP stdio + HTTP / SKILL) | done |
+| Eyes & ears analysis, ingest with contact sheets, bounded responses | done |
+| Open HTML/CSS/JS/GLSL contract, live player, GLSL toolkit (20 `kx_*` functions) | done |
+| Runtime owns time: GSAP / CSS / WAAPI / rAF / Lottie frame-exact, `/lib` offline | done |
+| GPU export: dirty 1 s segments, warm 0.83 s re-edits, 20-min in 259 s | done |
+| Roto (SAM2.1 + MatAnyone2), depth (Video-Depth-Anything), focus/fog toolkit | done |
+| Examples: wolf (hits, roto, rack focus), montage (3 clips + music), opener (GSAP/CSS) | done |
+| Agent quality: fonts, director pass, taste linter, recipes | **next** |
+| Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
+| Showcase: 1-minute beat-synced anime edit | after |
 
-## M2 — Open HTML+JS+GLSL Edit Contract + Live Player  (core done; ADR-020/021)
-- [x] Spike: HTML-in-Canvas works on Chrome 157 by default; 200 fps dynamic DOM unthrottled
-- [x] `runtime/kinetix.js`: `Kinetix.edit`, scenes, `video`/`html`/`canvas`/`shader`/`audio`,
-      draw/fill/post with blends + ping-pong post passes; record -> prepare -> execute
-- [x] DOM layers via `texElementSubImage2D` (re-upload only on change), foreignObject fallback
-- [x] Frame-exact video layers (Range + `VideoDecoder`, 4-slot texture pool, rational fps map)
-- [x] Live player with audio (`kinetix preview <folder>`); capabilities `new_edit`, `render_frame`
-- [x] `examples/wolf/edit.html`: a real edit over wolf.mp4 placed on its analysed drops
-- [x] `ingest <folder>`: every clip + music analysed, beats/drops in seconds, contact sheets;
-      `inspect_frames` grids for any video (incl. exports); `examples/montage` (3 clips + music)
-- [x] GLSL toolkit `runtime/glsl/` auto-included by name (dirblur, zoomblur, chroma,
-      halation, grade, vignette, grain, ink, invert, halftone, speedlines) + `K.pulse`,
-      `K.shake`, `K.toFrame`; cost measured (`bench/bench_post.py`): ~200 fps at 1080p each
-- [ ] `kinetix lint-edit` (ADR-015) over recorded commands + analysis
-- [x] `ready` waits for web fonts and for the document body (script-only pages work)
-- [x] Runtime owns time (ADR-027): CSS/WAAPI/GSAP seeked, rAF/now/Date/random virtual;
-      pinned offline libs at /lib (GSAP, three, Lottie, anime.js); `examples/opener`
-- [ ] three.js example
+## Done (details in DECISIONS.md)
+- M0 doctor, uv tiers, vendor pins (ADR-001/009/010/013) · M1 analysis + all-intra proxy
+  (ADR-016/019) · M2 open contract, HTML-in-Canvas, toolkit, ingest (ADR-020/021/022) ·
+  M3 exporter, dirty segments, warm session (ADR-008/017/023) · M4 roto + depth
+  (ADR-024/025) · long footage (ADR-026) · runtime owns time + `/lib` (ADR-027).
 
-## M3 — Zero-PNG Exporter + Dirty-Segment Cache  (core done)
-- [x] Export: plan (command hashes) -> dirty segments only -> byte concat -> ffmpeg mux
-- [x] Audio: `k.audio(src, {at, gain})` mixed with adelay/amix, cut to picture length
-- [x] No-browser fast path: unchanged project + media => 0.5 s re-export
-- [x] Frame count verified by ffprobe on every export; author errors reported with cause
-- [x] Warm browser session in `kinetix mcp` / `kinetix watch`; 1 s segments; cached audio mix;
-      streamed splice => one-change re-export **0.83 s** warm (ADR-023)
-- [x] Long edits (ADR-026): 20-min 1080p30 export 612 s -> 259 s (lookahead decode, one
-      encoder per run); parallel tabs measured (+10%) and rejected
-- [ ] Preview-vs-export SSIM check
+## Next, in order
 
-## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering  (roto + depth done)
-- [x] Spike: SAM2.1 B+ 0.7 GB, MatAnyone2 8.6 fps at 1080x720 / 1.1 GB peak VRAM (ADR-024)
-- [x] Capability `rotoscope(src, include, start, end, exclude, out)` -> cached gray matte MP4;
-      frames streamed in blocks (flat RAM), models loaded one at a time and released
-- [x] Runtime: extra textures per draw (`textures`, `texOf`) -> mattes as masks
-- [x] `examples/wolf`: title sandwiched behind the wolf and its sword
-- [ ] Matte quality pass: re-seed / exclude objects that enter later (hand merge), edge refine
-- [x] Depth pass: VDA-Small (2.5x steadier than DA-V2-Small), streamed per shot, 22 fps /
-      3.5 GB; `kx_focus` (scatter-as-gather DoF), `kx_depthfog`; wolf rack focus (ADR-025)
-- [ ] Parallax from matte-cut layers (per-pixel 2.5D warp ghosts edges; dropped)
-- [ ] SAM2Matting bake-off on anime fast motion (ADR-004)
+### P1 — Great edits on tap (the agent's taste and speed)
+- [ ] **Type library**: pinned open-license display + text fonts served at `/fonts/`
+      (variable where possible), listed by `new_edit`. SKILL bans default system fonts and
+      our own examples still use Arial Black: the agent has nothing better offline.
+- [ ] **Director pass** `draft(folder)`: ingest -> a first-draft `edit.html` (beat-cut list
+      as data, hits on drops, title slots, a look) that the agent then refines by looking.
+      Measure: time from "clips in" to first watchable export.
+- [ ] **`lint-edit`** (ADR-015) as a capability over recorded commands + analysis: off-beat
+      cuts, equal shot lengths, opacity-only entrances, uniform easing/stagger, type
+      contrast vs the plate under it, type over faces, banned palettes. Bounded output.
+- [ ] **Recipes as code, not presets**: transitions (whip, match cut on flow, zoom,
+      luma wipe), kinetic captions from word timestamps, speed ramps with flow-blended
+      frames, beat-reactive uniforms (`K.beat(f)`), camera moves with motion blur.
+- [ ] three.js example (3D type in the footage via depth) + Lottie example.
 
-## M5 — Chaos Tests + Benchmark + 1-Minute Anime Edit Demo
-- [ ] Chaos: VFR input, odd dimensions, no audio, missing GPU (forced libx264), killed
-      export resume, corrupted cache entry
-- [ ] Side-by-side speed benchmark vs hyperframes and Remotion on the same clip + hardware
-      (ADR-002 must be proven or rewritten), published as a table
-- [ ] 1-minute beat-synced anime edit showcasing every flagship effect
+### P2 — Prove it
+- [ ] Benchmark vs HyperFrames and Remotion on the same composition + clip + machine,
+      published as a table (ADR-002 must be proven or rewritten).
+- [ ] Chaos: VFR input, odd sizes, no audio, no GPU (forced libx264), 10-bit/anime input,
+      killed export resume, corrupted cache entry, offline (no `/lib` fetch).
+- [ ] Preview == export check (frame hashes of the live player vs export, sampled).
 
-## Creative backlog (pull in when a milestone has slack)
+### P3 — Showcase
+- [ ] 1-minute beat-synced anime edit using every flagship effect, made through MCP, with
+      the agent's own look-and-fix loop recorded.
+
+### P4 — Scale and quality
+- [ ] Ingest many clips: overlap passes across clips (spike 1 vs 2 workers first).
+- [ ] Matte quality: re-seed for objects entering later (SAM2 video predictor or re-clicks);
+      parallax by moving matte-cut layers; SAM2Matting bake-off on anime (ADR-004).
+- [ ] Whisper on GPU (CUDA 12 cuBLAS), 4K sources, HEVC/AV1 export targets.
+- [ ] Proxy disk budget: 20-min 1080p proxy is 7 GB; range-limited or lower-bitrate proxies.
+
+## Creative backlog (pull in when it is the best next visual win)
 - Optical-flow motion-vector blur and flow-warped frame blending for speed ramps
 - Manga pack: halftone, speed lines, ink threshold, panel wipes, impact-frame flash
-- Beat-reactive uniforms: any shader parameter can bind to the beat/energy curves
 - Kinetic typography driven by word timestamps, occluded by the roto matte
-- "Director" pass: analysis.json -> a first-draft edit.html an agent then refines by looking at frames
+- Audio-reactive visuals from the energy/onset curves; generated SFX hits on cuts
+- Light leaks, film burn, gate weave, anamorphic streaks as GLSL toolkit entries
