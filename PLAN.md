@@ -19,7 +19,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | GPU export: dirty 1 s segments, warm 0.83 s re-edits, 20-min in 259 s | done |
 | Roto (SAM2.1 + MatAnyone2), depth (Video-Depth-Anything), focus/fog toolkit | done |
 | Examples: wolf (hits, roto, rack focus), montage (3 clips + music), opener (GSAP/CSS) | done |
-| Agent quality: fonts, director pass, taste linter, recipes | **next** |
+| Type library (13 OFL families, variable axes, offline) | done |
+| Agent quality: director pass, taste linter, recipes | **next** |
 | Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
 
@@ -32,9 +33,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 ## Next, in order
 
 ### P1 — Great edits on tap (the agent's taste and speed)
-- [ ] **Type library**: pinned open-license display + text fonts served at `/fonts/`
-      (variable where possible), listed by `new_edit`. SKILL bans default system fonts and
-      our own examples still use Arial Black: the agent has nothing better offline.
+- [x] **Type library** (ADR-028): 13 OFL families / 19 files, variable axes declared from
+      `fvar`, preloaded before frame 0, listed by `new_edit`; examples re-typed.
 - [ ] **Director pass** `draft(folder)`: ingest -> a first-draft `edit.html` (beat-cut list
       as data, hits on drops, title slots, a look) that the agent then refines by looking.
       Measure: time from "clips in" to first watchable export.

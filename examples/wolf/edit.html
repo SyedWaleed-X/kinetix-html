@@ -11,14 +11,16 @@
 <style>
   #title {
     width: 900px;
-    font: 900 210px/0.82 "Arial Black", "Segoe UI", system-ui, sans-serif;
-    letter-spacing: -0.05em; color: #f3efe8; text-transform: uppercase;
+    font: 900 250px/0.8 "Big Shoulders", sans-serif;
+    letter-spacing: -0.02em; color: #141518; text-transform: uppercase; /* ink on the whiteout */
+    text-align: right; /* both words in open fog, right of the wolf */
   }
   #title span { display: block; }
-  #title .thin { font: 300 150px/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.04em; }
+  #title .thin { font: italic 400 130px/1 "Instrument Serif", serif; letter-spacing: 0;
+    text-transform: none; }
   #credit {
-    width: 520px; padding-top: 14px; border-top: 3px solid #f3efe8;
-    font: 600 27px/1.5 ui-monospace, "Cascadia Mono", monospace; letter-spacing: 0.28em; color: #f3efe8;
+    width: 520px; padding-top: 14px; border-top: 3px solid #141518;
+    font: 500 26px/1.5 "JetBrains Mono", monospace; letter-spacing: 0.28em; color: #141518;
   }
 </style>
 
@@ -128,7 +130,6 @@
         scale: K.key(local, [[0, 1.25], [14, 1, 'outQuint']]),
         shader: typeIn,
         uniforms: { speed: Math.abs(x(local) - x(local - 1)), tear: K.key(local, [[0, 1], [16, 0, 'outCubic']]) },
-        blend: 'screen',
       });
       // Depth sandwich: the same footage again, cut out by the roto matte, OVER the title,
       // so the wolf and the sword in its jaws pass in front of the letters.

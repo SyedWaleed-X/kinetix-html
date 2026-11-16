@@ -257,7 +257,8 @@ class NewEdit:
     preview: str
     export: str
     libraries: list[str]  # <script src> paths of the pinned libraries the edit can load
-    notes: list[str]  # libraries that could not be fetched, with the fix
+    fonts: list[str]  # typefaces usable by family name: "Family (weights; widths) - role"
+    notes: list[str]  # libraries or fonts that could not be fetched, with the fix
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,17 +271,36 @@ class RenderedFrame:
     html_mode: str  # how DOM layers were rasterised: "html-in-canvas" or "foreignObject"
 
 
+def _font_menu() -> list[str]:
+    """One line per family: what an agent needs to pick type (axes it can animate)."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    fonts = vendor.present_fonts()
+    for font in fonts:
+        if font.family in seen or not font.role:
+            continue
+        seen.add(font.family)
+        italic = any(f.family == font.family and f.style == "italic" for f in fonts)
+        width = "" if font.stretch == "100%" else f"; width {font.stretch}"
+        lines.append(
+            f'"{font.family}" (weight {font.weight}{width}{"; italic" if italic else ""})'
+            f" - {font.role}"
+        )
+    return lines
+
+
 def new_edit(folder: str) -> NewEdit:
     """Create a new edit project: a folder with an edit.html you write freely in HTML, CSS,
     JS and GLSL against the Kinetix SDK. Read SKILL.md for the SDK.
     """
     path = project.create(Path(folder))
-    notes = vendor.ensure_libs()
+    notes = vendor.ensure_assets()
     libs = vendor.load_manifest().libs
-    present = [f"/lib/{lib.file}" for lib in libs if (vendor.libs_dir() / lib.file).is_file()]
+    present = [f"/lib/{lib.file}" for lib in libs if vendor.present(lib, vendor.libs_dir())]
     return NewEdit(
         path=str(path),
         libraries=present,
+        fonts=_font_menu(),
         notes=notes,
         # Quoted: a path with spaces must survive being pasted into bash, PowerShell or cmd.
         preview=f'uv run kinetix preview "{folder}"',

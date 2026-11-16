@@ -19,12 +19,12 @@
   @keyframes draw { to { stroke-dashoffset: 0; } }
   /* Dark ink on the whiteout: the fog is the page, and the black wolf crosses the type. */
   #name { position: absolute; left: 0; right: 0; top: 430px; text-align: center;
-    font: 900 148px/1 "Arial Black", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.02em;
+    font: 900 124px/1 "Archivo", sans-serif; font-stretch: 118%; letter-spacing: -0.01em;
     color: #16171b; white-space: nowrap; }
   #name span { display: inline-block; }
   #name .gap { width: 0.32em; }
   #credit { position: absolute; left: 50%; top: 620px; transform: translateX(-50%);
-    font: 600 26px/1 ui-monospace, "Cascadia Mono", monospace; letter-spacing: 0.42em; color: #16171b;
+    font: 500 25px/1 "JetBrains Mono", monospace; letter-spacing: 0.42em; color: #16171b;
     white-space: nowrap; overflow: hidden; width: 0; border-right: 2px solid transparent;
     animation: type 1.3s steps(24) 2.3s forwards; }
   @keyframes type { to { width: 24.6ch; } }
@@ -56,7 +56,9 @@
   gsap.timeline({ delay: 0.9 })
     .from(letters, { y: 120, opacity: 0, filter: 'blur(14px)', duration: 0.9, ease: 'expo.out',
       stagger: { each: 0.045, from: 'center' } })
-    .from(name, { letterSpacing: '0.05em', duration: 2.2, ease: 'power3.out' }, 0)
+    // Kinetic width: the title lands condensed and breathes out to its wide cut (Archivo's
+    // variable width axis), the way a title designer would key it.
+    .from(name, { fontStretch: '62%', duration: 2.2, ease: 'power3.out' }, 0)
     .to(letters, { y: -90, opacity: 0, filter: 'blur(10px)', duration: 0.6, ease: 'power2.in',
       stagger: { each: 0.03, from: 'edges' } }, 5.6)
     .to('#brackets, #credit', { opacity: 0, duration: 0.5 }, 5.8);

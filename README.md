@@ -10,6 +10,8 @@ What it does today (RTX 3060 numbers, see `ARCHITECTURE.md`):
   drops, optional word timestamps, and a contact sheet to look at.
 - Render ordinary web motion frame-exact: the runtime owns time, so GSAP timelines, CSS
   `@keyframes`, `element.animate()`, rAF loops and `Math.random` all follow the frame.
+- A built-in type library: 13 open-license families (Archivo, Mona Sans, Fraunces,
+  Instrument Serif, Big Shoulders, JetBrains Mono, ...) usable by name, variable axes included.
 - Cinematic tools as shader functions: motion blur, zoom punch, halation, grain, grading,
   manga ink, rack focus and depth fog from a depth pass, type behind a rotoscoped subject.
 - Export at ~180 fps (1080p), re-export a one-line change in under a second, export a full
@@ -22,7 +24,7 @@ Needs [uv](https://docs.astral.sh/uv/), git, ffmpeg, and Chrome or Edge.
 ```bash
 uv sync                      # core tier: seconds, no torch
 uv run kinetix doctor        # what your machine supports, with 1-line fixes
-uv run kinetix setup-vendor  # pinned web libraries for edits (GSAP, three.js, Lottie, anime.js)
+uv run kinetix setup-vendor  # pinned web libraries (GSAP, three.js, Lottie, anime.js) + fonts
 ```
 
 ## Use it (humans: CLI · agents: MCP — same functions, same JSON)

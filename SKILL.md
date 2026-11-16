@@ -118,6 +118,23 @@ that reads the frame being rendered, so they are frame-exact in preview and expo
   while `planning` (frames are only being hashed).
 - An HTML layer that contains a `<canvas>` or `<video>` re-snapshots every frame.
 
+**Type library — use it, by family name, no `<link>` needed.** `new_edit` lists it with the
+axes you can animate. All load before frame 0, so late or JS-set text is never a fallback.
+| Job | Family (axes) |
+|---|---|
+| Workhorse / kinetic width | `"Archivo"` (weight 100-900, width 62-125%, italic), `"Mona Sans"` (200-900, 75-125%) |
+| Character display | `"Bricolage Grotesque"` (200-800, 75-100%), `"Unbounded"`, `"Syne"`, `"Space Grotesk"` |
+| Condensed impact | `"Big Shoulders"` (100-900), `"Anton"`, `"Bebas Neue"` (caps) |
+| Serif | `"Instrument Serif"` (+italic, editorial), `"Fraunces"` (100-900, SOFT/WONK, +italic), `"Playfair Display"` |
+| Mono (credits, data) | `"JetBrains Mono"` (100-800, +italic) |
+- Pairings that work: tall condensed caps + a lowercase serif italic (`the WOLF`: Big
+  Shoulders 900 + Instrument Serif italic); wide black grotesk + tracked mono credit
+  (Archivo 900 at `font-stretch: 118%` + JetBrains Mono 500 at 0.4em); serif display +
+  grotesk labels. Two families, three weights, maximum.
+- Animate the axes — the motion a title designer keys: `gsap.from(el, { fontStretch: '62%' })`,
+  `fontWeight`, or `fontVariationSettings: '"SOFT" 100, "WONK" 1'` (Fraunces). Width/weight
+  moves read as the type breathing, not as a fade.
+
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
 - BAN opacity 0→1 as the only entrance. Enter with position/scale/blur/mask *plus* opacity.
@@ -144,9 +161,8 @@ Colour, type, layout
   pill badges, progress bars, emoji. Type sits on the image or *in* it (behind the subject).
 - BAN centre-everything. Use thirds, edges, deliberate negative space; leave 30%+ of the
   frame quiet in calm shots.
-- BAN more than 2 typefaces or 3 weights; BAN default Inter/Roboto/Arial for display type
-  (until the `/fonts` library lands, PLAN P1, a heavy system face set tight and dark is the
-  least-bad choice); BAN word-by-word yellow karaoke captions.
+- BAN more than 2 typefaces or 3 weights; BAN system fonts (Arial, Segoe, Inter, Roboto)
+  for display type: the type library is always there; BAN word-by-word yellow karaoke captions.
 - BAN effects stacked to hide a weak cut (shake + glow + RGB split + flash together).
   One strong idea per moment.
 

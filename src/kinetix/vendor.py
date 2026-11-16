@@ -44,10 +44,23 @@ class ModelSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class FontSpec:
+    """A pinned typeface file and what the runtime needs to declare it."""
+
+    asset: ModelSpec
+    family: str
+    style: str  # "normal" | "italic"
+    weight: str  # CSS range, "100 900" for a variable weight axis
+    stretch: str  # CSS range, "62% 125%" for a variable width axis
+    role: str  # one line for agents choosing type ("" for an italic companion)
+
+
+@dataclass(frozen=True, slots=True)
 class Manifest:
     repos: tuple[RepoSpec, ...]
     models: tuple[ModelSpec, ...]
     libs: tuple[ModelSpec, ...]  # web libraries served to edits at /lib/<file>
+    fonts: tuple[FontSpec, ...]  # typefaces served at /fonts/<file>, declared by the runtime
 
 
 def load_manifest(path: Path | None = None) -> Manifest:
@@ -57,10 +70,25 @@ def load_manifest(path: Path | None = None) -> Manifest:
     repos = tuple(RepoSpec(name=name, **spec) for name, spec in data.get("repos", {}).items())
     models = tuple(ModelSpec(name=name, **spec) for name, spec in data.get("models", {}).items())
     libs = tuple(ModelSpec(name=name, **spec) for name, spec in data.get("libs", {}).items())
+    fonts = tuple(_font(name, spec) for name, spec in data.get("fonts", {}).items())
     for repo in repos:
         if len(repo.sha) != _SHA_LEN or not repo.url.startswith("https://"):
             raise VendorError(f"{repo.name}: needs an https url and a full 40-char commit sha")
-    return Manifest(repos, models, libs)
+    return Manifest(repos, models, libs, fonts)
+
+
+def _font(name: str, spec: dict[str, str | int]) -> FontSpec:
+    asset = ModelSpec(
+        name, str(spec["file"]), str(spec["url"]), str(spec["sha256"]), int(spec["size"])
+    )
+    return FontSpec(
+        asset=asset,
+        family=str(spec["family"]),
+        style=str(spec["style"]),
+        weight=str(spec["weight"]),
+        stretch=str(spec["stretch"]),
+        role=str(spec["role"]),
+    )
 
 
 # --- repos ----------------------------------------------------------------------------
@@ -119,18 +147,35 @@ def libs_dir() -> Path:
     return paths.models_dir() / "libs"
 
 
-def ensure_libs(*, download: bool = True) -> list[str]:
-    """Make every pinned web library available under libs_dir(). Returns one note per
-    library that could not be fetched (offline, say); an empty list means all present."""
+def fonts_dir() -> Path:
+    return paths.models_dir() / "fonts"
+
+
+def present(spec: ModelSpec, folder: Path) -> bool:
+    """Cheap check (size only); the sha256 is verified when the file is fetched."""
+    target = folder / spec.file
+    return target.is_file() and target.stat().st_size == spec.size
+
+
+def present_fonts() -> list[FontSpec]:
+    return [font for font in load_manifest().fonts if present(font.asset, fonts_dir())]
+
+
+def ensure_assets(*, download: bool = True) -> list[str]:
+    """Make every pinned web library and typeface available to edits (/lib, /fonts).
+    Returns one note per file that could not be fetched (offline, say); [] = all present."""
+    manifest = load_manifest()
+    wanted = [(lib, libs_dir(), "lib") for lib in manifest.libs]
+    wanted += [(font.asset, fonts_dir(), "fonts") for font in manifest.fonts]
     notes: list[str] = []
-    for lib in load_manifest().libs:
-        target = libs_dir() / lib.file
-        if target.is_file() and target.stat().st_size == lib.size:
+    for spec, folder, mount in wanted:
+        if present(spec, folder):
             continue
         try:
-            fetch_file(lib, target, source_dir=None, download=download)
+            fetch_file(spec, folder / spec.file, source_dir=None, download=download)
         except (VendorError, OSError) as exc:
-            notes.append(f"/lib/{lib.file} unavailable ({exc}); fix: uv run kinetix setup-vendor")
+            fix = "uv run kinetix setup-vendor"
+            notes.append(f"/{mount}/{spec.file} unavailable ({exc}); fix: {fix}")
     return notes
 
 

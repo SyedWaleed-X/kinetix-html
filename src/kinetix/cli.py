@@ -96,10 +96,10 @@ def setup_vendor(
                 f"[green]OK[/]   {repo.name} @ {repo.sha[:10]} ({outcome})", highlight=False
             )
     if only is None:
-        for note in vendor.ensure_libs():
+        for note in vendor.ensure_assets():
             failed = True
             console.print(f"[red]FAIL[/] {note}", highlight=False, markup=False)
-        console.print(f"[green]OK[/]   web libraries in {vendor.libs_dir()}", highlight=False)
+        console.print(f"[green]OK[/]   web libraries + fonts in {vendor.libs_dir().parent}")
     raise typer.Exit(1 if failed else 0)
 
 

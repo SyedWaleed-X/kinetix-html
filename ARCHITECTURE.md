@@ -30,7 +30,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
-| `project` | hosts an edit folder: `/kinetix.js` (+ GLSL library), proxies on request, `/lib`, media |
+| `project` | hosts an edit folder: `/kinetix.js` (+ GLSL library + font declarations), proxies on request, `/lib`, `/fonts`, media |
 | `export` | plan -> render dirty segments -> splice + audio mux -> verify frame count |
 | `proxy` | the proxy pass: all-intra Annex B + offsets + audio + motion thumb; `rgb_blocks`, `gray_video_command`, `cached_proxy` |
 | `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis; spaced top-k |
@@ -68,6 +68,11 @@ draws into ping-pong framebuffers on one WebGL2 canvas (post passes swap, then b
   serves repeated source frames. Source frame for edit frame f uses exact rational math.
 - Proxy height requested = the edit's height snapped to 720/1080/1440/2160, capped at the
   source: a 1080p edit never upscales 720p frames.
+
+**Type.** `/kinetix.js` ends with `Kinetix.declareFonts([...])`: an `@font-face` rule
+per pinned typeface on disk (family, style, real weight/width axis ranges from the file's
+`fvar` table, `font-display: block`). `ready` loads every library face before frame 0
+(~100 ms for 19 files) so text that first appears late is never captured in a fallback.
 
 `window.__kinetix` (host side): `ready`, `info`, `seekFrame(f)`, `plan(segmentFrames)` ->
 `{segments, audio, stateful, scenes}`, `exportSegments(jobs, opts)`, `frameHash()`,
@@ -108,8 +113,9 @@ inspect/<key>.png  frames/<key>.png   source frames; rendered edit frames
 segments/<key>.h264               export segments
 exports/<key>.json  audio/<key>.m4a   last plan per project; cached audio mix
 ```
-`models/` holds weights and `models/libs/` the web libraries (both pinned by sha256 in
-`vendor.toml`); `vendor/` holds pinned research repos. Neither is committed.
+`models/` holds weights, `models/libs/` the web libraries and `models/fonts/` the typefaces
+(all pinned by sha256 in `vendor.toml`); `vendor/` holds pinned research repos. None of
+them is committed.
 
 ## Measured numbers (RTX 3060 12 GB, i5-13400F; benches in `bench/`)
 | Path | Number | Bench / evidence |

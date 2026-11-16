@@ -198,6 +198,9 @@ def check_vendor() -> list[Check]:
             checks.append(Check("roto", name, "ok", f"{model.size / 1e6:.0f} MB"))
         else:
             checks.append(Check("roto", name, "off", "missing", "uv run kinetix models --download"))
+    fonts = sum(vendor.present(font.asset, vendor.fonts_dir()) for font in manifest.fonts)
+    font_state = ("ok", f"{fonts} files") if fonts == len(manifest.fonts) else ("warn", "missing")
+    checks.append(Check("export", "fonts", *font_state, "uv run kinetix setup-vendor"))
     for lib in manifest.libs:
         present = (vendor.libs_dir() / lib.file).is_file()
         status, detail = ("ok", f"/lib/{lib.file}") if present else ("warn", "not fetched")

@@ -948,7 +948,10 @@ R${fingerprint}.${f}`;
         try {
           await Promise.all([mounted, ...pending]);
           // Web fonts must be loaded before the first DOM snapshot, or frame 0 is drawn in a
-          // fallback font and later frames in the real one.
+          // fallback font and later frames in the real one. Library faces load up front too:
+          // text that first appears at frame 300 (or gets its font from JS) must not be
+          // captured in a fallback font while the real one is still loading.
+          await Promise.all(fonts.map((f) => document.fonts.load(`${f.style} 400 1em "${f.family}"`)));
           await document.fonts.ready;
           if (!scenes.length) throw new Error('the edit declares no scenes: call k.scene(name, start, end, draw)');
           for (const track of audioTracks) {
@@ -976,5 +979,20 @@ R${fingerprint}.${f}`;
     get seconds() { return clock.ms / 1000; },
     get planning() { return clock.planning; },
   };
-  window.Kinetix = { edit, ease, key, lerp, clamp, remap, random, pulse, shake, toFrame, time, hash: hash53 };
+  // Typefaces from the pinned library (vendor.toml [fonts]), declared by family name so an
+  // edit just writes font-family: "Archivo". Called once by the served runtime.
+  const fonts = [];
+  function declareFonts(faces) {
+    const css = faces.map((f) => `@font-face{font-family:"${f.family}";src:url("${f.src}") format("truetype");`
+      + `font-style:${f.style};font-weight:${f.weight};font-stretch:${f.stretch};font-display:block}`).join('');
+    const style = document.createElement('style');
+    style.dataset.kinetix = 'fonts';
+    style.textContent = css;
+    (document.head || document.documentElement).append(style);
+    fonts.push(...faces);
+  }
+  window.Kinetix = {
+    edit, ease, key, lerp, clamp, remap, random, pulse, shake, toFrame, time, hash: hash53,
+    fonts, declareFonts,
+  };
 })();

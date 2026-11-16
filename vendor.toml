@@ -81,3 +81,216 @@ file = "anime.min.js"
 url = "https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js"
 sha256 = "b5ce1be3c3f530f192e0f2571d1942846096d66119cbada34bfdc912c4873f35"
 size = 17384
+
+# Typefaces every edit can use by family name, offline (ADR-028): all SIL Open Font
+# License, from google/fonts @ 7af0d90b, variable where the family is. kinetix.js declares
+# the @font-face rules itself; weight/stretch are the files' real fvar axis ranges (without
+# them Chrome fakes bold instead of using the variable weight axis).
+[fonts.archivo]
+family = "Archivo"
+style = "normal"
+weight = "100 900"
+stretch = "62% 125%"
+file = "Archivo_wdth-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/archivo/Archivo%5Bwdth%2Cwght%5D.ttf"
+sha256 = "0e094a7d3c7c4c25cf1310c4b30014f1dae9332220b1c2c88f4fa996f0b05053"
+size = 658596
+role = "workhorse grotesk; animate width 62-125 and weight"
+
+[fonts.archivo_italic]
+family = "Archivo"
+style = "italic"
+weight = "100 900"
+stretch = "62% 125%"
+file = "Archivo-Italic_wdth-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/archivo/Archivo-Italic%5Bwdth%2Cwght%5D.ttf"
+sha256 = "305d13b4eb80e62f7d517f78d7c045250d977552a420f2dbed906f314e761305"
+size = 741368
+role = ""
+
+[fonts.mona_sans]
+family = "Mona Sans"
+style = "normal"
+weight = "200 900"
+stretch = "75% 125%"
+file = "MonaSans_wdth-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/monasans/MonaSans%5Bwdth%2Cwght%5D.ttf"
+sha256 = "fd6e79634b5ae804a45aac7e2e3c2a325b41291fba59034f4732b0135b8475b3"
+size = 349140
+role = "modern grotesk, wide to condensed"
+
+[fonts.mona_sans_italic]
+family = "Mona Sans"
+style = "italic"
+weight = "200 900"
+stretch = "75% 125%"
+file = "MonaSans-Italic_wdth-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/monasans/MonaSans-Italic%5Bwdth%2Cwght%5D.ttf"
+sha256 = "31e7df54477a3cd46677356ada1d2806bcb4c0dbe3b32987783a74a139d8d064"
+size = 360440
+role = ""
+
+[fonts.bricolage]
+family = "Bricolage Grotesque"
+style = "normal"
+weight = "200 800"
+stretch = "75% 100%"
+file = "BricolageGrotesque_opsz-wdth-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/bricolagegrotesque/BricolageGrotesque%5Bopsz%2Cwdth%2Cwght%5D.ttf"
+sha256 = "413e7357809ddd12fd80a96a8a396de0e401638d4acd3cb3e37532f0472ac682"
+size = 408496
+role = "characterful display grotesk"
+
+[fonts.space_grotesk]
+family = "Space Grotesk"
+style = "normal"
+weight = "300 700"
+stretch = "100%"
+file = "SpaceGrotesk_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf"
+sha256 = "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72"
+size = 136676
+role = "technical grotesk, labels and UI"
+
+[fonts.unbounded]
+family = "Unbounded"
+style = "normal"
+weight = "200 900"
+stretch = "100%"
+file = "Unbounded_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/unbounded/Unbounded%5Bwght%5D.ttf"
+sha256 = "323b511be380c8d474ef030686b71aedde501f8d9cd46da558b7c40454372c3f"
+size = 778272
+role = "wide geometric display"
+
+[fonts.syne]
+family = "Syne"
+style = "normal"
+weight = "400 800"
+stretch = "100%"
+file = "Syne_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/syne/Syne%5Bwght%5D.ttf"
+sha256 = "ce5ac77142a65cab2248a1a2ebb740b1d4d9c20b52488877d3ff664d1356104a"
+size = 146980
+role = "editorial display with attitude"
+
+[fonts.big_shoulders]
+family = "Big Shoulders"
+style = "normal"
+weight = "100 900"
+stretch = "100%"
+file = "BigShoulders_opsz-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/bigshoulders/BigShoulders%5Bopsz%2Cwght%5D.ttf"
+sha256 = "4b4b24aa6f799aa73cdcd5b6fa840cbcbbb38b81fa9fa82c25126a4530c1ba44"
+size = 320800
+role = "condensed display, big tight titles"
+
+[fonts.anton]
+family = "Anton"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "Anton-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/anton/Anton-Regular.ttf"
+sha256 = "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab"
+size = 170812
+role = "condensed impact headlines"
+
+[fonts.bebas_neue]
+family = "Bebas Neue"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "BebasNeue-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/bebasneue/BebasNeue-Regular.ttf"
+sha256 = "08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73"
+size = 61400
+role = "all-caps condensed"
+
+[fonts.fraunces]
+family = "Fraunces"
+style = "normal"
+weight = "100 900"
+stretch = "100%"
+file = "Fraunces_SOFT-WONK-opsz-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/fraunces/Fraunces%5BSOFT%2CWONK%2Copsz%2Cwght%5D.ttf"
+sha256 = "177ff6c0f14e5550a3c624247cd1189611d4eb65d000b14944c63d967958abbb"
+size = 360440
+role = "expressive variable serif (SOFT, WONK axes)"
+
+[fonts.fraunces_italic]
+family = "Fraunces"
+style = "italic"
+weight = "100 900"
+stretch = "100%"
+file = "Fraunces-Italic_SOFT-WONK-opsz-wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/fraunces/Fraunces-Italic%5BSOFT%2CWONK%2Copsz%2Cwght%5D.ttf"
+sha256 = "b24448c43702fac4ee856781d461a0dfba8d8e594b6e8e190234b75fed2c0e01"
+size = 414904
+role = ""
+
+[fonts.instrument_serif]
+family = "Instrument Serif"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "InstrumentSerif-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/instrumentserif/InstrumentSerif-Regular.ttf"
+sha256 = "498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88"
+size = 70012
+role = "editorial serif, elegant titles"
+
+[fonts.instrument_serif_italic]
+family = "Instrument Serif"
+style = "italic"
+weight = "400"
+stretch = "100%"
+file = "InstrumentSerif-Italic.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/instrumentserif/InstrumentSerif-Italic.ttf"
+sha256 = "08939b8bdf534afec24ae0ef5e03f948940cd9a8fe08e7fecbad040e62327385"
+size = 71592
+role = ""
+
+[fonts.playfair]
+family = "Playfair Display"
+style = "normal"
+weight = "400 900"
+stretch = "100%"
+file = "PlayfairDisplay_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf"
+sha256 = "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6"
+size = 300724
+role = "high-contrast serif"
+
+[fonts.playfair_italic]
+family = "Playfair Display"
+style = "italic"
+weight = "400 900"
+stretch = "100%"
+file = "PlayfairDisplay-Italic_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/playfairdisplay/PlayfairDisplay-Italic%5Bwght%5D.ttf"
+sha256 = "a5e26dc5e2e77fb2803a0bf02fd4f81ee136ec8dea863ccdb0c59a263b21378b"
+size = 278688
+role = ""
+
+[fonts.jetbrains_mono]
+family = "JetBrains Mono"
+style = "normal"
+weight = "100 800"
+stretch = "100%"
+file = "JetBrainsMono_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf"
+sha256 = "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"
+size = 187208
+role = "monospace: credits, code, data"
+
+[fonts.jetbrains_mono_italic]
+family = "JetBrains Mono"
+style = "italic"
+weight = "100 800"
+stretch = "100%"
+file = "JetBrainsMono-Italic_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/jetbrainsmono/JetBrainsMono-Italic%5Bwght%5D.ttf"
+sha256 = "85ae2a5cd3f56baf1ce1c21a851322c58e3d8fbe8e8ad4a4d090a820dd7fe558"
+size = 191556
+role = ""

@@ -71,10 +71,28 @@ def glsl_library() -> GlslLibrary:
     return GlslLibrary(files=files, functions=functions)
 
 
+def font_faces() -> list[dict[str, str]]:
+    """The typefaces present on disk, as the runtime declares them (@font-face)."""
+    return [
+        {
+            "family": font.family,
+            "style": font.style,
+            "weight": font.weight,
+            "stretch": font.stretch,
+            "src": f"/fonts/{font.asset.file}",
+        }
+        for font in vendor.present_fonts()
+    ]
+
+
 def runtime_source() -> bytes:
-    """What the page loads as /kinetix.js: the runtime plus the GLSL toolkit."""
+    """What the page loads as /kinetix.js: the runtime, the GLSL toolkit, the typefaces."""
     library = json.dumps(glsl_library(), separators=(",", ":")).replace("</", "<\\/")
-    return RUNTIME_JS.read_bytes() + f"\nwindow.Kinetix.glsl = {library};\n".encode()
+    faces = json.dumps(font_faces(), separators=(",", ":")).replace("</", "<\\/")
+    return (
+        RUNTIME_JS.read_bytes()
+        + (f"\nwindow.Kinetix.glsl = {library};\nwindow.Kinetix.declareFonts({faces});\n").encode()
+    )
 
 
 def runtime_hash() -> str:
@@ -158,7 +176,11 @@ def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
         root=edit.parent,
         routes={"/kinetix.js": runtime},
         # /lib/<file>: the pinned web libraries (vendor.toml [libs]), offline and cached.
-        mounts={ASSET_MOUNT: cache.folder("proxy"), "lib": vendor.libs_dir()},
+        mounts={
+            ASSET_MOUNT: cache.folder("proxy"),
+            "lib": vendor.libs_dir(),
+            "fonts": vendor.fonts_dir(),
+        },
         handlers={"/__kinetix/asset": asset, "/__kinetix/media": original},
         sink=sink,
     ) as server:
