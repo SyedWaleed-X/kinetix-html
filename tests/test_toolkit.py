@@ -100,3 +100,16 @@ def test_motion_helpers_are_pure_and_shaped_right(tmp_path: Path) -> None:
     assert result["same"] and result["bounded"]
     assert result["smooth"] < 8 * 0.6, "shake must glide between frames, not jump"
     assert result["toFrame"] == 185
+
+
+def test_runtime_is_valid_javascript() -> None:
+    # A stray backtick inside one of the runtime's GLSL template strings once broke every
+    # edit at load; catch syntax errors here instead of in a browser.
+    from kinetix.proc import run, which
+
+    node = which("node")
+    if node is None:
+        pytest.skip("needs node for a syntax check")
+    source = Path(project.__file__).parent / "runtime" / "kinetix.js"
+    result = run([node, "--check", str(source)])
+    assert result.ok, result.stderr

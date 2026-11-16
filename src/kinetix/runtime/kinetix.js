@@ -187,7 +187,15 @@
       // tex() with coordinates held inside the picture. Use it for anything that samples
       // around the pixel (blurs, splits, glows): past the edge tex() is transparent, which
       // darkens or tints the border.
-      vec4 texc(vec2 p) { return tex(clamp(p, 0.5 / resolution, 1.0 - 0.5 / resolution)); }`;
+      vec4 texc(vec2 p) { return tex(clamp(p, 0.5 / resolution, 1.0 - 0.5 / resolution)); }
+      // An extra texture passed with { textures: { name: ... } }, declared by the author as
+      // "uniform sampler2D name;", read with the same fit as tex(): a matte of the same
+      // clip lines up pixel for pixel with the clip.
+      vec4 texOf(sampler2D s, vec2 p) {
+        vec2 q = 0.5 + (p - 0.5) * srcScale;
+        if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) return vec4(0.0);
+        return texture(s, q);
+      }`;
     const TAIL = `
       void main() { outColor = pixel(uv) * opacity; }`;
     const PASS_THROUGH = 'vec4 pixel(vec2 uv) { return tex(uv); }';
@@ -391,6 +399,19 @@
     }
 
     let fingerprint = ''; // set by the host: identifies the edit's files, for opaque layers
+
+    // { matte: matteVideo } or { matte: [matteVideo, sourceFrame] } -> bound samplers. A bare
+    // video follows the scene's local frame; the array form picks the exact source frame
+    // (e.g. clipFrame - matte.start, to keep a matte in step with its clip).
+    function extras(textures, local) {
+      if (!textures) return [];
+      return Object.entries(textures).map(([name, value]) => {
+        const [resource, frame] = Array.isArray(value) ? value : [value, undefined];
+        if (!resource || !resource.kind) throw new Error(`textures.${name}: expected a resource from k.video/k.html/k.canvas`);
+        const sourceFrame = resource.kind === 'video' ? (frame ?? resource.frameAt(local, 0)) : undefined;
+        return { name, resource, sourceFrame, key: undefined };
+      });
+    }
     function record(f, planning = false) {
       const commands = [];
       for (const sc of scenes) {
@@ -408,12 +429,14 @@
           // fit ('cover'|'contain'|'stretch'), blend, shader, uniforms, frame (video source
           // frame), start (video source offset), key (canvas change key).
           draw(resource, opts = {}) {
-            const o = { op: 'draw', resource, ...opts, local };
+            const o = { op: 'draw', resource, ...opts, local, extra: extras(opts.textures, local) };
             if (resource.kind === 'video') o.sourceFrame = opts.frame ?? resource.frameAt(local, opts.start || 0);
             commands.push(o);
           },
-          // A full-frame procedural shader with no source texture.
-          fill(sh, uniforms, opts = {}) { commands.push({ op: 'fill', shader: sh, uniforms, ...opts, local }); },
+          // A full-frame procedural shader with no source texture (extra textures allowed).
+          fill(sh, uniforms, opts = {}) {
+            commands.push({ op: 'fill', shader: sh, uniforms, ...opts, local, extra: extras(opts.textures, local) });
+          },
           // A full-frame pass over everything drawn so far in this frame; tex(uv) reads it.
           post(sh, uniforms) { commands.push({ op: 'post', shader: sh, uniforms, local }); },
         };
@@ -438,16 +461,16 @@
         if (c.op === 'clear') { parts.push(`C${c.color}`); continue; }
         const sh = c.shader ? c.shader.key : '-';
         const un = c.uniforms ? Object.entries(c.uniforms).map(([k, v]) => `${k}=${num(v)}`).join(';') : '';
-        if (c.op !== 'draw') { parts.push(`${c.op}|${sh}|${un}|${c.local}|${c.blend || ''}|${num(c.opacity, 1)}`); continue; }
-        const r = c.resource;
-        let what;
-        if (r.kind === 'video') what = `v${r.asset.key}@${c.sourceFrame}`;
         // outerHTML carries text, attributes and inline styles (which is where GSAP and
         // direct style writes land); the stylesheet hash covers everything class-driven.
-        else if (r.kind === 'html') what = `h${hash53(r.el.outerHTML).toString(36)}.${cssKey}`;
-        else what = `c${r.id}:${c.key !== undefined ? num(c.key) : `opaque.${fingerprint}.${f}`}`;
-        parts.push(`D|${what}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|${num(c.h, 'h')}|${num(c.scale, 1)}|`
-          + `${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|${c.blend || ''}|${sh}|${un}|${c.local}`);
+        const what = (r, sourceFrame, key) => (r.kind === 'video' ? `v${r.asset.key}@${sourceFrame}`
+          : r.kind === 'html' ? `h${hash53(r.el.outerHTML).toString(36)}.${cssKey}`
+            : `c${r.id}:${key !== undefined ? num(key) : `opaque.${fingerprint}.${f}`}`);
+        const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
+        if (c.op !== 'draw') { parts.push(`${c.op}|${sh}|${un}|${c.local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
+        parts.push(`D|${what(c.resource, c.sourceFrame, c.key)}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
+          + `${num(c.h, 'h')}|${num(c.scale, 1)}|${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|`
+          + `${c.blend || ''}|${sh}|${un}|${c.local}|${ex}`);
       }
       return parts.join('\n');
     }
@@ -472,24 +495,29 @@
 
     async function prepare(commands) {
       const stale = [];
+      // Every texture a frame needs: each draw's source plus every extra sampler.
+      const uses = [];
       for (const c of commands) {
-        if (c.op !== 'draw') continue;
-        const r = c.resource;
+        if (c.op === 'draw') uses.push(c);
+        for (const e of c.extra || []) uses.push(e);
+      }
+      for (const u of uses) {
+        const r = u.resource;
         if (r.kind === 'video') {
-          let slot = r.pool.find((p) => p.frame === c.sourceFrame);
+          let slot = r.pool.find((p) => p.frame === u.sourceFrame);
           if (!slot) {
             // A small pool, not one texture: echo/trail effects draw several frames of the
             // same clip at once. The least recently used slot is recycled.
             slot = r.pool.length < POOL ? { texture: newTexture(), frame: -1, used: 0 } : r.pool.reduce((a, b) => (a.used <= b.used ? a : b));
             if (!r.pool.includes(slot)) r.pool.push(slot);
-            const frame = await r.decode(c.sourceFrame);
+            const frame = await r.decode(u.sourceFrame);
             gl.bindTexture(gl.TEXTURE_2D, slot.texture);
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
             frame.close();
-            slot.frame = c.sourceFrame;
+            slot.frame = u.sourceFrame;
           }
           slot.used = performance.now();
-          c.texture = slot.texture;
+          u.texture = slot.texture;
         } else if (r.kind === 'html') {
           const content = r.el.outerHTML;
           if (content !== r.uploaded && !stale.includes(r)) { stale.push(r); r.next = content; }
@@ -497,7 +525,7 @@
           r.texture ||= newTexture();
           gl.bindTexture(gl.TEXTURE_2D, r.texture);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, r.source);
-          c.texture = r.texture;
+          u.texture = r.texture;
         }
       }
       if (stale.length) {
@@ -523,7 +551,7 @@
           r.uploaded = r.next;
         }
       }
-      for (const c of commands) if (c.op === 'draw' && c.resource.kind === 'html') c.texture = c.resource.texture;
+      for (const u of uses) if (u.resource.kind === 'html') u.texture = u.resource.texture;
     }
 
     function fitScale(fit, box, natural) {
@@ -543,6 +571,14 @@
       gl.uniform1i(locate(entry, 'srcFlip'), flip ? 1 : 0);
       gl.uniform2fv(locate(entry, 'srcScale'), scaleUv);
       gl.bindTexture(gl.TEXTURE_2D, texture);
+      (c.extra || []).forEach((e, i) => {
+        gl.activeTexture(gl.TEXTURE1 + i);
+        gl.bindTexture(gl.TEXTURE_2D, e.texture);
+        const at = locate(entry, e.name);
+        if (at === null) throw new Error(`textures.${e.name}: declare \`uniform sampler2D ${e.name};\` in the shader and use it`);
+        gl.uniform1i(at, 1 + i);
+      });
+      gl.activeTexture(gl.TEXTURE0);
       setUniforms(entry, c.uniforms);
       gl.blendFunc(...(BLENDS[c.blend || 'normal'] || BLENDS.normal));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

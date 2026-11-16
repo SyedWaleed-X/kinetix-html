@@ -31,6 +31,10 @@
   const k = K.edit({ size: [1920, 1080], fps: 60, frames: 600 });
 
   const wolf = k.video('../../../wolf.mp4');
+  // Made with: kinetix rotoscope ../wolf.mp4 "0.44,0.35;0.42,0.68;0.62,0.52" --start 70
+  //            --end 215 --out examples/wolf/wolf.matte.mp4   (wolf + sword, clip frames 70-214)
+  const wolfMatte = k.video('wolf.matte.mp4');
+  const MATTE = { start: 70, end: 215 };
   k.audio('../../../wolf.mp4');
   const title = k.html('#title');
   const credit = k.html('#credit');
@@ -42,10 +46,15 @@
   // Footage: zoom punch toward the wolf + a lens split, both only for the hit's tail.
   const punched = k.shader(`
     uniform float punch;
+    uniform float cutout;      // 1 = keep only the matted subject (drawn over the title)
+    uniform sampler2D matte;
     vec4 pixel(vec2 uv) {
       vec4 c = kx_zoomblur(uv, vec2(0.5, 0.42), punch * 0.18);
       vec3 split = kx_chroma(uv, vec2(0.5, 0.42), punch * 0.02).rgb;
-      return vec4(mix(c.rgb, split, punch * 0.6), 1.0);
+      vec3 rgb = mix(c.rgb, split, punch * 0.6);
+      if (cutout < 0.5) return vec4(rgb, 1.0);
+      float a = texOf(matte, uv).r;
+      return vec4(rgb * a, a);    // premultiplied: the subject, cut out
     }`);
 
   // Type: real motion blur from the title's own velocity (px/frame along x), plus a few
@@ -81,16 +90,18 @@
     const hit = K.pulse(f, HITS, 22);
     // Camera impulse: smooth shake scaled by a short pulse, so it decays into stillness.
     const [dx, dy] = K.shake(f, 10 * K.pulse(f, HITS, 14, 2), 7);
-    s.draw(wolf, {
+    const camera = {
       x: 960 + dx, y: 540 + dy,
       scale: 1.04 + 0.05 * hit + 0.02 * (f / 600), // slow push-in, kicked on each hit
-      shader: punched, uniforms: { punch: hit },
-    });
+      shader: punched,
+    };
+    s.draw(wolf, { ...camera, uniforms: { punch: hit, cutout: 0 } });
 
     // The ink frames are the impact; the type arrives right after them, not inside them.
-    if (f >= BIG + 2 && f < 520) {
+    // It leaves as the wolf fills the frame (~5 s): past that it would be fully occluded.
+    if (f >= BIG + 2 && f < BIG + 2 + 118) {
       const local = f - BIG - 2;
-      const x = (g) => K.key(g, [[0, 2300], [9, 1380, 'outExpo'], [300, 1350], [334, 2500, 'inCubic']]);
+      const x = (g) => K.key(g, [[0, 2300], [9, 1380, 'outExpo'], [95, 1350], [118, 2500, 'inCubic']]);
       s.draw(title, {
         x: x(local), y: 610,
         scale: K.key(local, [[0, 1.25], [14, 1, 'outQuint']]),
@@ -98,6 +109,16 @@
         uniforms: { speed: Math.abs(x(local) - x(local - 1)), tear: K.key(local, [[0, 1], [16, 0, 'outCubic']]) },
         blend: 'screen',
       });
+      // Depth sandwich: the same footage again, cut out by the roto matte, OVER the title,
+      // so the wolf and the sword in its jaws pass in front of the letters.
+      const source = wolf.frameAt(f);
+      if (source >= MATTE.start && source < MATTE.end) {
+        s.draw(wolf, {
+          ...camera,
+          uniforms: { punch: hit, cutout: 1 },
+          textures: { matte: [wolfMatte, source - MATTE.start] },
+        });
+      }
     }
     if (f >= HITS[2] && f < 520) {
       const local = f - HITS[2];

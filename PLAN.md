@@ -48,13 +48,15 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
       streamed splice => one-change re-export **0.83 s** warm (ADR-023)
 - [ ] Parallel segment rendering (several pages) for long edits; preview-vs-export SSIM check
 
-## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering
-- [ ] Capabilities `rotoscope`, `depth` (registry => CLI + MCP): `--range a:b --prompt box|point|text`
-      -> alpha matte video in cache
-- [ ] Bake-off ADR-003 vs SAM2Matting on real anime fast motion: quality, fps, peak VRAM
-- [ ] Depth pass (DA-V2-Small) -> packed depth video; strict model unload between stages
-- [ ] Engine: matte + depth as layers => text *behind* the subject, depth fog, parallax
-- Exit proof: 5 s 1080p roto within 12 GB VRAM (peak logged); second run is a cache hit
+## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering  (roto done)
+- [x] Spike: SAM2.1 B+ 0.7 GB, MatAnyone2 8.6 fps at 1080x720 / 1.1 GB peak VRAM (ADR-024)
+- [x] Capability `rotoscope(src, include, start, end, exclude, out)` -> cached gray matte MP4;
+      frames streamed in blocks (flat RAM), models loaded one at a time and released
+- [x] Runtime: extra textures per draw (`textures`, `texOf`) -> mattes as masks
+- [x] `examples/wolf`: title sandwiched behind the wolf and its sword
+- [ ] Matte quality pass: re-seed / exclude objects that enter later (hand merge), edge refine
+- [ ] Depth pass (DA-V2-Small) -> cached depth video; depth fog, parallax, focus pulls
+- [ ] SAM2Matting bake-off on anime fast motion (ADR-004)
 
 ## M5 — Chaos Tests + Benchmark + 1-Minute Anime Edit Demo
 - [ ] Chaos: VFR input, odd dimensions, no audio, missing GPU (forced libx264), killed

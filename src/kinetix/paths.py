@@ -11,6 +11,7 @@ from pathlib import Path
 
 ENV_HOME = "KINETIX_HOME"
 ENV_MODELS = "KINETIX_MODELS_DIR"
+ENV_VENDOR = "KINETIX_VENDOR_DIR"
 MANIFEST_NAME = "vendor.toml"
 
 
@@ -32,7 +33,8 @@ def manifest_path() -> Path:
 
 
 def vendor_dir() -> Path:
-    return project_root() / "vendor"
+    override = os.environ.get(ENV_VENDOR)
+    return Path(override).expanduser().resolve() if override else project_root() / "vendor"
 
 
 def models_dir() -> Path:

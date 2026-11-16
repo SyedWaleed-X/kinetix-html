@@ -25,8 +25,11 @@ def test_manifest_pins_are_exact() -> None:
 
 def test_project_root_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv(paths.ENV_HOME, str(tmp_path))
+    monkeypatch.delenv(paths.ENV_VENDOR, raising=False)
     assert paths.project_root() == tmp_path.resolve()
     assert paths.vendor_dir() == tmp_path.resolve() / "vendor"
+    monkeypatch.setenv(paths.ENV_VENDOR, str(tmp_path / "elsewhere"))
+    assert paths.vendor_dir() == (tmp_path / "elsewhere").resolve(), "explicit override wins"
 
 
 def _model(payload: bytes) -> ModelSpec:

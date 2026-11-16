@@ -20,6 +20,9 @@ def isolated_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     home = tmp_path_factory.mktemp("kinetix-home")
     patch = pytest.MonkeyPatch()
     real_root = paths.project_root()
+    # Isolate the cache, but keep the real (large, slow to fetch) vendor repos and weights.
+    patch.setenv(paths.ENV_VENDOR, str(paths.vendor_dir()))
+    patch.setenv(paths.ENV_MODELS, str(paths.models_dir()))
     patch.setenv(paths.ENV_HOME, str(home))
     (home / paths.MANIFEST_NAME).write_bytes((real_root / paths.MANIFEST_NAME).read_bytes())
     yield home

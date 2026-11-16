@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from kinetix import cache, ears, eyes, media, project, sheet
+from kinetix import cache, ears, eyes, media, project, roto, sheet
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
 from kinetix.errors import KinetixError
@@ -24,6 +24,7 @@ from kinetix.eyes import Shot
 from kinetix.media import FFMPEG_FIX, MediaInfo
 from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
+from kinetix.roto import Matte
 
 ANALYZER_VERSION = 3  # bump when eyes/ears output changes: it is part of the cache key
 
@@ -385,3 +386,24 @@ def ingest(folder: str, words: bool = False) -> Ingest:
         seconds=round(time.perf_counter() - started, 3),
         notes=notes,
     )
+
+
+def rotoscope(
+    src: str, include: str, start: int = 0, end: int = 0, exclude: str = "", out: str = ""
+) -> Matte:
+    """Cut a subject out of a clip: click it, get an alpha matte video for a range. include /
+    exclude: points on / off the subject in frame `start`, 'x,y;x,y' as 0..1 fractions (read
+    them off an inspect-frame image). start/end are clip frames (end 0 = to the end). Slow
+    (~8 fps at 720p) but cached. out: also copy the matte there (e.g. next to edit.html).
+    In the edit: k.video(matte) and sample it with `textures: { matte: [m, f - start] }`.
+    """
+    matte = roto.rotoscope(
+        Path(src), start, end, roto.parse_points(include), roto.parse_points(exclude)
+    )
+    if not out:
+        return matte
+    # A copy next to the edit keeps the edit portable: k.video('wolf.matte.mp4').
+    target = Path(out)
+    with cache.atomic_output(target) as tmp:
+        tmp.write_bytes(Path(matte.path).read_bytes())
+    return replace(matte, path=str(target.resolve()))

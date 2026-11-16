@@ -16,6 +16,7 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 | Inspect / analyze one clip | `kinetix probe <clip>`, `kinetix analyze <clip> [--words]` | `probe`, `analyze` |
 | Look at frames (grid, any video) | `kinetix inspect-frames <clip> "40-60:4,90"` | `inspect_frames` |
 | Start an edit | `kinetix new-edit <folder>` | `new_edit` |
+| Cut a subject out (alpha matte) | `kinetix rotoscope <clip> "x,y;x,y" --start a --end b --out m.mp4` | `rotoscope` |
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
@@ -61,6 +62,9 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
   - `s.fill(shader, uniforms, opts)` — procedural full-frame layer (no source).
   - `s.post(shader, uniforms)` — full-frame pass; `tex(uv)` reads everything drawn so far.
   - `s.clear(r, g, b)`. Draw order = z-order. Several scenes may overlap (layers/transitions).
+  - Extra textures on `draw`/`fill`: `textures: { name: resource }` (follows the scene's
+    frame) or `{ name: [video, sourceFrame] }`; declare `uniform sampler2D name;` and read it
+    with `texOf(name, uv)` (same fit as `tex`).
 - GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour. Available: `tex(uv)`
   (the source, already fitted), `uv` (0..1 in the layer, origin top-left), `screen` (0..1 in
   the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
@@ -129,7 +133,14 @@ Colour, type, layout
   22)`, then stillness. The stillness is the effect. Type lands *after* the ink frames.
 - **Directional blur from optical flow:** blur along the shot's real motion vector
   (`flow_dir_deg`, `flow_mag` from `analyze`); never a generic radial blur.
-- **Depth-sandwiched typography:** large type between background and roto subject (M4).
+- **Depth-sandwiched typography (type behind the subject):** `rotoscope` the clip over the
+  title's span (clicks as 0..1 fractions on frame `start`, read off an inspect image; click
+  everything that should pass in front, e.g. the subject AND what it holds). Then: draw the
+  footage, draw the title, draw the footage again with `textures: { matte: [matte,
+  clip.frameAt(f) - start] }` and a shader returning `vec4(rgb * a, a)` where
+  `a = texOf(matte, uv).r`. End the title before the subject fills the frame, or it
+  vanishes. Known limit: objects entering later (a hand) can merge into the matte;
+  exclude clicks only act on the first frame. ~8 fps at 720p, cached; roto only the span.
 - **Halation + grain:** warm bloom on highlights only, fine grain last, both subtle. Hash
   grain from `floor(gl_FragCoord.xy)` plus a *hashed* frame offset — adding `frame * c`
   directly makes visible diagonal bands.
@@ -138,7 +149,7 @@ Colour, type, layout
 - **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
   contrast first, the effects second.
 - Worked examples: `examples/wolf/edit.html` (one clip, hits on drops, velocity motion
-  blur) and `examples/montage/edit.html` (three clips + music: beat-cut list as data,
+  blur, title behind the rotoscoped wolf) and `examples/montage/edit.html` (three clips + music: beat-cut list as data,
   monochrome until the big drop, whip cuts, title in the lower third, comedic punch-in).
 
 ## 5. Self-check before showing an edit
