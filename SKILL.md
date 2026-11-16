@@ -1,37 +1,79 @@
 ---
 name: kinetix
-description: Drive the KinetixHTML editor end to end (analyze footage, cut to the beat, build a TIMELINE, preview, export) and make edits that look directed, not generated. Use for any video edit, AMV, motion-graphics or roto task in this repo.
+description: Make video edits with KinetixHTML — analyze clips, then write a bespoke edit.html (HTML, CSS, JS, GLSL) against the Kinetix SDK, look at your frames, and export a GPU-rendered MP4. Use for any video edit, AMV, motion-graphics, title or VFX task in this repo.
 ---
 
 # KinetixHTML skill
 
-Status: skeleton. Sections marked (M2+) describe contracts that are fixed but not yet built.
+An edit is **code you write for this one video**: an `edit.html` with ordinary HTML/CSS
+for type and layout, JS for timing, and GLSL for looks. There are no presets. The runtime
+makes it deterministic, fast to render, and cheap to re-render after changes.
 
-## 1. Drive the editor
-Every capability is the same function behind two doors; outputs are identical JSON.
+## 1. The loop
+| Step | CLI (`--json` for machine output) | MCP tool |
+|---|---|---|
+| Inspect a clip | `kinetix probe <clip>` | `probe` |
+| Understand it: cuts, motion, flow, impacts, tempo, beats, drops, words | `kinetix analyze <clip> [--words]` | `analyze` |
+| Look at a source frame | `kinetix inspect-frame <clip> <frame>` | `inspect_frame` |
+| Start an edit | `kinetix new-edit <folder>` | `new_edit` |
+| Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
+| Render MP4 (+audio) | `kinetix export <folder>` | `export` |
+| Watch it live | `kinetix preview <folder>` (prints a URL) | — |
 
-| Capability | CLI | MCP tool | Since |
-|---|---|---|---|
-| Inspect a file | `kinetix probe <src> --json` | `probe` | M1 |
-| All-intra scrub proxy | `kinetix preview-proxy <src> --json` | `preview_proxy` | M1 |
-| Cuts, motion, flow, beats, words | `kinetix analyze <src> --json` | `analyze` | M1 |
-| Look at one frame (PNG path) | `kinetix inspect-frame <src> <frame> --json` | `inspect_frame` | M1 |
-| Timeline -> edit.html (engine + player) | `kinetix build-edit <timeline.json> --json` | `build_edit` | M2 |
-| Render to MP4, dirty segments only | `kinetix export <timeline.json> --json` | `export` | M3 |
-| Roto / depth | `rotoscope`, `depth` | same | M4 |
+1. `analyze` every clip first. Positions are frame indices **of that clip** (its own fps).
+   Convert to edit frames: `editFrame = sourceFrame * editFps / clipFps`.
+2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
+3. Write `edit.html`. `render-frame` the frames that matter (hits, cuts, title landings) and
+   **look at them** — a frame you have not seen is a guess.
+4. `export`. Re-export after every change: only the 2-second segments whose draw commands
+   changed re-render; an unchanged edit re-exports in ~0.5 s without opening a browser.
 
-MCP: `uv run kinetix mcp` (stdio) or `uv run kinetix mcp --http --port 8765` (Streamable HTTP).
-Results are cached by content hash: calling twice is free, so call instead of guessing.
+## 2. SDK
+```html
+<style> #title { width: 900px; font: 900 180px/0.85 "Arial Black"; color: #f3efe8; } </style>
+<div id="title">THE WOLF</div>
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const k = K.edit({ size: [1920, 1080], fps: 60, frames: 600 });   // fps may be [24000, 1001]
+  const clip = k.video('clips/a.mp4');      // paths are relative to the edit's folder
+  k.audio('clips/a.mp4', { at: 0, gain: 1 });                        // mixed into the export
+  const title = k.html('#title');           // a live DOM element as a texture
+  const look = k.shader(`uniform float amt; vec4 pixel(vec2 uv) { return tex(uv) * amt; }`);
+  k.scene('open', 0, 600, (s) => {          // [start, end) in edit frames
+    s.draw(clip, { scale: K.key(s.frame, [[0, 1], [599, 1.08, 'inOutCubic']]) });
+    s.draw(title, { x: 1300, y: 600, shader: look, uniforms: { amt: 1 }, blend: 'screen' });
+    s.post(grade, { flash: s.frame === 48 ? 1 : 0 });   // full-frame pass over everything so far
+  });
+</script>
+```
+- `k.video(src)`, `k.html(selectorOrElement)`, `k.canvas(anyCanvas)` (three.js, 2D, Pixi),
+  `k.shader(glsl)`, `k.audio(src, {at, gain})`, `k.scene(name, start, end, fn)`.
+- In a scene: `s.frame` (scene-local), `s.globalFrame`, `s.t` (seconds), `s.progress` 0..1,
+  `s.duration`, `s.width`, `s.height`, `s.planning`.
+  - `s.draw(resource, opts)` — opts: `x, y` (centre, px), `w, h`, `scale` (number or [x,y]),
+    `rotation` (deg), `opacity`, `fit` (`cover`|`contain`|`stretch`), `blend` (`normal`|`add`|
+    `screen`|`multiply`), `shader`, `uniforms`; video: `frame` (exact source frame) or `start`
+    (source offset); canvas: `key` (see below).
+  - `s.fill(shader, uniforms, opts)` — procedural full-frame layer (no source).
+  - `s.post(shader, uniforms)` — full-frame pass; `tex(uv)` reads everything drawn so far.
+  - `s.clear(r, g, b)`. Draw order = z-order. Several scenes may overlap (layers/transitions).
+- GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour. Available: `tex(uv)`
+  (the source, already fitted), `uv` (0..1 in the layer, origin top-left), `screen` (0..1 in
+  the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
+- Helpers: `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES at that
+  stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic),
+  `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1).
+- DOM layers: change text/styles/attributes inside the callback (`title.el.textContent = …`);
+  CSS, SVG, web fonts and GSAP-style inline styles all work. Only changed elements re-upload.
+- three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
+  `renderer.render(scene, camera)` unless `s.planning`, then
+  `s.draw(k.canvas(renderer.domElement), { key: [anything that determines the image] })`.
+  Without `key` that layer is re-rendered on every export after any file change.
 
-## 2. The workflow that produces good edits
-1. `analyze` every source. Read `shots`, `impacts`, `beat_frames`, `drop_frames` before placing anything
-   (per-frame `motion`/`energy` curves are in the returned `path`).
-2. Pick a **spine**: the audio. Mark drops (energy jumps), calm bars, and the final hit.
-3. Place cuts on beats; place the strongest `impacts` on the drops. Calm shots get calm bars.
-4. `inspect_frame` the frames you cut on. If you have not looked, you are guessing.
-5. Write the TIMELINE as data (schema: `ARCHITECTURE.md`; examples: `examples/*.json`).
-   `export` it, then `inspect_frame` the MP4 at your cut frames. Re-export after each
-   change: only the segments you touched re-render. (`kinetix lint-edit` arrives in M2.)
+**The one rule:** a scene callback is a pure function of its frame. No `Date.now()`,
+`Math.random()`, `requestAnimationFrame`, timers, or state carried from frame to frame.
+Derive everything from `s.frame` (state machines: recompute from frame 0 or use `K.key`).
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
@@ -68,16 +110,20 @@ Colour, type, layout
 - **Whip-in, silky settle:** 70% of travel in the first 30% of frames, long soft tail.
 - **Impact frame:** on the drop: 1–2 frame invert/threshold/flash, 3–6 px shake decaying
   over ~8 frames, then stillness. The stillness is the effect.
-- **Directional blur from optical flow:** blur along the shot's real motion vector, scaled by
-  flow magnitude; never a generic radial blur.
-- **Depth-sandwiched typography:** large type between background and roto subject.
-- **Halation + grain:** warm bloom on highlights only, fine grain last, both subtle.
-- **Beat-bound uniforms:** bind shader parameters to `energy`/`beats`, do not hand-keyframe.
-- **Speed ramps:** slow into the hit, snap out; ramp boundaries on beats.
+- **Directional blur from optical flow:** blur along the shot's real motion vector
+  (`flow_dir_deg`, `flow_mag` from `analyze`); never a generic radial blur.
+- **Depth-sandwiched typography:** large type between background and roto subject (M4).
+- **Halation + grain:** warm bloom on highlights only, fine grain last, both subtle. Hash
+  grain from `floor(gl_FragCoord.xy)` plus a *hashed* frame offset — adding `frame * c`
+  directly makes visible diagonal bands.
+- **Speed ramps:** slow into the hit, snap out; ramp boundaries on beats. Use `s.draw(clip,
+  { frame })` to choose the exact source frame yourself.
 - **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
   contrast first, the effects second.
+- Worked example over real footage: `examples/wolf/edit.html`.
 
 ## 5. Self-check before showing an edit
+- `render-frame` every hit and every title landing; look at each image.
 - Mute it: does the rhythm still read? Solo the audio: do cuts land on what you hear?
 - Pause on 5 random frames: is each one a composed image?
 - Remove one effect: if nothing is lost, it stays removed.

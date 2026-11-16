@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Kinetix edit</title>
+<!--
+  An edit is ordinary HTML + CSS + JS + GLSL. Write anything; the only rule is that a
+  scene callback is a pure function of its frame (no Date.now, no Math.random, no state
+  kept between frames: use s.frame, K.key, K.random).
+
+  Preview:  uv run kinetix preview <this folder>
+  Export:   uv run kinetix export <this folder>
+  Look:     uv run kinetix render-frame <this folder> <frame>
+  Full SDK reference: SKILL.md
+-->
+<style>
+  /* Elements passed to k.html() become textures. Style them like any web page. */
+  #title {
+    width: 1100px; padding: 8px 0;
+    font: 800 168px/0.9 "Segoe UI", system-ui, sans-serif; letter-spacing: -0.045em;
+    color: #efe9df;
+  }
+  #title small {
+    display: block; margin-top: 22px;
+    font: 500 26px/1 ui-monospace, "Cascadia Mono", monospace; letter-spacing: 0.32em; color: #d8693a;
+  }
+</style>
+
+<div id="title">KINETIX<small>WRITE ANYTHING</small></div>
+
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const k = K.edit({ size: [1920, 1080], fps: 60, frames: 300 });
+
+  const title = k.html('#title');
+
+  // A custom fragment shader. Write `vec4 pixel(vec2 uv)` and return premultiplied colour.
+  // Built in: tex(uv) reads the source, plus `frame`, `time`, `resolution`, `screen`.
+  const field = k.shader(`
+    uniform float warmth;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise(vec2 p) {
+      vec2 i = floor(p), u = fract(p); u = u * u * (3.0 - 2.0 * u);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+    }
+    vec4 pixel(vec2 uv) {
+      vec2 q = uv * vec2(resolution.x / resolution.y, 1.0) * 2.5 + vec2(frame * 0.004, 0.0);
+      float n = noise(q + 1.7 * vec2(noise(q + 3.1), noise(q - 5.3)));
+      vec3 c = mix(mix(vec3(0.05, 0.06, 0.08), vec3(0.09, 0.06, 0.05), warmth),
+                   mix(vec3(0.30, 0.34, 0.38), vec3(0.46, 0.34, 0.25), warmth), smoothstep(0.15, 0.95, n));
+      return vec4(c, 1.0);
+    }`);
+
+  // A post pass: tex(uv) is everything drawn so far this frame.
+  const grain = k.shader(`
+    uniform float amount;
+    // sin-free hash: fract(sin(x)) loses precision on large pixel coordinates and bands.
+    float hash(vec2 p) {
+      vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33);
+      return fract((q.x + q.y) * q.z);
+    }
+    vec4 pixel(vec2 uv) {
+      vec4 c = tex(uv);
+      // The per-frame offset goes through the hash too: adding a multiple of the frame
+      // number directly shifts the pattern along a diagonal and shows up as moving bands.
+      vec2 jump = vec2(hash(vec2(frame, 1.0)), hash(vec2(1.0, frame))) * 913.0;
+      c.rgb += (hash(floor(gl_FragCoord.xy) + jump) - 0.5) * amount;
+      return c;
+    }`);
+
+  k.scene('open', 0, 300, (s) => {
+    s.fill(field, { warmth: K.key(s.frame, [[0, 0.1], [299, 0.9, 'inOutCubic']]) });
+    // Whip in, settle softly; leave faster than it arrived.
+    s.draw(title, {
+      x: K.key(s.frame, [[20, -700], [38, 700, 'outExpo'], [250, 730], [272, 2700, 'inCubic']]),
+      y: 560,
+      opacity: K.key(s.frame, [[20, 0], [28, 1, 'outCubic']]),
+    });
+    s.post(grain, { amount: 0.035 });
+  });
+</script>
+</html>

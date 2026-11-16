@@ -20,6 +20,10 @@ if TYPE_CHECKING:
 # None = Playwright's bundled Chromium (last resort: no H.264 WebCodecs encoder).
 CHANNELS: tuple[str | None, ...] = ("chrome", "msedge", None)
 GPU_ARGS = ("--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader")
+# A DOM snapshot (HTML-in-Canvas) only updates once per browser rendering update, and
+# rendering updates are paced to 60 Hz. Unpaced, a DOM layer that changes every frame
+# exports at 200 fps instead of 59 (bench/bench_html.py).
+RENDER_ARGS = (*GPU_ARGS, "--disable-frame-rate-limit", "--disable-gpu-vsync")
 SOFTWARE_RENDERERS = ("swiftshader", "llvmpipe", "software", "basic render")
 
 _PROBE_HTML = b"<!doctype html><meta charset=utf-8><title>kinetix probe</title><canvas></canvas>"
@@ -146,7 +150,7 @@ def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page,
         for channel in CHANNELS:
             label = channel or "chromium"
             try:
-                browser = pw.chromium.launch(channel=channel, headless=True, args=list(GPU_ARGS))
+                browser = pw.chromium.launch(channel=channel, headless=True, args=list(RENDER_ARGS))
             except PlaywrightError as exc:
                 failures.append(f"{label}: {str(exc).splitlines()[0]}")
                 continue
@@ -155,7 +159,10 @@ def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page,
                 page.on("pageerror", record_error)
                 page.goto(url)
                 if page_errors:
-                    raise KinetixError(f"edit.html failed to start: {page_errors[0]}")
+                    raise KinetixError(
+                        f"edit.html failed to start: {page_errors[0]}",
+                        fix="fix the script error in edit.html",
+                    )
                 yield page, label
             finally:
                 browser.close()

@@ -1,0 +1,169 @@
+"""The open edit contract: arbitrary HTML/JS/GLSL edits, deterministic, cached by commands."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from conftest import CLIP_FRAMES
+from kinetix import api, export, eyes, project
+from kinetix.errors import KinetixError
+from kinetix.proc import run, which
+
+pytestmark = pytest.mark.slow  # every test here drives a real headless browser
+
+FPS = 30
+FRAMES = 150  # 5 s => three 2-second segments: [0,60) [60,120) [120,150)
+SWITCH = 75  # the HTML layer turns white on this frame
+
+PAGE = """<!doctype html><meta charset="utf-8">
+<style>#panel {{ width: 320px; height: 180px; }}</style>
+<div id="panel"></div>
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const k = K.edit({{ size: [320, 180], fps: {fps}, frames: {frames} }});
+  {body}
+</script>"""
+
+BASIC = """
+  const panel = k.html('#panel');
+  const dot = k.shader(`
+    uniform vec2 at;
+    vec4 pixel(vec2 uv) {{
+      return vec4(vec3(0.9, 0.3, 0.1) * step(distance(screen, at), 0.08), 1.0);
+    }}`);
+  k.scene('main', 0, {frames}, (s) => {{
+    // The DOM itself changes on one exact frame: this must show up on that frame.
+    panel.el.style.background = s.frame >= {switch} ? '#fff' : '#000';
+    s.draw(panel);
+    const x = K.key(s.frame, [[0, 0.1], [50, 0.8, 'outExpo'], [130, 0.8], [149, {late}]]);
+    s.fill(dot, {{ at: [x, 0.5] }}, {{ blend: 'add' }});
+  }});
+"""
+
+
+def make_edit(folder: Path, body: str, *, fps: int = FPS, frames: int = FRAMES) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "edit.html").write_text(PAGE.format(fps=fps, frames=frames, body=body), "utf-8")
+    return folder
+
+
+def basic(late: float = 0.8) -> str:
+    return BASIC.format(frames=FRAMES, switch=SWITCH, late=late)
+
+
+def brightness(path: Path) -> list[float]:
+    return [float(frame.astype(np.float64).mean()) for frame in eyes.gray_frames(path)]
+
+
+def test_export_is_frame_exact_and_cached_by_draw_commands(tmp_path: Path) -> None:
+    edit = make_edit(tmp_path / "e", basic())
+    first = api.export(str(edit), bitrate_mbps=2.0)
+    assert (first.frames, first.segments, first.segments_rendered) == (FRAMES, 3, 3)
+
+    levels = brightness(Path(first.path))
+    assert max(levels[:SWITCH]) < 60 and min(levels[SWITCH:]) > 200, "DOM change on its exact frame"
+
+    untouched = api.export(str(edit), bitrate_mbps=2.0)
+    assert untouched.browser == "none" and untouched.segments_rendered == 0
+    assert untouched.seconds < 1.0, "nothing changed: splice from cache without a browser"
+
+    # A comment changes the file but not one draw command: nothing may re-render.
+    page = edit / "edit.html"
+    page.write_text(page.read_text("utf-8").replace("<script>", "<script>// a note\n", 1), "utf-8")
+    commented = api.export(str(edit), bitrate_mbps=2.0)
+    assert commented.browser != "none" and commented.segments_rendered == 0
+
+    # A value that only matters after frame 130 dirties only the last segment.
+    page.write_text(PAGE.format(fps=FPS, frames=FRAMES, body=basic(late=0.2)), "utf-8")
+    edited = api.export(str(edit), bitrate_mbps=2.0)
+    assert edited.segments_rendered == 1 and edited.frames == FRAMES
+
+
+def test_seeking_is_deterministic(tmp_path: Path) -> None:
+    edit = project.locate(make_edit(tmp_path / "e", basic()))
+    script = """async () => {
+      const hashes = [];
+      for (const f of [40, 10, 40, 149, 40]) {
+        await window.__kinetix.seekFrame(f); hashes.push(await window.__kinetix.frameHash());
+      }
+      return hashes;
+    }"""
+    with export.opened(edit) as (page, _, info):
+        first, other, again, last, third = page.evaluate(script)
+    assert info["htmlMode"] in ("html-in-canvas", "foreignObject")
+    assert first == again == third, "same frame must give the same pixels after seeking away"
+    assert len({first, other, last}) == 3, "different frames must differ"
+
+
+def test_video_layer_is_frame_exact_and_audio_is_muxed(clip: Path, tmp_path: Path) -> None:
+    frames = CLIP_FRAMES * 2  # the 30 fps clip on a 60 fps edit
+    body = f"""
+      const clip = k.video({json.dumps(str(clip))});
+      k.audio({json.dumps(str(clip))});
+      k.scene('main', 0, {frames}, (s) => s.draw(clip, {{ fit: 'stretch' }}));
+    """
+    edit = make_edit(tmp_path / "v", body, fps=60, frames=frames)
+    result = api.export(str(edit), bitrate_mbps=4.0)
+    assert result.frames == frames and result.audio_tracks == 1
+
+    truth = brightness(Path(api.preview_proxy(str(clip)).path))
+    exported = brightness(Path(result.path))
+    # Edit frame f must show source frame f // 2, including across the clip's hard cuts.
+    worst = max(abs(exported[f] - truth[f // 2]) for f in range(frames))
+    assert worst < 4.0, f"exported frames drift from their source frames (worst {worst:.1f})"
+
+    ffprobe = which("ffprobe")
+    assert ffprobe
+    shown = ["-show_entries", "stream=codec_type,codec_name", "-of", "csv=p=0"]
+    streams = run([ffprobe, "-v", "error", *shown, result.path]).stdout.split()
+    assert "h264,video" in streams and "aac,audio" in streams
+
+
+def test_render_frame_lets_an_agent_look(tmp_path: Path) -> None:
+    edit = make_edit(tmp_path / "e", basic())
+    shot = api.render_frame(str(edit), SWITCH)
+    assert (shot.width, shot.height) == (320, 180) and Path(shot.path).stat().st_size > 100
+    assert float(next(iter(eyes.gray_frames(Path(shot.path)))).mean()) > 200
+    with pytest.raises(KinetixError, match="outside"):
+        api.render_frame(str(edit), FRAMES)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "k.scene('boom', 0, 150, (s) => { if (s.frame === 3) throw new Error('nope'); });",
+            'scene "boom" failed at frame 3: nope',
+        ),
+        (
+            "const bad = k.shader('vec4 pixel(vec2 uv) { return oops; }');"
+            " k.scene('a', 0, 150, (s) => s.fill(bad));",
+            "GLSL error",
+        ),
+        ("", "declares no scenes"),
+        ("k.scene('a', 0, 999, () => {});", "start < end"),
+        (
+            "const v = k.video('missing.mp4'); k.scene('a', 0, 150, (s) => s.draw(v));",
+            "media file not found",
+        ),
+    ],
+)
+def test_author_mistakes_are_reported_with_their_cause(
+    tmp_path: Path, body: str, expected: str
+) -> None:
+    edit = make_edit(tmp_path / "bad", body)
+    with pytest.raises(KinetixError) as excinfo:
+        api.export(str(edit), bitrate_mbps=2.0)
+    assert expected in str(excinfo.value) and excinfo.value.fix
+
+
+def test_new_edit_scaffold_exports(tmp_path: Path) -> None:
+    created = api.new_edit(str(tmp_path / "fresh"))
+    assert Path(created.path).name == "edit.html"
+    result = api.export(str(tmp_path / "fresh"), bitrate_mbps=4.0)
+    assert result.frames == 300 and (result.width, result.height) == (1920, 1080)
+    with pytest.raises(KinetixError, match="already exists"):
+        api.new_edit(str(tmp_path / "fresh"))

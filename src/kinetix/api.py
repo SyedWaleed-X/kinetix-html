@@ -14,10 +14,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from kinetix import cache, ears, edit, eyes, media
+from kinetix import cache, ears, eyes, media, project
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
-from kinetix import timeline as timeline_model
 from kinetix.errors import KinetixError
 from kinetix.export import Export
 from kinetix.eyes import Shot
@@ -170,44 +169,55 @@ def inspect_frame(src: str, frame: int, height: int = 720) -> FrameImage:
 
 
 @dataclass(frozen=True, slots=True)
-class EditFile:
+class NewEdit:
     path: str
-    frames: int
-    fps_num: int
-    fps_den: int
+    preview: str
+    export: str
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedFrame:
+    path: str
+    frame: int
+    time_s: float
     width: int
     height: int
-    layers: int
-    preview: str  # the command that serves it; edit.html must not be opened via file://
+    html_mode: str  # how DOM layers were rasterised: "html-in-canvas" or "foreignObject"
 
 
-def build_edit(timeline: str, out: str = "") -> EditFile:
-    """Validate a TIMELINE .json and build the single self-contained edit.html (engine + live
-    player). Default output: edit.html next to the timeline.
+def new_edit(folder: str) -> NewEdit:
+    """Create a new edit project: a folder with an edit.html you write freely in HTML, CSS,
+    JS and GLSL against the Kinetix SDK. Read SKILL.md for the SDK.
     """
-    source = Path(timeline)
-    model = timeline_model.load(source)
-    target = Path(out) if out else source.with_name("edit.html")
-    with cache.atomic_output(target) as tmp:
-        tmp.write_text(edit.build(model), encoding="utf-8")
-    return EditFile(
-        path=str(target.resolve()),
-        frames=model.frames,
-        fps_num=model.fps.numerator,
-        fps_den=model.fps.denominator,
-        width=model.width,
-        height=model.height,
-        layers=len(model.layers),
-        preview=f"uv run kinetix preview {source}",
+    path = project.create(Path(folder))
+    return NewEdit(
+        path=str(path),
+        preview=f"uv run kinetix preview {folder}",
+        export=f"uv run kinetix export {folder}",
     )
 
 
-def export(timeline: str, out: str = "", bitrate_mbps: float = 12.0) -> Export:
-    """Render a TIMELINE .json to MP4 on the GPU (WebGL2 -> WebCodecs H.264). Only segments
-    whose pixels changed since the last export are re-rendered; the rest is spliced from
-    cache, so re-exporting after a small edit takes about a second.
+def export(edit: str, out: str = "", bitrate_mbps: float = 12.0) -> Export:
+    """Render an edit (folder or edit.html) to MP4 on the GPU, with its audio. Only segments
+    whose draw commands changed since the last export re-render; the rest is spliced from
+    cache, so re-exporting after a small change is fast.
     """
-    source = Path(timeline)
-    model = timeline_model.load(source)
-    target = Path(out) if out else source.with_suffix(".mp4")
-    return export_pass.export(model, target, bitrate=round(bitrate_mbps * 1_000_000))
+    source = project.locate(Path(edit))
+    target = Path(out) if out else source.parent / "out.mp4"
+    return export_pass.export(source, target, bitrate=round(bitrate_mbps * 1_000_000))
+
+
+def render_frame(edit: str, frame: int) -> RenderedFrame:
+    """Render one frame of an edit to a PNG and return its path, so you can look at your
+    own work before exporting.
+    """
+    source = project.locate(Path(edit))
+    path, info = export_pass.render_frame(source, frame)
+    return RenderedFrame(
+        path=str(path),
+        frame=frame,
+        time_s=round(frame * info["fps"][1] / info["fps"][0], 4),
+        width=info["width"],
+        height=info["height"],
+        html_mode=str(info["htmlMode"]),
+    )

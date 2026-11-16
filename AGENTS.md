@@ -13,8 +13,9 @@ Make the best decisions that will elevate all three: the user experience (UX), d
 - Gate: `uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest`
 
 ## One capability, three doors (humans + agents are both first-class)
-- Every capability (`probe`, `preview_proxy`, `analyze`, `inspect_frame`, `build_edit`, `export`
-  — which re-renders only dirty segments — then `rotoscope`, `depth`) is ONE pure typed function in `kinetix.api`, registered once in
+- Every capability (`probe`, `preview_proxy`, `analyze`, `inspect_frame`, `new_edit`,
+  `render_frame`, `export` — which re-renders only dirty segments — then `rotoscope`, `depth`)
+  is ONE pure typed function in `kinetix.api`, registered once in
   `kinetix.capabilities`. The registry generates both the CLI command (`--json` = stable
   machine output) and the MCP tool (`kinetix mcp`, stdio + Streamable HTTP). Never hand-write
   a CLI-only or MCP-only feature; never let the two outputs differ.
@@ -52,16 +53,17 @@ Make the best decisions that will elevate all three: the user experience (UX), d
   deliberate exception: it exists so agents can look at a frame).
 
 ## Determinism invariant
-- Every `edit.html` has a top-level declarative `TIMELINE` and a pure API:
-  `window.__kinetix.seekFrame(f)` / `renderAtTime(t)` / `ready`. Same frame => same pixels.
-  No `Date.now()`, `Math.random()` or rAF time inside render logic; time is the frame index.
-- Live 60 fps preview and export call the same render function. No second code path.
-- Export is segmented on fixed closed-GOP boundaries: an edit re-renders only dirty
-  segments, the rest is stitched with `ffmpeg -c copy` in < 1 s.
+- An edit is open code (HTML/CSS/JS/GLSL) against `runtime/kinetix.js`; no preset schema.
+  Scene callbacks are pure functions of the frame (no `Date.now`, `Math.random`, timers or
+  carried state). The runtime records draw commands, then renders them: same frame => same
+  pixels, and a segment's cache key is the hash of its commands (ADR-021).
+- Live preview and export call the same render path. No second code path.
+- Export segments are independent Annex B streams: only segments whose commands changed
+  re-render; the rest is byte-concatenated and muxed with `ffmpeg -c copy`.
 
 ## Serving invariant (do not relitigate)
-- `edit.html` is a **single self-contained HTML artifact served by the tiny loopback server in
-  `kinetix.serve` (`http://127.0.0.1:<port>`) — never `file://`.** WebCodecs, SharedArrayBuffer
+- An edit folder is **served by the tiny loopback server in `kinetix.serve`
+  (`http://127.0.0.1:<port>`) — never `file://`.** WebCodecs, SharedArrayBuffer
   and `fetch()` need a secure context; `file://` burns hours on CORS/secure-context errors.
 - Export drives system Chrome/Edge (`channel="chrome"`): bundled Chromium has no H.264 encoder.
 
@@ -81,7 +83,7 @@ Make the best decisions that will elevate all three: the user experience (UX), d
 ## Creative license
 - Be ambitious where it is a real visual win: depth-sandwiched type, optical-flow directional
   blur, impact frames, beat-bound uniforms, halation + grain, a live scrubber in `edit.html`.
-- Constraint: every effect is a pure function of (frame, TIMELINE, cached assets).
+- Constraint: every effect is a pure function of (frame, the edit's code, cached assets).
 
 ## Safety
 - Never modify or delete anything outside this project folder; external checkpoint folders

@@ -182,31 +182,26 @@ def mcp(
 
 @app.command()
 def preview(
-    timeline: Annotated[Path, typer.Argument(help="TIMELINE .json to preview.")],
+    edit: Annotated[Path, typer.Argument(help="Edit folder or edit.html.")],
 ) -> None:
-    """Serve the live player for a timeline on http://127.0.0.1 (Ctrl+C to stop)."""
-    import tempfile
+    """Serve the live player for an edit on http://127.0.0.1 (Ctrl+C to stop)."""
     import time
 
-    from kinetix import assets, edit
-    from kinetix import timeline as timeline_model
-    from kinetix.serve import serve
+    from kinetix import project
 
     try:
-        model = timeline_model.load(timeline)
+        source = project.locate(edit)
     except KinetixError as exc:
         console.print(f"[red]error:[/] {exc}", highlight=False)
         raise typer.Exit(1) from exc
-    with tempfile.TemporaryDirectory() as folder:
-        (Path(folder) / "edit.html").write_text(edit.build(model), encoding="utf-8")
-        with serve(root=Path(folder), mounts=assets.mounts()) as server:
-            console.print(f"preview: {server.url('edit.html')}", highlight=False)
-            console.print("space = play/pause, arrows = step, Ctrl+C = stop", style="dim")
-            try:
-                while True:
-                    time.sleep(3600)
-            except KeyboardInterrupt:
-                console.print("stopped", style="dim")
+    with project.hosted(source) as server:
+        console.print(f"preview: {project.page_url(server, source)}", highlight=False)
+        console.print("space = play/pause, arrows = step, Ctrl+C = stop", style="dim")
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            console.print("stopped", style="dim")
 
 
 if __name__ == "__main__":

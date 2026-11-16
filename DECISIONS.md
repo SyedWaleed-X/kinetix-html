@@ -76,7 +76,7 @@ Why: humans and agents get the same contract by construction; a hand-written sec
 Revisit: if a capability needs streaming progress, add it to the registry type, not to one surface.
 
 **ADR-015 — Taste is enforced, not requested**
-Decision: `SKILL.md` states concrete bans; the measurable ones (off-beat cuts, uniform easing, opacity-only entrances, banned palettes, equal shot lengths) become `kinetix lint-edit` over the TIMELINE in M2.
+Decision: `SKILL.md` states concrete bans; the measurable ones (off-beat cuts, uniform easing, opacity-only entrances, banned palettes, equal shot lengths) become `kinetix lint-edit` over the edit's recorded draw commands + the clip analysis.
 Why: "avoid slop" as prose gets agreed with and ignored; a failing lint does not.
 Revisit: when a ban blocks a deliberate, good edit — add an explicit per-layer waiver with a reason, never loosen the rule.
 
@@ -86,12 +86,12 @@ Why: partial-file fingerprints are faster but silently collide on in-place edits
 Revisit: if first-touch hashing of multi-GB sources becomes the bottleneck (then hash in parallel with the proxy decode).
 
 **ADR-017 — Segments are independent Annex B streams; a re-edit is a byte concat**
-Decision: each segment is encoded by its own `VideoEncoder` (so it starts with SPS/PPS + IDR and references nothing outside itself), cached as `segments/<key>.h264`. The key hashes only what can change that segment's pixels: engine + shader sources, global settings, and for each overlapping layer just the keyframes that bracket the segment.
+Decision: each segment is encoded by its own `VideoEncoder` (so it starts with SPS/PPS + IDR and references nothing outside itself), cached as `segments/<key>.h264`. The key is the hash of that segment's recorded draw commands (ADR-021), plus runtime hash, size, fps and bitrate.
 Why: closed GOPs by construction; a keyframe tweak at 0:50 cannot dirty the segment at 0:02; splice = concatenate bytes + one `ffmpeg -c copy`.
 Revisit: per-segment rate control can pump quality at boundaries — move to constant-quantizer mode if visible.
 
 **ADR-018 — Walking skeleton before breadth**
-Decision: M2 and M3 are built as one thin end-to-end slice first (TIMELINE -> engine -> preview -> export -> dirty re-export), then widened with video layers, effects and the player.
+Decision: M2 and M3 are built as one thin end-to-end slice first (edit -> engine -> preview -> export -> dirty re-export), then widened with video layers, effects and the player.
 Why: preview == export and the < 1 s re-edit are invariants; they are only trustworthy if every feature is born inside a pipeline that already tests them.
 Revisit: never; new layer types must land with an export test.
 
@@ -100,4 +100,14 @@ Decision: the scrub proxy is a raw `.h264` where every frame is an IDR with its 
 Why: measured on wolf.mp4 before building (`bench/bench_video.py`): 4.5 ms per random frame, 1556 fps in order, 285 fps for decode + 1080p draw + re-encode. Frames must carry their own SPS/PPS: without it a mid-stream frame hangs the hardware decoder.
 Honest note: a plain `<video>` element seeks an all-intra file just as fast (4.0 ms). WebCodecs is chosen for frame-exactness and determinism (an explicit frame index in, that frame out), not for speed.
 Revisit: if 4K sources make per-frame `flush()` the bottleneck, add a lookahead decode queue (the spike's pipelined mode).
+
+**ADR-020 — DOM layers via HTML-in-Canvas; foreignObject fallback (measured on this machine, 2026-11-15)**
+Decision: `k.html(el)` puts the element in `<canvas content="drawable">` with `drawable`, waits one rendering update (`requestPaint` -> `paint`), uploads with `gl.texElementSubImage2D`. Export Chrome runs with `--disable-frame-rate-limit --disable-gpu-vsync`.
+Why (`bench/bench_html.py`, Chrome 157.0.8103.52 + Edge 157, RTX 3060, 1080p): API on by default, no flag needed (`texElementSubImage2D`, `requestPaint`, `captureElementImage` present; `layoutsubtree`/`texElementImage2D` gone). Upload 0.02 ms. DOM snapshotted once + GLSL motion + encode: 227-263 fps. DOM changed every frame + encode: 59 fps with default flags (paced to vsync) vs **200 fps unthrottled**. Snapshot is frame-exact: 200/200 probes matched the DOM state set for that frame. Fallback SVG foreignObject: ~100 fps, works anywhere. Playwright's bundled Chromium is not installed (and has no H.264 encoder anyway); system Chrome is the target.
+Revisit: when Firefox/Safari ship the API; if a Chrome update renames it again (it changed in 157), update `kinetix.js` and `doctor`.
+
+**ADR-021 — Open authoring contract: edits are code; the runtime records commands (supersedes the TIMELINE JSON)**
+Decision: an edit is an `edit.html` (HTML/CSS/JS/GLSL, plus three.js or any canvas) using `window.Kinetix`. Per frame the runtime runs scene callbacks that *record* draw/fill/post commands, resolves async inputs (video decode, DOM snapshots), then executes on one WebGL2 canvas with ping-pong post passes. The JSON timeline, its validator and the fixed engine were deleted.
+Why: a closed preset schema caps what an agent can make; open code does not. Recording commands keeps determinism, keeps callbacks synchronous, and makes dirty-segment caching exact for arbitrary code: the segment key is the hash of its command strings (shader text, uniforms, source frame, DOM content + stylesheet hash). Measured: planning a 20-minute 60 fps edit (72,000 frames, video + DOM + post) takes 0.22 s (3 µs/frame); a comment-only change re-renders 0 segments; a late keyframe change re-renders 1 of 5.
+Revisit: opaque canvases (three.js) need an author `key` or they re-render after any file change — if that becomes common, hash the canvas pixels at plan time instead.
 

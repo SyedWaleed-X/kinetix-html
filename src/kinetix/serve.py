@@ -4,7 +4,9 @@ Why not file://: WebCodecs, SharedArrayBuffer and fetch() of sibling assets all 
 secure context. http://127.0.0.1 is one; file:// is not reliable. The server binds to
 loopback only, serves byte ranges (video seeking) and sends COOP/COEP so pages are
 cross-origin isolated. With a ``sink`` directory it also accepts `PUT /__sink/<name>`,
-which is how the export page hands encoded segments back to Python.
+which is how the export page hands encoded segments back to Python. ``handlers`` are
+small GET endpoints (path -> function of the query) for things only Python can do, such
+as building a video proxy the moment an edit asks for it.
 """
 
 from __future__ import annotations
@@ -12,14 +14,16 @@ from __future__ import annotations
 import mimetypes
 import re
 import threading
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from kinetix.errors import KinetixError
 
 LOOPBACK = "127.0.0.1"
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
@@ -28,6 +32,9 @@ SINK_PREFIX = "/__sink/"
 _SINK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*$")  # a bare file name: no path parts
 
 Route = tuple[bytes, str]  # (body, content-type)
+# A handler answers GET <path>?<query>. It returns a body, or a file to stream (with
+# Range support). Raising KinetixError becomes a 400 whose body is the message + fix.
+Handler = Callable[[dict[str, str]], Route | Path]
 
 
 def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
@@ -54,9 +61,11 @@ class _Server(ThreadingHTTPServer):
         root: Path | None,
         sink: Path | None,
         mounts: Mapping[str, Path],
+        handlers: Mapping[str, Handler],
     ) -> None:
         super().__init__((LOOPBACK, 0), _Handler)
         self.routes = dict(routes)
+        self.handlers = dict(handlers)
         self.root = root.resolve() if root else None
         self.sink = sink.resolve() if sink else None
         self.mounts = {f"/{name.strip('/')}/": folder.resolve() for name, folder in mounts.items()}
@@ -140,14 +149,34 @@ class _Handler(BaseHTTPRequestHandler):
             if send_body:
                 self.wfile.write(body)
             return
+        handler = self._app.handlers.get(url_path)
+        if handler is not None:
+            query = {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            try:
+                answer = handler(query)
+            except KinetixError as exc:
+                message = f"{exc} (fix: {exc.fix})" if exc.fix else str(exc)
+                self._send_text(HTTPStatus.BAD_REQUEST, message, send_body=send_body)
+                return
+            if isinstance(answer, Path):
+                self._send_file(answer, send_body=send_body)
+            else:
+                body, ctype = answer
+                self._head(HTTPStatus.OK, ctype, len(body), {})
+                if send_body:
+                    self.wfile.write(body)
+            return
         file = self._file_for(url_path)
         if file is None:
-            body = b"not found"
-            self._head(HTTPStatus.NOT_FOUND, "text/plain", len(body), {})
-            if send_body:
-                self.wfile.write(body)
+            self._send_text(HTTPStatus.NOT_FOUND, "not found", send_body=send_body)
             return
         self._send_file(file, send_body=send_body)
+
+    def _send_text(self, status: HTTPStatus, text: str, *, send_body: bool) -> None:
+        body = text.encode("utf-8")
+        self._head(status, "text/plain; charset=utf-8", len(body), {})
+        if send_body:
+            self.wfile.write(body)
 
     def _send_file(self, file: Path, *, send_body: bool) -> None:
         size = file.stat().st_size
@@ -192,13 +221,15 @@ def serve(
     root: Path | None = None,
     sink: Path | None = None,
     mounts: Mapping[str, Path] | None = None,
+    handlers: Mapping[str, Handler] | None = None,
 ) -> Generator[LocalServer]:
     """Serve ``routes`` and/or files under ``root`` on an ephemeral loopback port.
 
     ``sink``: directory that receives `PUT /__sink/<name>` uploads (must already exist).
     ``mounts``: URL prefix -> directory, e.g. {"assets": proxy_dir} serves /assets/<file>.
+    ``handlers``: exact path -> function(query) for dynamic GET endpoints.
     """
-    server = _Server(routes or {}, root, sink, mounts or {})
+    server = _Server(routes or {}, root, sink, mounts or {}, handlers or {})
     thread = threading.Thread(target=server.serve_forever, name="kinetix-serve", daemon=True)
     thread.start()
     try:

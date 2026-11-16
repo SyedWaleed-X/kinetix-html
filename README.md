@@ -1,8 +1,10 @@
 # KinetixHTML
 
 Local-first, single-HTML, After-Effects-grade video editor + AI roto/VFX studio + zero-PNG
-GPU exporter. Status: analyzer, engine with video layers, live player and GPU export work
-end to end; effects, text and roto are next. See `PLAN.md`.
+GPU exporter. Edits are code: an `edit.html` in HTML, CSS, JS and GLSL against a small
+runtime, rendered on the GPU with only changed segments re-rendered. Status: analyzer, open
+edit contract, live player, audio and GPU export work end to end; the shader toolkit and
+roto are next. See `PLAN.md`.
 
 ## Quick start (any machine, no GPU required)
 
@@ -18,8 +20,10 @@ uv run kinetix doctor   # shows what your machine supports + 1-line fixes
 ```bash
 uv run kinetix analyze clip.mp4 --json     # shots, impacts, beats, drops (cached)
 uv run kinetix inspect-frame clip.mp4 120  # exact frame as PNG
-uv run kinetix preview examples/wolf.json  # live player (put a clip at ../wolf.mp4)
-uv run kinetix export examples/hello.json  # GPU render to MP4; re-run after edits
+uv run kinetix new-edit my-edit            # scaffold an edit.html (HTML/CSS/JS/GLSL)
+uv run kinetix preview my-edit             # live player with audio
+uv run kinetix render-frame my-edit 120    # one frame as PNG
+uv run kinetix export my-edit              # GPU render to MP4; re-run after edits
 uv run kinetix mcp                         # MCP over stdio
 uv run kinetix mcp --http --port 8765      # MCP over Streamable HTTP
 ```

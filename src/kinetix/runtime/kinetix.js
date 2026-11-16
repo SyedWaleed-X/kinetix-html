@@ -1,0 +1,693 @@
+// Kinetix runtime: the SDK an edit.html is written against. Served at /kinetix.js.
+//
+// An edit is ordinary HTML + CSS + JS + GLSL. Each frame, the author's scene callbacks run
+// and issue draw commands (immediate mode); the runtime records them, then executes them
+// on one WebGL2 canvas. Three things fall out of recording commands instead of drawing
+// directly:
+//   1. Determinism: a frame is whatever its commands say. Nothing else can leak in.
+//   2. Async stays out of author code: video decode and DOM snapshots are resolved by the
+//      runtime between "record" and "execute", so callbacks are plain synchronous code.
+//   3. Exact dirty-segment caching for arbitrary code: a segment's cache key is the hash
+//      of its frames' command streams (shader text, uniform values, which source frame,
+//      the DOM's content). Change one easing constant and only the segments whose commands
+//      changed re-render. No declared dependencies, no source-file hashing.
+//
+// The contract an edit must keep: a scene callback is a pure function of its frame.
+// No Date.now(), no Math.random() (use k.random), no state carried between frames.
+(() => {
+  'use strict';
+
+  // ---- pure helpers (exposed on Kinetix) ----------------------------------------------
+  const ease = {
+    linear: (t) => t,
+    inQuad: (t) => t * t,
+    outQuad: (t) => 1 - (1 - t) ** 2,
+    inCubic: (t) => t ** 3,
+    outCubic: (t) => 1 - (1 - t) ** 3,
+    inOutCubic: (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2),
+    inQuint: (t) => t ** 5,
+    outQuint: (t) => 1 - (1 - t) ** 5,
+    inExpo: (t) => (t <= 0 ? 0 : 2 ** (10 * t - 10)),
+    outExpo: (t) => (t >= 1 ? 1 : 1 - 2 ** (-10 * t)),
+    outBack: (t) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2,
+    outElastic: (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * 2.0944) + 1),
+  };
+  const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+  const lerp = (a, b, t) => (typeof a === 'number' ? a + (b - a) * t : a.map((v, i) => v + (b[i] - v) * t));
+  const remap = (x, a, b, c, d) => c + (d - c) * clamp((x - a) / (b - a));
+
+  // key(f, [[frame, value, easeName?], ...]): keyframes. The ease names the move ARRIVING
+  // at its stop, so [30, 1, 'outExpo'] reads "decelerate into 1 by frame 30".
+  function key(f, stops) {
+    if (f <= stops[0][0]) return stops[0][1];
+    const last = stops[stops.length - 1];
+    if (f >= last[0]) return last[1];
+    let lo = 0, hi = stops.length - 1; // invariant: stops[lo][0] <= f < stops[hi][0]
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (stops[mid][0] <= f) lo = mid; else hi = mid;
+    }
+    const [fa, va] = stops[lo], [fb, vb, name] = stops[hi];
+    return lerp(va, vb, (ease[name] || ease.linear)((f - fa) / (fb - fa)));
+  }
+
+  // Deterministic noise in [0, 1): same inputs, same value, on every machine and run.
+  function random(...seed) {
+    let h = 1779033703;
+    for (const s of seed) h = Math.imul(h ^ Math.round(s * 1000), 3432918353), h = (h << 13) | (h >>> 19);
+    h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return ((h ^= h >>> 16) >>> 0) / 4294967296;
+  }
+
+  // cyrb53: a fast 53-bit string hash. Two seeds are chained for the segment keys below.
+  function hash53(text, seed = 0) {
+    let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  }
+
+  let created = false;
+
+  function edit(config) {
+    if (created) throw new Error('Kinetix.edit() may be called once per page');
+    created = true;
+    const [WIDTH, HEIGHT] = config.size;
+    const FPS = Array.isArray(config.fps) ? config.fps : [config.fps, 1];
+    const RATE = FPS[0] / FPS[1];
+    const FRAMES = config.frames;
+    if (!(WIDTH % 2 === 0 && HEIGHT % 2 === 0)) throw new Error('size must be even (H.264 4:2:0)');
+    if (!Number.isInteger(FRAMES) || FRAMES <= 0) throw new Error('frames must be a positive integer');
+
+    // ---- page scaffolding: the author writes content, never the stage or the player ---
+    const style = document.createElement('style');
+    style.textContent = `
+      html, body { margin: 0; height: 100%; background: #0b0b0c; overflow: hidden; }
+      #k-fit { position: fixed; inset: 0 0 44px 0; display: grid; place-items: center; overflow: hidden; }
+      #k-stage { width: ${WIDTH}px; height: ${HEIGHT}px; flex: none; transform-origin: center; }
+      #k-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; gap: 14px;
+        align-items: center; padding: 0 14px; color: #c9c9c4; background: #0b0b0c;
+        font: 12px/1 ui-monospace, "Cascadia Mono", Menlo, monospace; }
+      #k-scrub { flex: 1; accent-color: #c9c9c4; }
+      #k-toggle { all: unset; cursor: pointer; width: 5ch; }
+      #k-readout { white-space: pre; font-variant-numeric: tabular-nums; }
+      #k-error { position: fixed; left: 14px; top: 14px; right: 14px; color: #ff8a6b; white-space: pre-wrap;
+        font: 13px/1.4 ui-monospace, monospace; pointer-events: none; }`;
+    document.head.append(style);
+    const fit = document.createElement('div'); fit.id = 'k-fit';
+    const canvas = document.createElement('canvas');
+    canvas.id = 'k-stage'; canvas.width = WIDTH; canvas.height = HEIGHT;
+    // content="drawable": children are laid out (so CSS works on them) but painted INTO the
+    // canvas by us instead of onto the page. This is what makes live DOM a texture.
+    canvas.setAttribute('content', 'drawable');
+    fit.append(canvas);
+    const bar = document.createElement('div'); bar.id = 'k-bar';
+    bar.innerHTML = '<button id="k-toggle">play</button><input id="k-scrub" type="range" min="0" value="0" step="1"><span id="k-readout"></span>';
+    const errorBox = document.createElement('div'); errorBox.id = 'k-error';
+    document.body.append(fit, bar, errorBox);
+    // The canvas keeps its true pixel size in layout (DOM snapshots depend on it) and is
+    // only visually scaled to fit the window.
+    const refit = () => {
+      const s = Math.min(fit.clientWidth / WIDTH, fit.clientHeight / HEIGHT, 1);
+      canvas.style.transform = `scale(${s})`;
+    };
+    new ResizeObserver(refit).observe(fit); refit();
+
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: true });
+    if (!gl) throw new Error('WebGL2 is not available');
+    const HTML_IN_CANVAS = typeof gl.texElementSubImage2D === 'function' && typeof canvas.requestPaint === 'function';
+
+    // ---- GPU plumbing ------------------------------------------------------------------
+    const VERTEX = `#version 300 es
+      in vec2 corner;         // unit quad, -1..1; (-1,-1) is the quad's TOP-left
+      uniform mat3 toClip;
+      out vec2 uv;            // 0..1 across the quad, origin top-left
+      out vec2 screen;        // 0..1 across the frame, origin top-left
+      void main() {
+        uv = corner * 0.5 + 0.5;
+        vec2 c = (toClip * vec3(corner, 1.0)).xy;
+        screen = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
+        gl_Position = vec4(c, 0.0, 1.0);
+      }`;
+    // What every fragment shader gets. Authors write only `vec4 pixel(vec2 uv)` and return
+    // PREMULTIPLIED colour; tex() is the one correct way to read the source (it applies the
+    // fit and hides that render targets are stored bottom-up while uploads are top-down).
+    const HEAD = `#version 300 es
+      precision highp float;
+      in vec2 uv; in vec2 screen;
+      uniform sampler2D src; uniform bool srcFlip; uniform vec2 srcScale;
+      uniform float frame; uniform float time; uniform float opacity; uniform vec2 resolution;
+      out vec4 outColor;
+      vec4 tex(vec2 p) {
+        vec2 q = 0.5 + (p - 0.5) * srcScale;
+        if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) return vec4(0.0);
+        if (srcFlip) q.y = 1.0 - q.y;
+        return texture(src, q);
+      }`;
+    const TAIL = `
+      void main() { outColor = pixel(uv) * opacity; }`;
+    const PASS_THROUGH = 'vec4 pixel(vec2 uv) { return tex(uv); }';
+
+    const programs = new Map(); // shader source -> { program, locations }
+    function programFor(source) {
+      let entry = programs.get(source);
+      if (entry) return entry;
+      const program = gl.createProgram();
+      for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, HEAD + source + TAIL]]) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, text); gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+          throw new Error(`GLSL error: ${gl.getShaderInfoLog(shader)}\n--- your shader ---\n${source}`);
+        }
+        gl.attachShader(program, shader);
+      }
+      gl.bindAttribLocation(program, 0, 'corner');
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+      entry = { program, locations: new Map() };
+      programs.set(source, entry);
+      return entry;
+    }
+    const locate = (entry, name) => {
+      if (!entry.locations.has(name)) entry.locations.set(name, gl.getUniformLocation(entry.program, name));
+      return entry.locations.get(name);
+    };
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.enable(gl.BLEND);
+
+    function newTexture() {
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return texture;
+    }
+    // Two full-frame targets. Draws accumulate in one; a post pass reads it and writes the
+    // other, then they swap. The canvas itself is only written once, at the end.
+    const targets = [0, 1].map(() => {
+      const texture = newTexture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WIDTH, HEIGHT, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      return { texture, fbo };
+    });
+
+    const BLENDS = { // all for premultiplied colour
+      normal: [gl.ONE, gl.ONE_MINUS_SRC_ALPHA],
+      add: [gl.ONE, gl.ONE],
+      screen: [gl.ONE, gl.ONE_MINUS_SRC_COLOR],
+      multiply: [gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA],
+    };
+
+    // Layer space is pixels, origin top-left, y down. Column-major mat3 for GLSL.
+    function toClip(x, y, w, h, scale, rotationDeg) {
+      const r = (rotationDeg * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
+      const [sx0, sy0] = typeof scale === 'number' ? [scale, scale] : scale;
+      const hx = (w / 2) * sx0, hy = (h / 2) * sy0, sx = 2 / WIDTH, sy = -2 / HEIGHT;
+      return [cos * hx * sx, sin * hx * sy, 0, -sin * hy * sx, cos * hy * sy, 0, x * sx - 1, y * sy + 1, 1];
+    }
+    const FULL = toClip(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 1, 0);
+
+    function setUniforms(entry, uniforms) {
+      for (const [name, value] of Object.entries(uniforms || {})) {
+        const at = locate(entry, name);
+        if (at === null) continue; // declared but unused uniforms are optimised away by GLSL
+        if (typeof value === 'number') gl.uniform1f(at, value);
+        else if (value.length === 2) gl.uniform2fv(at, value);
+        else if (value.length === 3) gl.uniform3fv(at, value);
+        else if (value.length === 4) gl.uniform4fv(at, value);
+        else throw new Error(`uniform ${name}: expected a number or 2-4 numbers`);
+      }
+    }
+
+    // ---- resources -----------------------------------------------------------------------
+    let nextId = 0;
+    const resources = [];
+    const pending = []; // promises that must settle before the edit is ready (asset lookups)
+    const audioTracks = [];
+
+    // Video: any frame is one HTTP Range request + one decode (see proxy.py for the format,
+    // bench/bench_video.py for why it is one-frame-at-a-time: 4.5 ms per random frame).
+    const BLOCK_FRAMES = 32, MAX_BLOCKS = 6, POOL = 4;
+    function video(src) {
+      const resource = { kind: 'video', id: nextId++, src, asset: null, pool: [], naturalSize: [WIDTH, HEIGHT] };
+      resources.push(resource);
+      pending.push(fetch(`/__kinetix/asset?src=${encodeURIComponent(src)}`).then(async (response) => {
+        if (!response.ok) throw new Error(`video ${src}: ${await response.text()}`);
+        const asset = await response.json();
+        resource.asset = asset;
+        resource.naturalSize = [asset.width, asset.height];
+        resource.fps = asset.fps[0] / asset.fps[1];
+        resource.frames = asset.offsets.length;
+        const blocks = new Map(); // block number -> Promise<{ bytes, base }>, oldest first
+        const end = (k) => (k + 1 < asset.offsets.length ? asset.offsets[k + 1] : asset.size);
+        const block = (number) => {
+          if (!blocks.has(number)) {
+            const first = number * BLOCK_FRAMES, last = Math.min(first + BLOCK_FRAMES, asset.offsets.length) - 1;
+            const base = asset.offsets[first];
+            blocks.set(number, fetch(asset.url, { headers: { Range: `bytes=${base}-${end(last) - 1}` } })
+              .then((r) => { if (!r.ok) throw new Error(`${asset.url}: HTTP ${r.status}`); return r.arrayBuffer(); })
+              .then((buffer) => ({ bytes: new Uint8Array(buffer), base })));
+            if (blocks.size > MAX_BLOCKS) blocks.delete(blocks.keys().next().value);
+          }
+          return blocks.get(number);
+        };
+        let deliver = null, failure = null, queue = Promise.resolve();
+        const decoder = new VideoDecoder({ output: (f) => deliver(f), error: (e) => { failure = e; } });
+        decoder.configure({ codec: asset.codec, optimizeForLatency: true });
+        // The decoder has one output slot, so decodes run strictly one after another.
+        resource.decode = (k) => {
+          const result = queue.then(async () => {
+            const { bytes, base } = await block(Math.floor(k / BLOCK_FRAMES));
+            const got = new Promise((resolve) => { deliver = resolve; });
+            decoder.decode(new EncodedVideoChunk({
+              type: 'key', timestamp: k, data: bytes.subarray(asset.offsets[k] - base, end(k) - base),
+            }));
+            await decoder.flush();
+            if (failure) throw failure;
+            return got;
+          });
+          queue = result.catch(() => {}); // one failed frame must not poison later seeks
+          return result;
+        };
+      }));
+      // Source frame shown at a given edit-local frame, by exact rational arithmetic.
+      resource.frameAt = (localFrame, start = 0) => {
+        const [an, ad] = resource.asset.fps;
+        const k = start + Math.floor((localFrame * an * FPS[1]) / (ad * FPS[0]));
+        return Math.min(Math.max(k, 0), resource.frames - 1); // hold the last frame past the end
+      };
+      return resource;
+    }
+
+    // HTML: a live element becomes a texture. It is re-snapshotted only on frames where its
+    // content actually changed, so a static title animated by transforms costs one upload.
+    function html(target) {
+      const el = typeof target === 'string' ? document.querySelector(target) : target;
+      if (!el) throw new Error(`html(${JSON.stringify(target)}): no such element`);
+      el.setAttribute('drawable', '');
+      canvas.append(el);
+      const resource = { kind: 'html', id: nextId++, el, texture: null, uploaded: null, naturalSize: [0, 0] };
+      resources.push(resource);
+      return resource;
+    }
+
+    // Any other canvas (three.js, Pixi, 2D, a second WebGL context) as a layer. Its pixels
+    // are opaque to the runtime, so pass { key } to s.draw when you want segment caching to
+    // know when it changed; without it the layer is treated as changing on every edit.
+    function fromCanvas(source) {
+      const resource = { kind: 'canvas', id: nextId++, source, texture: null, naturalSize: [source.width, source.height] };
+      resources.push(resource);
+      return resource;
+    }
+
+    function shader(source) {
+      return { kind: 'shader', source, key: hash53(source).toString(36) };
+    }
+
+    // Audio is mixed into the export by ffmpeg and played in preview; `at` is an edit frame.
+    function audio(src, { at = 0, gain = 1 } = {}) {
+      audioTracks.push({ src, at, gain });
+    }
+
+    // ---- scenes and the per-frame recorder ---------------------------------------------
+    const scenes = [];
+    function scene(name, start, end, draw) {
+      if (!(Number.isInteger(start) && Number.isInteger(end) && 0 <= start && start < end && end <= FRAMES)) {
+        throw new Error(`scene ${name}: need integers 0 <= start < end <= ${FRAMES}`);
+      }
+      scenes.push({ name, start, end, draw });
+    }
+
+    let fingerprint = ''; // set by the host: identifies the edit's files, for opaque layers
+    function record(f, planning = false) {
+      const commands = [];
+      for (const sc of scenes) {
+        if (f < sc.start || f >= sc.end) continue;
+        const local = f - sc.start;
+        const s = {
+          frame: local, globalFrame: f, t: local / RATE, duration: sc.end - sc.start,
+          progress: local / Math.max(sc.end - sc.start - 1, 1), width: WIDTH, height: HEIGHT,
+          // True while the exporter is only hashing commands (every frame of the edit, no
+          // pixels). Skip expensive work that does not change the commands, e.g. a
+          // three.js render() whose canvas you draw with an explicit { key }.
+          planning,
+          clear(r = 0, g = 0, b = 0) { commands.push({ op: 'clear', color: [r, g, b] }); },
+          // Draw a resource. opts: x, y (centre, px), w, h, scale, rotation (deg), opacity,
+          // fit ('cover'|'contain'|'stretch'), blend, shader, uniforms, frame (video source
+          // frame), start (video source offset), key (canvas change key).
+          draw(resource, opts = {}) {
+            const o = { op: 'draw', resource, ...opts, local };
+            if (resource.kind === 'video') o.sourceFrame = opts.frame ?? resource.frameAt(local, opts.start || 0);
+            commands.push(o);
+          },
+          // A full-frame procedural shader with no source texture.
+          fill(sh, uniforms, opts = {}) { commands.push({ op: 'fill', shader: sh, uniforms, ...opts, local }); },
+          // A full-frame pass over everything drawn so far in this frame; tex(uv) reads it.
+          post(sh, uniforms) { commands.push({ op: 'post', shader: sh, uniforms, local }); },
+        };
+        try {
+          sc.draw(s);
+        } catch (error) {
+          throw new Error(`scene "${sc.name}" failed at frame ${f}: ${error.message}`);
+        }
+      }
+      return commands;
+    }
+
+    const stylesKey = () => hash53([...document.styleSheets].map((sheet) => {
+      try { return [...sheet.cssRules].map((rule) => rule.cssText).join(''); } catch { return sheet.href || ''; }
+    }).join('')).toString(36);
+
+    // The identity of a frame: every value that can change its pixels, as one string.
+    function describe(commands, f, cssKey) {
+      const parts = [];
+      const num = (v, d) => (v === undefined ? d : typeof v === 'number' ? v : v.join(','));
+      for (const c of commands) {
+        if (c.op === 'clear') { parts.push(`C${c.color}`); continue; }
+        const sh = c.shader ? c.shader.key : '-';
+        const un = c.uniforms ? Object.entries(c.uniforms).map(([k, v]) => `${k}=${num(v)}`).join(';') : '';
+        if (c.op !== 'draw') { parts.push(`${c.op}|${sh}|${un}|${c.local}|${c.blend || ''}|${num(c.opacity, 1)}`); continue; }
+        const r = c.resource;
+        let what;
+        if (r.kind === 'video') what = `v${r.asset.key}@${c.sourceFrame}`;
+        // outerHTML carries text, attributes and inline styles (which is where GSAP and
+        // direct style writes land); the stylesheet hash covers everything class-driven.
+        else if (r.kind === 'html') what = `h${hash53(r.el.outerHTML).toString(36)}.${cssKey}`;
+        else what = `c${r.id}:${c.key !== undefined ? num(c.key) : `opaque.${fingerprint}.${f}`}`;
+        parts.push(`D|${what}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|${num(c.h, 'h')}|${num(c.scale, 1)}|`
+          + `${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|${c.blend || ''}|${sh}|${un}|${c.local}`);
+      }
+      return parts.join('\n');
+    }
+
+    // ---- execute: resolve async inputs, then draw ----------------------------------------
+    // One browser rendering update: drawable children are re-snapshotted, then `paint` fires.
+    const painted = () => new Promise((resolve) => { canvas.onpaint = () => resolve(); canvas.requestPaint(); });
+
+    // Fallback for browsers without HTML-in-Canvas: serialise the element into an SVG
+    // <foreignObject> and decode it as an image (about half the speed, no external
+    // resources). Reported in info.htmlMode so nobody is surprised by it.
+    async function rasterise(el, w, h) {
+      const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+      const body = new XMLSerializer().serializeToString(el);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">`
+        + `<div xmlns="http://www.w3.org/1999/xhtml"><style>${css}</style>${body}</div></foreignObject></svg>`;
+      const image = new Image();
+      image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      await image.decode();
+      return image;
+    }
+
+    async function prepare(commands) {
+      const stale = [];
+      for (const c of commands) {
+        if (c.op !== 'draw') continue;
+        const r = c.resource;
+        if (r.kind === 'video') {
+          let slot = r.pool.find((p) => p.frame === c.sourceFrame);
+          if (!slot) {
+            // A small pool, not one texture: echo/trail effects draw several frames of the
+            // same clip at once. The least recently used slot is recycled.
+            slot = r.pool.length < POOL ? { texture: newTexture(), frame: -1, used: 0 } : r.pool.reduce((a, b) => (a.used <= b.used ? a : b));
+            if (!r.pool.includes(slot)) r.pool.push(slot);
+            const frame = await r.decode(c.sourceFrame);
+            gl.bindTexture(gl.TEXTURE_2D, slot.texture);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+            frame.close();
+            slot.frame = c.sourceFrame;
+          }
+          slot.used = performance.now();
+          c.texture = slot.texture;
+        } else if (r.kind === 'html') {
+          const content = r.el.outerHTML;
+          if (content !== r.uploaded && !stale.includes(r)) { stale.push(r); r.next = content; }
+        } else {
+          r.texture ||= newTexture();
+          gl.bindTexture(gl.TEXTURE_2D, r.texture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, r.source);
+          c.texture = r.texture;
+        }
+      }
+      if (stale.length) {
+        if (HTML_IN_CANVAS) await painted(); // one rendering update snapshots every element
+        for (const r of stale) {
+          // Layout sizes are fractional (a 215.19 px tall line box is normal) and the
+          // snapshot is the size rounded UP. A texture one pixel short makes the upload
+          // fail with GL_INVALID_VALUE and the layer silently vanish, so always ceil.
+          const box = HTML_IN_CANVAS && canvas.getElementImageDefaultSize
+            ? canvas.getElementImageDefaultSize(r.el) : { width: r.el.offsetWidth, height: r.el.offsetHeight };
+          const w = Math.ceil(box.width), h = Math.ceil(box.height);
+          if (!w || !h) throw new Error('an html layer has zero size: give the element a width/height or content');
+          r.texture ||= newTexture();
+          gl.bindTexture(gl.TEXTURE_2D, r.texture);
+          if (r.naturalSize[0] !== w || r.naturalSize[1] !== h) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            r.naturalSize = [w, h];
+          }
+          if (HTML_IN_CANVAS) gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, r.el);
+          else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, await rasterise(r.el, w, h));
+          const problem = gl.getError(); // GL fails silently; a lost layer must be loud
+          if (problem !== gl.NO_ERROR) throw new Error(`html layer upload failed (GL error 0x${problem.toString(16)})`);
+          r.uploaded = r.next;
+        }
+      }
+      for (const c of commands) if (c.op === 'draw' && c.resource.kind === 'html') c.texture = c.resource.texture;
+    }
+
+    function fitScale(fit, box, natural) {
+      if (fit === 'stretch' || !fit && box[0] === natural[0] && box[1] === natural[1]) return [1, 1];
+      const sx = box[0] / natural[0], sy = box[1] / natural[1];
+      const s = fit === 'contain' ? Math.min(sx, sy) : Math.max(sx, sy); // default: cover
+      return [sx / s, sy / s];
+    }
+
+    function run(entry, c, f, matrix, texture, flip, scaleUv) {
+      gl.useProgram(entry.program);
+      gl.uniformMatrix3fv(locate(entry, 'toClip'), false, matrix);
+      gl.uniform1f(locate(entry, 'frame'), c.local);
+      gl.uniform1f(locate(entry, 'time'), c.local / RATE);
+      gl.uniform1f(locate(entry, 'opacity'), c.opacity ?? 1);
+      gl.uniform2f(locate(entry, 'resolution'), WIDTH, HEIGHT);
+      gl.uniform1i(locate(entry, 'srcFlip'), flip ? 1 : 0);
+      gl.uniform2fv(locate(entry, 'srcScale'), scaleUv);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      setUniforms(entry, c.uniforms);
+      gl.blendFunc(...(BLENDS[c.blend || 'normal'] || BLENDS.normal));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    function execute(commands, f) {
+      let current = 0;
+      gl.viewport(0, 0, WIDTH, HEIGHT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, targets[0].fbo);
+      gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      for (const c of commands) {
+        if (c.op === 'clear') {
+          gl.clearColor(...c.color, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+        } else if (c.op === 'fill') {
+          run(programFor(c.shader.source), c, f, FULL, null, false, [1, 1]);
+        } else if (c.op === 'post') {
+          // Read what has been drawn, write the other target, swap. Blending is off for the
+          // pass itself: it replaces the frame, it does not composite onto it.
+          gl.bindFramebuffer(gl.FRAMEBUFFER, targets[1 - current].fbo);
+          gl.disable(gl.BLEND);
+          run(programFor(c.shader.source), c, f, FULL, targets[current].texture, true, [1, 1]);
+          gl.enable(gl.BLEND);
+          current = 1 - current;
+        } else {
+          const natural = c.resource.naturalSize;
+          const full = c.resource.kind !== 'html';
+          const w = c.w ?? (full ? WIDTH : natural[0]), h = c.h ?? (full ? HEIGHT : natural[1]);
+          const matrix = toClip(c.x ?? WIDTH / 2, c.y ?? HEIGHT / 2, w, h, c.scale ?? 1, c.rotation ?? 0);
+          const scaleUv = c.resource.kind === 'html' ? [1, 1] : fitScale(c.fit, [w, h], natural);
+          run(programFor(c.shader ? c.shader.source : PASS_THROUGH), c, f, matrix, c.texture, false, scaleUv);
+        }
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.disable(gl.BLEND);
+      run(programFor(PASS_THROUGH), { local: 0 }, f, FULL, targets[current].texture, true, [1, 1]);
+      gl.enable(gl.BLEND);
+    }
+
+    async function renderFrame(f) {
+      const commands = record(f);
+      await prepare(commands);
+      execute(commands, f);
+    }
+
+    // ---- host interface (export, planning, inspection) ------------------------------------
+    let currentFrame = -1;
+    const host = {
+      info: { width: WIDTH, height: HEIGHT, fps: FPS, frames: FRAMES, htmlMode: HTML_IN_CANVAS ? 'html-in-canvas' : 'foreignObject' },
+      ready: null,
+      setFingerprint(value) { fingerprint = value; },
+      // Every media file the edit reads, so the host can notice one changing on disk.
+      mediaSources: () => [...resources.filter((r) => r.kind === 'video').map((r) => r.src), ...audioTracks.map((t) => t.src)],
+      // Resolves once frame f is fully drawn. Calls must not overlap: await each one.
+      async seekFrame(f) {
+        const target = clamp(Math.round(f), 0, FRAMES - 1);
+        await renderFrame(target);
+        currentFrame = target;
+      },
+      // Cache keys for every segment WITHOUT rendering anything: run the callbacks, hash the
+      // commands. Microseconds per frame, so a 20-minute edit plans in seconds.
+      plan(segmentFrames) {
+        const cssKey = stylesKey();
+        const segments = [];
+        for (let start = 0; start < FRAMES; start += segmentFrames) {
+          const end = Math.min(start + segmentFrames, FRAMES);
+          let a = 0, b = 0;
+          for (let f = start; f < end; f++) {
+            const text = describe(record(f, true), f, cssKey);
+            a = hash53(text, a); b = hash53(text, b ^ 0x9e3779b9);
+          }
+          segments.push({ start, end, hash: a.toString(36) + b.toString(36) });
+        }
+        return { ...host.info, segments, audio: audioTracks, scenes: scenes.map(({ name, start, end }) => ({ name, start, end })) };
+      },
+      async exportSegments(jobs, options) {
+        const config = { codec: 'avc1.64002A', width: WIDTH, height: HEIGHT, framerate: RATE, bitrate: options.bitrate };
+        let hardwareAcceleration = 'prefer-hardware';
+        if (!(await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
+          hardwareAcceleration = 'prefer-software';
+          if (!(await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
+            throw new Error('this browser has no H.264 WebCodecs encoder');
+          }
+        }
+        const started = performance.now();
+        for (const { start, end, name } of jobs) {
+          const parts = [];
+          let failure = null;
+          // A fresh encoder per segment: its first frame is an IDR carrying SPS/PPS and
+          // nothing in it can reference another segment, so segments splice by byte concat.
+          const encoder = new VideoEncoder({
+            output: (chunk) => { const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); parts.push(b); },
+            error: (e) => { failure = e; },
+          });
+          encoder.configure({ ...config, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'annexb' } });
+          for (let f = start; f < end; f++) {
+            if (failure) throw failure;
+            await renderFrame(f);
+            const frame = new VideoFrame(canvas, { timestamp: Math.round(((f - start) * 1e6) / RATE) });
+            encoder.encode(frame, { keyFrame: f === start });
+            frame.close();
+            if (encoder.encodeQueueSize > 8) { // backpressure: queued frames are held in VRAM
+              await new Promise((resolve) => encoder.addEventListener('dequeue', resolve, { once: true }));
+            }
+          }
+          await encoder.flush(); encoder.close();
+          if (failure) throw failure;
+          const response = await fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts) });
+          if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
+        }
+        return { hardwareAcceleration, ms: performance.now() - started };
+      },
+      async frameHash() {
+        const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
+        gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const digest = await crypto.subtle.digest('SHA-256', pixels);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+      },
+      // Render one frame and hand it to the host as a PNG, so an agent can look at its work.
+      async savePng(f, name) {
+        await host.seekFrame(f);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        const response = await fetch(`/__sink/${name}`, { method: 'PUT', body: blob });
+        if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
+      },
+    };
+    window.__kinetix = host;
+
+    // ---- live player: UI only. It picks WHICH frame to show; rendering never sees a clock.
+    const scrub = document.getElementById('k-scrub'), readout = document.getElementById('k-readout');
+    const toggle = document.getElementById('k-toggle');
+    scrub.max = FRAMES - 1;
+    // Latest-wins: scrubbing can ask for frames faster than they draw. While one seek runs,
+    // only the newest request is kept, so the picture never trails a queue of stale frames.
+    let wanted = 0, drawn = -1, seeking = false;
+    async function show(f) {
+      wanted = clamp(Math.round(f), 0, FRAMES - 1);
+      if (seeking) return;
+      seeking = true;
+      try {
+        while (drawn !== wanted) {
+          await host.seekFrame(wanted);
+          drawn = currentFrame;
+          scrub.value = drawn;
+          readout.textContent = `${String(drawn).padStart(5, '0')} / ${FRAMES - 1}   ${(drawn / RATE).toFixed(2)}s`;
+          errorBox.textContent = '';
+        }
+      } catch (error) {
+        errorBox.textContent = error.message;
+        drawn = wanted;
+      } finally {
+        seeking = false;
+      }
+    }
+    const players = []; // <audio> elements, created when the edit is ready
+    let playing = null;
+    function setPlaying(on) {
+      const from = drawn >= FRAMES - 1 ? 0 : Math.max(drawn, 0);
+      playing = on ? { startedAt: performance.now(), from } : null;
+      toggle.textContent = on ? 'pause' : 'play';
+      for (const { element, track } of players) {
+        if (!on) { element.pause(); continue; }
+        const offset = (from - track.at) / RATE;
+        if (offset >= 0) { element.currentTime = offset; element.play().catch(() => {}); }
+      }
+      if (on) requestAnimationFrame(tick);
+    }
+    function tick(now) {
+      if (!playing) return;
+      const f = playing.from + Math.floor(((now - playing.startedAt) / 1000) * RATE);
+      if (f >= FRAMES) { setPlaying(false); return; }
+      // Tracks that start later in the edit begin when the playhead reaches them.
+      for (const { element, track } of players) if (element.paused && f >= track.at && f < track.at + 2) element.play().catch(() => {});
+      show(f);
+      requestAnimationFrame(tick);
+    }
+    toggle.addEventListener('click', () => setPlaying(!playing));
+    scrub.addEventListener('input', () => { setPlaying(false); show(Number(scrub.value)); });
+    addEventListener('keydown', (e) => {
+      if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing); }
+      if (e.code === 'ArrowRight') { setPlaying(false); show(drawn + 1); }
+      if (e.code === 'ArrowLeft') { setPlaying(false); show(drawn - 1); }
+    });
+
+    // The edit is ready one task after the author's script finishes declaring things.
+    host.ready = new Promise((resolve, reject) => {
+      setTimeout(async () => {
+        try {
+          await Promise.all(pending);
+          if (!scenes.length) throw new Error('the edit declares no scenes: call k.scene(name, start, end, draw)');
+          for (const track of audioTracks) {
+            const element = new Audio(`/__kinetix/media?src=${encodeURIComponent(track.src)}`);
+            element.volume = clamp(track.gain); element.preload = 'auto';
+            players.push({ element, track });
+          }
+          resolve();
+          show(0);
+        } catch (error) {
+          errorBox.textContent = error.message;
+          reject(error);
+        }
+      }, 0);
+    });
+    host.ready.catch(() => {}); // surfaced on screen and to the exporter; not an unhandled rejection
+
+    return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene };
+  }
+
+  window.Kinetix = { edit, ease, key, lerp, clamp, remap, random, hash: hash53 };
+})();

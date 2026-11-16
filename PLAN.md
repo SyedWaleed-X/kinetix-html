@@ -22,32 +22,27 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
 - [x] Capability registry -> generated CLI (`--json`) + MCP server (stdio + Streamable HTTP)
 - [x] `SKILL.md` skeleton with concrete taste bans
 
-## M2 — Single-HTML AE-grade WebGL2 Shader Engine + Live Player  (in progress)
-- [x] `TIMELINE` v1 + strict validation (unknown keys are errors); active-layer set cached per
-      change-point span in the engine, never a per-frame scan
-- [x] Engine: solid / shader / video layers, transform + opacity keyframes, 8 easings,
-      premultiplied compositing; pure `seekFrame(f)`, `frameHash()`
-- [x] Frame-exact video layers: Range-fetched all-intra Annex B + `VideoDecoder`, rational
-      frame-rate mapping, cover/contain/stretch (spiked first: `bench/bench_video.py`)
-- [x] Live player in `edit.html`: scrubber, play/pause, frame-step (`kinetix preview`)
-- [x] Capability `build_edit` (CLI + MCP)
-- [ ] `kinetix lint-edit` taste linter (ADR-015) as capability `lint_edit`
-- [ ] Text layers (canvas-rasterised glyph texture), blend modes, track mattes
-- [ ] Effects as post passes (framebuffer ping-pong): directional blur, glow/halation, grain,
-      chromatic split, shake, impact frame; any uniform bindable to beat/energy curves
-- [ ] Audio in preview (proxy `.m4a` drives the play clock)
-- Exit proof so far: same frame -> identical pixel hash after seeking away (tested)
+## M2 — Open HTML+JS+GLSL Edit Contract + Live Player  (core done; ADR-020/021)
+- [x] Spike: HTML-in-Canvas works on Chrome 157 by default; 200 fps dynamic DOM unthrottled
+- [x] `runtime/kinetix.js`: `Kinetix.edit`, scenes, `video`/`html`/`canvas`/`shader`/`audio`,
+      draw/fill/post with blends + ping-pong post passes; record -> prepare -> execute
+- [x] DOM layers via `texElementSubImage2D` (re-upload only on change), foreignObject fallback
+- [x] Frame-exact video layers (Range + `VideoDecoder`, 4-slot texture pool, rational fps map)
+- [x] Live player with audio (`kinetix preview <folder>`); capabilities `new_edit`, `render_frame`
+- [x] `examples/wolf/edit.html`: a real edit over wolf.mp4 placed on its analysed drops
+- [ ] AE shader toolkit as copy-pasteable GLSL snippets in `runtime/snippets/` (directional
+      blur from flow, halation, grain, impact invert, camera impulse) + SKILL.md recipes
+- [ ] `kinetix lint-edit` (ADR-015) over recorded commands + analysis
+- [ ] three.js example; web-font loading wait in `ready`
 
-## M3 — Zero-PNG Exporter + < 1 s Dirty-Segment Cache  (core done)
-- [x] Capability `export`: headless Chrome `seekFrame` -> WebCodecs H.264 -> Annex B segments
-      (ADR-008/017); a re-edit is the same call
-- [x] Segments keyed by engine + shader hash, bracketing keyframes, asset content keys
-- [x] Splice = byte concat + `ffmpeg -c copy`; frame count verified by ffprobe on every export
-- [x] Measured: unchanged re-export 0.22 s; one-keyframe edit re-renders 1 of 5 segments
-- [ ] Warm browser (kept alive by the MCP server / preview) so a dirty re-edit is < 1 s
-      end to end; today it is ~2.7 s, of which ~2 s is Chrome start-up
-- [ ] Audio mux into the MP4; parallel segment encodes; software path B for no-H.264 browsers
-- [ ] Preview-vs-export pixel comparison (SSIM) at sampled frames
+## M3 — Zero-PNG Exporter + Dirty-Segment Cache  (core done)
+- [x] Export: plan (command hashes) -> dirty segments only -> byte concat -> ffmpeg mux
+- [x] Audio: `k.audio(src, {at, gain})` mixed with adelay/amix, cut to picture length
+- [x] No-browser fast path: unchanged project + media => 0.5 s re-export
+- [x] Frame count verified by ffprobe on every export; author errors reported with cause
+- [ ] Warm browser (kept alive in MCP server / preview) => dirty re-edit < 1 s; today ~2.8 s,
+      ~2 s of it Chrome start-up
+- [ ] Parallel segment rendering (several pages) for long edits; preview-vs-export SSIM check
 
 ## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering
 - [ ] Capabilities `rotoscope`, `depth` (registry => CLI + MCP): `--range a:b --prompt box|point|text`
@@ -69,4 +64,4 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
 - Manga pack: halftone, speed lines, ink threshold, panel wipes, impact-frame flash
 - Beat-reactive uniforms: any shader parameter can bind to the beat/energy curves
 - Kinetic typography driven by word timestamps, occluded by the roto matte
-- "Director" pass: analysis.json -> suggested cut list an LLM can edit as plain TIMELINE JSON
+- "Director" pass: analysis.json -> a first-draft edit.html an agent then refines by looking at frames
