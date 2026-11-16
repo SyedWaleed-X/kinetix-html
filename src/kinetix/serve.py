@@ -161,6 +161,11 @@ class _Handler(BaseHTTPRequestHandler):
                 message = f"{exc} (fix: {exc.fix})" if exc.fix else str(exc)
                 self._send_text(HTTPStatus.BAD_REQUEST, message, send_body=send_body)
                 return
+            except OSError as exc:
+                # Without this the connection just drops and the page sees "failed to fetch".
+                text = f"{type(exc).__name__}: {exc}"
+                self._send_text(HTTPStatus.INTERNAL_SERVER_ERROR, text, send_body=send_body)
+                return
             if isinstance(answer, Path):
                 self._send_file(answer, send_body=send_body)
             else:

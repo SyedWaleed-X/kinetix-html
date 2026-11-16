@@ -12,21 +12,24 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 ## 1. The loop
 | Step | CLI (`--json` for machine output) | MCP tool |
 |---|---|---|
-| Inspect a clip | `kinetix probe <clip>` | `probe` |
-| Understand it: cuts, motion, flow, impacts, tempo, beats, drops, words | `kinetix analyze <clip> [--words]` | `analyze` |
-| Look at a source frame | `kinetix inspect-frame <clip> <frame>` | `inspect_frame` |
+| **See all footage at once** | `kinetix ingest <folder>` | `ingest` |
+| Inspect / analyze one clip | `kinetix probe <clip>`, `kinetix analyze <clip> [--words]` | `probe`, `analyze` |
+| Look at frames (grid, any video) | `kinetix inspect-frames <clip> "40-60:4,90"` | `inspect_frames` |
 | Start an edit | `kinetix new-edit <folder>` | `new_edit` |
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
-| Render MP4 (+audio) | `kinetix export <folder>` | `export` |
-| Watch it live | `kinetix preview <folder>` (prints a URL) | — |
+| Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
+| Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
 
-1. `analyze` every clip first. Positions are frame indices **of that clip** (its own fps).
-   Convert to edit frames: `editFrame = sourceFrame * editFps / clipFps`.
+1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
+   contact sheet image: that is how you see the footage. Per clip you get shot starts and
+   impacts (clip frames), tempo, and **beats and drops in seconds** (comparable across clips).
 2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
-3. Write `edit.html`. `render-frame` the frames that matter (hits, cuts, title landings) and
-   **look at them** — a frame you have not seen is a guess.
-4. `export`. Re-export after every change: only the 2-second segments whose draw commands
-   changed re-render; an unchanged edit re-exports in ~0.5 s without opening a browser.
+   Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
+3. Write `edit.html`. `render-frame` the frames that matter; for motion and timing,
+   `export` then `inspect-frames out.mp4 "<hit-6>-<hit+20>:2"` and **look**.
+4. Re-export after every change: only the 1-second segments whose draw commands changed
+   re-render. Through MCP (or `kinetix watch`) the browser stays warm: a one-change re-export
+   takes under a second; an unchanged edit re-exports in ~0.5 s without a browser.
 
 ## 2. SDK
 ```html
@@ -134,10 +137,13 @@ Colour, type, layout
   { frame })` to choose the exact source frame yourself.
 - **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
   contrast first, the effects second.
-- Worked example over real footage: `examples/wolf/edit.html`.
+- Worked examples: `examples/wolf/edit.html` (one clip, hits on drops, velocity motion
+  blur) and `examples/montage/edit.html` (three clips + music: beat-cut list as data,
+  monochrome until the big drop, whip cuts, title in the lower third, comedic punch-in).
 
 ## 5. Self-check before showing an edit
 - `render-frame` every hit and every title landing; look at each image.
+- Type never sits over a face; check the frames where it is on screen.
 - Mute it: does the rhythm still read? Solo the audio: do cuts land on what you hear?
 - Pause on 5 random frames: is each one a composed image?
 - Remove one effect: if nothing is lost, it stays removed.

@@ -142,62 +142,67 @@ def build_proxy(
     stream = cache.entry("proxy", key, ".h264")
     index, audio = cache.entry("proxy", key, ".idx.json"), cache.entry("proxy", key, ".m4a")
     meta = cache.entry("proxy", key, ".json")
-    if stream.is_file() and index.is_file() and meta.is_file():
-        return replace(Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True)
+    with cache.lock(f"proxy:{key}"):
+        if stream.is_file() and index.is_file() and meta.is_file():
+            return replace(Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True)
 
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    spec = encoder or _detected_encoder(ffmpeg)
-    note, decode = "", "software"
-    started = time.perf_counter()
-    with cache.atomic_output(stream) as tmp_stream, cache.atomic_output(audio) as tmp_audio:
-        outputs = (tmp_stream, tmp_audio)
-        result = None
-        if spec.kind == "nvenc":
-            command = _command(ffmpeg, info, spec, (target_w, target_h), outputs, gpu_decode=True)
-            result, decode = run(command, timeout=_ENCODE_TIMEOUT_S), "gpu"
+        ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+        spec = encoder or _detected_encoder(ffmpeg)
+        note, decode = "", "software"
+        started = time.perf_counter()
+        with cache.atomic_output(stream) as tmp_stream, cache.atomic_output(audio) as tmp_audio:
+            outputs = (tmp_stream, tmp_audio)
+            result = None
+            if spec.kind == "nvenc":
+                command = _command(
+                    ffmpeg, info, spec, (target_w, target_h), outputs, gpu_decode=True
+                )
+                result, decode = run(command, timeout=_ENCODE_TIMEOUT_S), "gpu"
+                if not result.ok:
+                    # Expected for streams NVDEC cannot decode (e.g. 10-bit H.264, common in anime).
+                    note = f"GPU decode unavailable ({result.error_line}); used software decode"
+                    result, decode = None, "software"
+            if result is None:
+                command = _command(
+                    ffmpeg, info, spec, (target_w, target_h), outputs, gpu_decode=False
+                )
+                result = run(command, timeout=_ENCODE_TIMEOUT_S)
             if not result.ok:
-                # Expected for streams NVDEC cannot decode (e.g. 10-bit H.264, common in anime).
-                note = f"GPU decode unavailable ({result.error_line}); used software decode"
-                result, decode = None, "software"
-        if result is None:
-            command = _command(ffmpeg, info, spec, (target_w, target_h), outputs, gpu_decode=False)
-            result = run(command, timeout=_ENCODE_TIMEOUT_S)
-        if not result.ok:
-            raise KinetixError(f"proxy encode failed: {result.error_line}")
-        seconds = time.perf_counter() - started
-        offsets, codec = frame_offsets(tmp_stream)
-        if info.audio is None:
-            tmp_audio.touch()  # atomic_output renames its temp; an empty file marks "no audio"
-    if abs(len(offsets) - video.frames) > max(2, video.frames // 100):
-        # Each frame must be self-contained (own SPS). A count far from the source's means
-        # the encoder did not repeat headers per frame and random access would break.
-        stream.unlink(missing_ok=True)
-        raise KinetixError(
-            f"proxy has {len(offsets)} indexable frames, source has {video.frames}",
-            fix="uv run kinetix doctor",
+                raise KinetixError(f"proxy encode failed: {result.error_line}")
+            seconds = time.perf_counter() - started
+            offsets, codec = frame_offsets(tmp_stream)
+            if info.audio is None:
+                tmp_audio.touch()  # atomic_output renames its temp; an empty file marks "no audio"
+        if abs(len(offsets) - video.frames) > max(2, video.frames // 100):
+            # Each frame must be self-contained (own SPS). A count far from the source's means
+            # the encoder did not repeat headers per frame and random access would break.
+            stream.unlink(missing_ok=True)
+            raise KinetixError(
+                f"proxy has {len(offsets)} indexable frames, source has {video.frames}",
+                fix="uv run kinetix doctor",
+            )
+        with cache.atomic_output(index) as tmp_index:
+            tmp_index.write_text(json.dumps(offsets, separators=(",", ":")), encoding="utf-8")
+        proxy = Proxy(
+            path=str(stream),
+            index=str(index),
+            audio=str(audio) if info.audio is not None else "",
+            codec=codec,
+            width=target_w,
+            height=target_h,
+            fps_num=video.fps_num,
+            fps_den=video.fps_den,
+            frames=len(offsets),
+            encoder=spec.name,
+            decode=decode,
+            seconds=round(seconds, 3),
+            speed_x=round(info.duration_s / seconds, 1) if seconds > 0 else 0.0,
+            note=note,
+            cache_hit=False,
         )
-    with cache.atomic_output(index) as tmp_index:
-        tmp_index.write_text(json.dumps(offsets, separators=(",", ":")), encoding="utf-8")
-    proxy = Proxy(
-        path=str(stream),
-        index=str(index),
-        audio=str(audio) if info.audio is not None else "",
-        codec=codec,
-        width=target_w,
-        height=target_h,
-        fps_num=video.fps_num,
-        fps_den=video.fps_den,
-        frames=len(offsets),
-        encoder=spec.name,
-        decode=decode,
-        seconds=round(seconds, 3),
-        speed_x=round(info.duration_s / seconds, 1) if seconds > 0 else 0.0,
-        note=note,
-        cache_hit=False,
-    )
-    with cache.atomic_output(meta) as tmp_meta:
-        tmp_meta.write_text(json.dumps(asdict(proxy), indent=2), encoding="utf-8")
-    return proxy
+        with cache.atomic_output(meta) as tmp_meta:
+            tmp_meta.write_text(json.dumps(asdict(proxy), indent=2), encoding="utf-8")
+        return proxy
 
 
 def frame_bytes(proxy: Proxy, frame: int) -> bytes:

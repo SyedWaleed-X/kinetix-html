@@ -13,8 +13,8 @@ Make the best decisions that will elevate all three: the user experience (UX), d
 - Gate: `uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest`
 
 ## One capability, three doors (humans + agents are both first-class)
-- Every capability (`probe`, `preview_proxy`, `analyze`, `inspect_frame`, `new_edit`,
-  `render_frame`, `export` — which re-renders only dirty segments — then `rotoscope`, `depth`)
+- Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
+  `new_edit`, `render_frame`, `export` — dirty segments only — then `rotoscope`, `depth`)
   is ONE pure typed function in `kinetix.api`, registered once in
   `kinetix.capabilities`. The registry generates both the CLI command (`--json` = stable
   machine output) and the MCP tool (`kinetix mcp`, stdio + Streamable HTTP). Never hand-write

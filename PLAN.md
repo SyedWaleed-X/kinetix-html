@@ -30,6 +30,8 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
 - [x] Frame-exact video layers (Range + `VideoDecoder`, 4-slot texture pool, rational fps map)
 - [x] Live player with audio (`kinetix preview <folder>`); capabilities `new_edit`, `render_frame`
 - [x] `examples/wolf/edit.html`: a real edit over wolf.mp4 placed on its analysed drops
+- [x] `ingest <folder>`: every clip + music analysed, beats/drops in seconds, contact sheets;
+      `inspect_frames` grids for any video (incl. exports); `examples/montage` (3 clips + music)
 - [x] GLSL toolkit `runtime/glsl/` auto-included by name (dirblur, zoomblur, chroma,
       halation, grade, vignette, grain, ink, invert, halftone, speedlines) + `K.pulse`,
       `K.shake`, `K.toFrame`; cost measured (`bench/bench_post.py`): ~200 fps at 1080p each
@@ -42,8 +44,8 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
 - [x] Audio: `k.audio(src, {at, gain})` mixed with adelay/amix, cut to picture length
 - [x] No-browser fast path: unchanged project + media => 0.5 s re-export
 - [x] Frame count verified by ffprobe on every export; author errors reported with cause
-- [ ] Warm browser (kept alive in MCP server / preview) => dirty re-edit < 1 s; today ~2.8 s,
-      ~2 s of it Chrome start-up
+- [x] Warm browser session in `kinetix mcp` / `kinetix watch`; 1 s segments; cached audio mix;
+      streamed splice => one-change re-export **0.83 s** warm (ADR-023)
 - [ ] Parallel segment rendering (several pages) for long edits; preview-vs-export SSIM check
 
 ## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering

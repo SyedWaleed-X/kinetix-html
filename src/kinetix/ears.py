@@ -27,6 +27,10 @@ SAMPLE_RATE = 22050  # librosa's native analysis rate; beat tracking gains nothi
 DROP_WINDOW_S = 0.5  # energy is compared across windows this long either side of a frame
 DROP_MIN_RISE = 0.2  # of full-scale energy; smaller rises are phrasing, not a drop
 DROP_SPACING_S = 1.0
+# Drops are found on this fixed grid, then mapped to the caller's. Energy is normalised to
+# its peak, and a finer grid has sharper peaks: the same song analysed per 10 ms window or
+# per 42 ms video frame would otherwise disagree about its drops.
+DROP_GRID = Fraction(20)
 MAX_DROPS = 16
 # Tried in order. CTranslate2 needs its own CUDA runtime DLLs, which a torch install does
 # not guarantee, so GPU failure is an expected, reported fallback rather than an error.
@@ -118,11 +122,14 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
     tempo, beats = librosa.beat.beat_track(y=samples, sr=SAMPLE_RATE, units="time")
     onsets = librosa.onset.onset_detect(y=samples, sr=SAMPLE_RATE, units="time")
     energy = frame_energy(samples, fps, frames)
+    coarse = frame_energy(samples, DROP_GRID, max(1, round(samples.size / SAMPLE_RATE * DROP_GRID)))
     return Ears(
         tempo_bpm=round(float(np.atleast_1d(tempo)[0]), 2),
         beat_frames=_to_frames(beats, fps, frames),
         onset_frames=_to_frames(onsets, fps, frames),
-        drop_frames=find_drops(energy, fps),
+        drop_frames=sorted(
+            {min(round(d / DROP_GRID * fps), frames - 1) for d in find_drops(coarse, DROP_GRID)}
+        ),
         energy=[round(float(value), 4) for value in energy],
     )
 

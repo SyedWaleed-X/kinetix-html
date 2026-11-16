@@ -16,7 +16,7 @@ pure function of (frame index, the edit's code, cached assets).
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions**: probe, preview_proxy, analyze, inspect_frame, new_edit, render_frame, export |
+| `api` | **the capability functions**: probe, preview_proxy, analyze, ingest, inspect_frame(s), new_edit, render_frame, export |
 | `capabilities` | registry; generates every CLI command and MCP tool from `api` |
 | `cli`, `mcp_server` | the two doors (CLI `--json`; MCP stdio / Streamable HTTP) |
 | `project` | hosts an edit folder: injects `/kinetix.js`, serves media, builds proxies on request |
@@ -25,6 +25,8 @@ pure function of (frame index, the edit's code, cached assets).
 | `runtime/template.html` | what `new-edit` scaffolds |
 | `runtime/glsl/*.glsl` | effect toolkit; served with the runtime, auto-included by `kx_*` name |
 | `proxy` | all-intra Annex B proxy + frame offset index + audio, NVDEC -> NVENC |
+| `sheet` | contact sheets: chosen proxy frames decoded in one ffmpeg call, labelled grid |
+| `session` | warm browser for long-running processes (MCP, watch): one thread, tab per edit |
 | `media`, `eyes`, `ears`, `peaks` | ffprobe model; picture analysis; sound analysis; top-k |
 | `serve`, `browser` | loopback server (routes, mounts, handlers, PUT sink); Chrome launch/probe |
 | `cache`, `paths`, `proc`, `errors` | content-addressed cache; locations; subprocess; `KinetixError` |

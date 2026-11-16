@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import threading
+import time
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,6 +19,25 @@ from pathlib import Path
 from kinetix import paths
 
 _KEY_HEX = 32  # 128 bits: collision-free for any real library, still readable in a path
+# Windows refuses to replace a file another thread or process has open for reading (a
+# sharing violation that clears in milliseconds). Bounded retry, then the real error.
+_REPLACE_ATTEMPTS = 10
+_REPLACE_WAIT_S = 0.02
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+@contextmanager
+def lock(key: str) -> Generator[None]:
+    """Serialise work on one cache key within this process.
+
+    The page fetches several assets at once and the server answers on parallel threads;
+    without this, two requests for the same clip would both build its proxy.
+    """
+    with _locks_guard:
+        guard = _locks.setdefault(key, threading.Lock())
+    with guard:
+        yield
 
 
 def _memo_path() -> Path:
@@ -41,15 +62,17 @@ def file_sha256(path: Path) -> str:
     resolved = path.resolve()
     stat = resolved.stat()
     state = f"{resolved}|{stat.st_size}|{stat.st_mtime_ns}"
-    memo = _load_memo()
-    known = memo.get(state)
+    with lock("sha256-memo"):
+        known = _load_memo().get(state)
     if known:
         return known
     with resolved.open("rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
-    memo[state] = digest
-    with atomic_output(_memo_path()) as tmp:
-        tmp.write_text(json.dumps(memo, indent=0), encoding="utf-8")
+    with lock("sha256-memo"):  # re-read inside the lock: another thread may have added keys
+        memo = _load_memo()
+        memo[state] = digest
+        with atomic_output(_memo_path()) as tmp:
+            tmp.write_text(json.dumps(memo, indent=0), encoding="utf-8")
     return digest
 
 
@@ -80,9 +103,17 @@ def atomic_output(final: Path) -> Generator[Path]:
     picks its muxer from the extension.
     """
     final.parent.mkdir(parents=True, exist_ok=True)
-    tmp = final.with_name(f".{final.stem}.{os.getpid()}.tmp{final.suffix}")
+    # Unique per call, not per process: parallel request threads write the same entries.
+    tmp = final.with_name(f".{final.stem}.{uuid.uuid4().hex[:12]}.tmp{final.suffix}")
     try:
         yield tmp
-        tmp.replace(final)
+        for attempt in range(_REPLACE_ATTEMPTS):
+            try:
+                tmp.replace(final)
+                break
+            except PermissionError:
+                if attempt == _REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(_REPLACE_WAIT_S)
     finally:
         tmp.unlink(missing_ok=True)

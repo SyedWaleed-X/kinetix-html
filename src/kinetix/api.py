@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from kinetix import cache, ears, eyes, media, project
+from kinetix import cache, ears, eyes, media, project, sheet
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
 from kinetix.errors import KinetixError
@@ -24,7 +25,7 @@ from kinetix.media import FFMPEG_FIX, MediaInfo
 from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 
-ANALYZER_VERSION = 2  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 3  # bump when eyes/ears output changes: it is part of the cache key
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,4 +221,167 @@ def render_frame(edit: str, frame: int) -> RenderedFrame:
         width=info["width"],
         height=info["height"],
         html_mode=str(info["htmlMode"]),
+    )
+
+
+# --- seeing footage: contact sheets and whole-folder ingest -------------------------------
+
+VIDEO_SUFFIXES = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
+AUDIO_SUFFIXES = frozenset({".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".opus"})
+AUDIO_GRID = Fraction(100)  # audio-only analysis runs on a 10 ms grid, reported in seconds
+
+
+@dataclass(frozen=True, slots=True)
+class FrameSheet:
+    path: str  # one PNG: the frames in a labelled grid (frame number + time)
+    frames: list[int]
+    columns: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClipSummary:
+    name: str  # relative to the ingested folder: use it as k.video()/k.audio() src from there
+    kind: str  # "video" | "audio"
+    duration_s: float
+    fps_num: int  # 0 for audio-only files
+    fps_den: int
+    frames: int
+    width: int
+    height: int
+    shot_starts: list[int]  # clip frames where each shot begins
+    impacts: list[int]  # clip frames of the strongest visual hits
+    tempo_bpm: float | None
+    beats_s: list[float]  # seconds: comparable across clips with different frame rates
+    drops_s: list[float]  # seconds where the energy jumps
+    sheet: str  # contact sheet PNG of the clip ("" for audio)
+    analysis: str  # full analysis JSON (per-frame motion, energy, words, ...)
+
+
+@dataclass(frozen=True, slots=True)
+class Ingest:
+    folder: str
+    clips: list[ClipSummary]
+    seconds: float
+    notes: list[str]
+
+
+def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
+    """Look at many frames at once: one labelled grid image. frames: '12,40-60:5,90' (ranges
+    inclusive, optional step, max 48). Works on any video, including an exported edit, so
+    you can check motion and timing around a hit, not just single stills.
+    """
+    proxy = preview_proxy(src)
+    chosen = sheet.parse_frames(frames, proxy.frames)
+    rate = proxy.fps_num / proxy.fps_den
+    labels = [f"{k}  {k / rate:.2f}s" for k in chosen]
+    path = sheet.build(proxy, chosen, labels, columns=columns)
+    return FrameSheet(path=str(path), frames=chosen, columns=columns)
+
+
+def _audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
+    info = media.probe(source)
+    full: dict[str, Any] | None = None
+    key = cache.key_of("audio-analysis", ANALYZER_VERSION, info.sha256)
+    out = cache.entry("analysis", key, ".json")
+    if out.is_file():
+        full = json.loads(out.read_text(encoding="utf-8"))
+    elif ears.available():
+        steps = max(1, round(info.duration_s * AUDIO_GRID))
+        heard = ears.listen(source, AUDIO_GRID, steps)
+        full = {
+            "source": asdict(info),
+            "grid_hz": int(AUDIO_GRID),
+            "tempo_bpm": heard.tempo_bpm,
+            "beats_s": [b / AUDIO_GRID.numerator for b in heard.beat_frames],
+            "onsets_s": [b / AUDIO_GRID.numerator for b in heard.onset_frames],
+            "drops_s": [b / AUDIO_GRID.numerator for b in heard.drop_frames],
+            "energy": heard.energy,
+        }
+        with cache.atomic_output(out) as tmp:
+            tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
+    else:
+        notes.append(f"{name}: audio tier not installed, beats skipped (fix: {ears.AUDIO_FIX})")
+    return ClipSummary(
+        name=name,
+        kind="audio",
+        duration_s=round(info.duration_s, 3),
+        fps_num=0,
+        fps_den=1,
+        frames=0,
+        width=0,
+        height=0,
+        shot_starts=[],
+        impacts=[],
+        tempo_bpm=full["tempo_bpm"] if full else None,
+        beats_s=[round(b, 3) for b in full["beats_s"]] if full else [],
+        drops_s=[round(b, 3) for b in full["drops_s"]] if full else [],
+        sheet="",
+        analysis=str(out) if full else "",
+    )
+
+
+def _video_summary(source: Path, name: str, words: bool) -> ClipSummary:
+    result = analyze(str(source), words=words)
+    proxy = preview_proxy(str(source))
+    rate = result.fps_num / result.fps_den
+    picks = sheet.overview_frames(result.shots, result.frames)
+    starts = {shot.start for shot in result.shots}
+    labels = [f"{k}  {k / rate:.2f}s{'  CUT' if k in starts and k else ''}" for k in picks]
+    return ClipSummary(
+        name=name,
+        kind="video",
+        duration_s=result.duration_s,
+        fps_num=result.fps_num,
+        fps_den=result.fps_den,
+        frames=result.frames,
+        width=proxy.width,
+        height=proxy.height,
+        shot_starts=[shot.start for shot in result.shots],
+        impacts=result.impacts[:12],
+        tempo_bpm=result.tempo_bpm,
+        beats_s=[round(b / rate, 3) for b in result.beat_frames],
+        drops_s=[round(d / rate, 3) for d in result.drop_frames],
+        sheet=str(sheet.build(proxy, picks, labels)),
+        analysis=result.path,
+    )
+
+
+def ingest(folder: str, words: bool = False) -> Ingest:
+    """Drop clips in a folder, then call this once: every video and audio file in it is
+    probed, proxied and analysed (cached), and you get one overview — per clip: shots,
+    impacts, tempo, beats and drops in seconds, and a contact sheet PNG to look at.
+    """
+    started = time.perf_counter()
+    root = Path(folder)
+    if not root.is_dir():
+        raise KinetixError(f"no such folder: {folder}", fix="pass a folder of clips")
+    files = sorted(
+        p
+        for p in root.rglob("*")
+        if p.is_file()
+        and p.suffix.lower() in VIDEO_SUFFIXES | AUDIO_SUFFIXES
+        and not any(part.startswith(".") for part in p.relative_to(root).parts)
+    )
+    if not files:
+        kinds = ", ".join(sorted(VIDEO_SUFFIXES | AUDIO_SUFFIXES))
+        raise KinetixError(f"no media in {folder}", fix=f"add files of type {kinds}")
+    notes: list[str] = []
+    clips: list[ClipSummary] = []
+    for file in files:
+        name = file.relative_to(root).as_posix()
+        try:
+            has_video = media.probe(file).video is not None
+            clips.append(
+                _video_summary(file, name, words)
+                if has_video
+                else _audio_summary(file, name, notes)
+            )
+        except KinetixError as exc:
+            # One unreadable file must not hide the rest of the folder from the agent.
+            notes.append(f"{name}: skipped ({exc})")
+    return Ingest(
+        folder=str(root.resolve()),
+        clips=clips,
+        seconds=round(time.perf_counter() - started, 3),
+        notes=notes,
     )

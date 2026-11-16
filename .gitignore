@@ -20,6 +20,10 @@ out/
 *.mov
 *.mkv
 *.wav
+*.m4a
+*.mp3
+*.flac
+examples/*/clips/
 !tests/fixtures/**
 
 # OS / editor
