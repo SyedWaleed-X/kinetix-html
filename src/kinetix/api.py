@@ -15,9 +15,10 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from kinetix import cache, ears, eyes, media, project, roto, sheet
+from kinetix import cache, depth, ears, eyes, media, project, roto, sheet
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
+from kinetix.depth import Depth
 from kinetix.errors import KinetixError
 from kinetix.export import Export
 from kinetix.eyes import Shot
@@ -400,10 +401,26 @@ def rotoscope(
     matte = roto.rotoscope(
         Path(src), start, end, roto.parse_points(include), roto.parse_points(exclude)
     )
-    if not out:
-        return matte
-    # A copy next to the edit keeps the edit portable: k.video('wolf.matte.mp4').
+    return replace(matte, path=_copied(matte.path, out)) if out else matte
+
+
+def depth_pass(src: str, start: int = 0, end: int = 0, out: str = "") -> Depth:
+    """Depth video for a range of a clip: white = near, black = far, steady over time (no
+    per-frame shimmer) and reset at every shot cut. start/end are clip frames (end 0 = to
+    the end). ~22 fps at 720p, cached. out: also copy it there (e.g. next to edit.html).
+    In the edit: k.video(depth) and sample it with `textures: { depth: [d, f - start] }`;
+    use it for depth fog, focus pulls (blur by distance from a focus depth), or splitting
+    the frame into near/far layers for parallax.
+    """
+    analysis = analyze(src)
+    cuts = [shot.start for shot in analysis.shots[1:]]
+    result = depth.depth(Path(src), start, end, cuts)
+    return replace(result, path=_copied(result.path, out)) if out else result
+
+
+def _copied(path: str, out: str) -> str:
+    """Copy a cached asset next to the edit, which keeps the edit folder portable."""
     target = Path(out)
     with cache.atomic_output(target) as tmp:
-        tmp.write_bytes(Path(matte.path).read_bytes())
-    return replace(matte, path=str(target.resolve()))
+        tmp.write_bytes(Path(path).read_bytes())
+    return str(target.resolve())

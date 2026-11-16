@@ -37,3 +37,16 @@ url = "https://github.com/facebookresearch/sam2"
 sha = "2b90b9f5ceec907a1c18123530e92e794ad901a4"
 license = "Apache-2.0"
 role = "SAM2.1 point/box -> first-frame mask that MatAnyone2 propagates"
+
+[repos.VideoDepthAnything]
+url = "https://github.com/DepthAnything/Video-Depth-Anything"
+sha = "4f5ae23172ba60fd7bc11ef671cca678842c7072"
+license = "Apache-2.0 (code; the Small checkpoint is Apache-2.0, Base/Large are CC BY-NC)"
+role = "temporally consistent depth for depth fog, focus pulls, parallax (ADR-025)"
+
+[models.video_depth_anything_vits]
+# Hugging Face depth-anything/Video-Depth-Anything-Small @ 256875362cff76724b920335dfb4b29dd611f66e
+file = "video_depth_anything_vits.pth"
+url = "https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/256875362cff76724b920335dfb4b29dd611f66e/video_depth_anything_vits.pth"
+sha256 = "13379300b739e659f076a59d52e9801bd8d38c541a7e71f73bbca4dcfb013609"
+size = 116440756

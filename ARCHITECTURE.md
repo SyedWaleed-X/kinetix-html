@@ -27,6 +27,7 @@ pure function of (frame index, the edit's code, cached assets).
 | `proxy` | all-intra Annex B proxy + frame offset index + audio, NVDEC -> NVENC |
 | `sheet` | contact sheets: chosen proxy frames decoded in one ffmpeg call, labelled grid |
 | `roto` | SAM2.1 clicks -> MatAnyone2 alpha, streamed from proxy to a cached gray MP4 |
+| `depth` | Video-Depth-Anything-Small, 32-frame windows streamed per shot -> steady gray MP4 |
 | `session` | warm browser for long-running processes (MCP, watch): one thread, tab per edit |
 | `media`, `eyes`, `ears`, `peaks` | ffprobe model; picture analysis; sound analysis; top-k |
 | `serve`, `browser` | loopback server (routes, mounts, handlers, PUT sink); Chrome launch/probe |

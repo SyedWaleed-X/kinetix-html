@@ -30,6 +30,7 @@ roto = [
     "pillow>=11",
     "imageio>=2.30",  # MatAnyone2 imports it at module level (its video writer; unused here)
     "iopath>=0.1.10",  # SAM2 imports it at module level
+    "easydict>=1.13",
 ]
 # Beat / onset analysis and transcription.
 audio = [

@@ -10,6 +10,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from kinetix import __version__, doctor, vendor
@@ -145,7 +146,7 @@ def _capability_command(capability: Capability) -> Callable[..., None]:
             if as_json:
                 typer.echo(json.dumps({"error": str(exc), "fix": exc.fix}))
             else:
-                console.print(f"[red]error:[/] {exc}", highlight=False)
+                console.print(f"[red]error:[/] {escape(str(exc))}", highlight=False)
                 if exc.fix:
                     console.print(f"  fix: {exc.fix}", highlight=False, markup=False)
             raise typer.Exit(1) from exc
@@ -165,7 +166,9 @@ def _capability_command(capability: Capability) -> Callable[..., None]:
 
 
 for _capability in CAPABILITIES:
-    app.command(_capability.cli_name)(_capability_command(_capability))
+    # Docstrings hold JS like `[matte, f - start]`, which Rich would swallow as markup.
+    _help = escape(_capability.summary)
+    app.command(_capability.cli_name, help=_help)(_capability_command(_capability))
 
 
 @app.command()

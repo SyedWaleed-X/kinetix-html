@@ -35,6 +35,9 @@
   //            --end 215 --out examples/wolf/wolf.matte.mp4   (wolf + sword, clip frames 70-214)
   const wolfMatte = k.video('wolf.matte.mp4');
   const MATTE = { start: 70, end: 215 };
+  // Made with: kinetix depth ../wolf.mp4 --out examples/wolf/wolf.depth.mp4  (all frames;
+  // 1 = near). Sampled: footprints 0.84, wolf 0.65-0.73, ruins 0.05.
+  const wolfDepth = k.video('wolf.depth.mp4');
   k.audio('../../../wolf.mp4');
   const title = k.html('#title');
   const credit = k.html('#credit');
@@ -43,15 +46,24 @@
   const HITS = [19, 74, 102].map((f) => K.toFrame(f, 24, 60)); // -> 48, 185, 255
   const BIG = HITS[1]; // the drop the title lands on
 
-  // Footage: zoom punch toward the wolf + a lens split, both only for the hit's tail.
+  // Footage: a long-lens look from the depth pass (focus pull, distance fog), and
+  // on each hit a zoom punch toward the wolf + a lens split for the hit's tail.
   const punched = k.shader(`
     uniform float punch;
     uniform float cutout;      // 1 = keep only the matted subject (drawn over the title)
+    uniform float focus;       // depth in focus (1 = near)
+    uniform float band;        // depth either side of focus that stays sharp
+    uniform float blurPx;      // how soft the farthest-from-focus pixels get
     uniform sampler2D matte;
+    uniform sampler2D depth;
     vec4 pixel(vec2 uv) {
-      vec4 c = kx_zoomblur(uv, vec2(0.5, 0.42), punch * 0.18);
+      vec4 c = punch > 0.01
+        ? kx_zoomblur(uv, vec2(0.5, 0.42), punch * 0.18)
+        : kx_focus(uv, depth, focus, band, blurPx);
       vec3 split = kx_chroma(uv, vec2(0.5, 0.42), punch * 0.02).rgb;
       vec3 rgb = mix(c.rgb, split, punch * 0.6);
+      // The whiteout thickens with distance: the ruins sink into it, the wolf stays inked.
+      rgb = kx_depthfog(rgb, kx_depth(depth, uv), 0.5, 0.03, vec3(0.9, 0.91, 0.93), 0.55);
       if (cutout < 0.5) return vec4(rgb, 1.0);
       float a = texOf(matte, uv).r;
       return vec4(rgb * a, a);    // premultiplied: the subject, cut out
@@ -95,7 +107,16 @@
       scale: 1.04 + 0.05 * hit + 0.02 * (f / 600), // slow push-in, kicked on each hit
       shader: punched,
     };
-    s.draw(wolf, { ...camera, uniforms: { punch: hit, cutout: 0 } });
+    // Rack focus: the shot opens on the footprints with the wolf soft, and the focus snaps
+    // to the wolf as it lands the first hit. The lens then stays long but quieter.
+    const lens = {
+      focus: K.key(f, [[0, 0.88], [30, 0.86], [HITS[0], 0.7, 'outExpo']]),
+      band: K.key(f, [[0, 0.1], [HITS[0], 0.05, 'outExpo']]), // the ground plane is deep
+      blurPx: K.key(f, [[0, 16], [HITS[0], 16], [HITS[0] + 40, 7, 'inOutCubic']]),
+      punch: hit,
+    };
+    const depthTex = { depth: [wolfDepth, wolf.frameAt(f)] };
+    s.draw(wolf, { ...camera, uniforms: { ...lens, cutout: 0 }, textures: depthTex });
 
     // The ink frames are the impact; the type arrives right after them, not inside them.
     // It leaves as the wolf fills the frame (~5 s): past that it would be fully occluded.
@@ -115,8 +136,8 @@
       if (source >= MATTE.start && source < MATTE.end) {
         s.draw(wolf, {
           ...camera,
-          uniforms: { punch: hit, cutout: 1 },
-          textures: { matte: [wolfMatte, source - MATTE.start] },
+          uniforms: { ...lens, cutout: 1 },
+          textures: { ...depthTex, matte: [wolfMatte, source - MATTE.start] },
         });
       }
     }

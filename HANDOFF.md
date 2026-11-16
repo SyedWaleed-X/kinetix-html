@@ -1,63 +1,60 @@
-# HANDOFF (Last Updated: 2026-11-16 07:30)
+# HANDOFF (Last Updated: 2026-11-16 23:40)
 
 - **Phase / Milestone:** M0-M3 done (open contract, toolkit, ingest, warm < 1 s re-edits).
-  M4 roto done (type behind the subject); next: depth pass, then long-video speed.
+  M4 roto + depth done (type behind the subject; rack focus + depth fog). Next: long videos.
 - **Active Goal:** Agent drops clips in a folder -> `ingest` -> writes a bespoke edit.html ->
-  looks at its frames -> exports fast. Rotoscoping works; next: a cached depth pass
-  (DA-V2-Small) for depth fog / parallax, then parallel rendering for 20-minute videos.
+  looks at its frames -> exports fast. Cached AI passes: `rotoscope` (mattes), `depth`.
+  Next: parallel segment rendering + a real 20-minute clip end to end.
 
 - **Environment Status:** `kinetix doctor` all tiers OK (torch 2.11.0+cu130 CUDA, hardware
-  H.264 WebCodecs, Chrome 157 with HTML-in-Canvas). Whisper runs on CPU (ctranslate2 cannot
-  load `cublas64_12.dll`). Test media: `../wolf.mp4`; `examples/montage/clips/` (gitignored:
-  wolf.mp4, example_dance.mp4, example_bunny.mp4 from Sammie-Roto-2/examples, music.m4a =
-  wolf's audio).
+  H.264 WebCodecs, Chrome 157 with HTML-in-Canvas). Vendor now also pins
+  VideoDepthAnything @ 4f5ae231 + `video_depth_anything_vits.pth` (downloaded, sha256-checked).
+  Whisper runs on CPU (ctranslate2 cannot load `cublas64_12.dll`). Test media: `../wolf.mp4`;
+  `examples/montage/clips/` (gitignored). `examples/wolf/wolf.{matte,depth}.mp4` are
+  gitignored; regenerate with the commands in the edit's comments.
 
 - **Last Verified Command & Result:**
-  - Full gate `ruff check` + `ruff format --check` + `ty check` + `pytest` -> clean, **87 passed**
-    (incl. a real SAM2 + MatAnyone2 run).
-  - `kinetix rotoscope ../wolf.mp4 "0.44,0.35;0.42,0.68;0.62,0.52" --start 70 --end 215`:
-    145 frames in 29 s (8.4 fps, 1.1 GB peak VRAM, SAM score 0.96); cached afterwards.
-  - `bench/bench_reedit.py examples/wolf 2 1 0.5`: one keyframe changed -> warm **0.83 s** at
-    1 s segments (2 s: 2.02 s; 0.5 s: 0.98 s); cold one-shot ~2-3 s. MP4 +6% at 1 s.
-  - `kinetix ingest <4 files>`: 11.5 s cold, 0.56 s cached; music file and video agree on
-    drops within one frame (0.75, 3.05, 4.25, 7.55 s).
-  - `kinetix export examples/montage`: 600 frames + music, 130 fps (3 decoders), 7.5 s cold;
-    moving the title re-rendered 2 of 10 segments.
+  - Full gate `ruff check` + `ruff format --check` + `ty check` + `pytest` -> clean, **103 passed**
+    (incl. real SAM2 + MatAnyone2 and Video-Depth-Anything runs).
+  - `kinetix depth ../wolf.mp4 --out examples/wolf/wolf.depth.mp4`: 241 frames in 17.8 s,
+    **22 fps, 3.5 GB peak VRAM**, shimmer 1.06x the picture's (DA-V2-Small: 2.03x).
+  - `kinetix export examples/wolf` (rack focus + fog + matte, 3 decoders): 600 frames 1080p60
+    at **94.7 fps**, 8.6 s cold.
+  - Fused attention vs vendored attention: max abs diff 1e-7 (11 -> 22 fps, 7.1 -> 3.5 GB).
 
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/roto.py` — SAM2 clicks -> MatAnyone2 matte
-  - `src/kinetix/runtime/kinetix.js` — extra textures, texOf sampler
-  - `src/kinetix/api.py`, `capabilities.py` — rotoscope capability with out
-  - `src/kinetix/paths.py`, `tests/conftest.py` — KINETIX_VENDOR_DIR override
-  - `examples/wolf/edit.html` — title behind the rotoscoped wolf
-  - `vendor.toml`, `pyproject.toml` — sam2 pin; imageio, iopath
-  - `tests/test_roto.py`, `bench/roto_spike.py` — roto + texture tests; spike
-  - (earlier this session: session.py, sheet.py, ingest, montage example)
+  - `src/kinetix/depth.py` — streamed VDA windows, per-shot depth
+  - `src/kinetix/runtime/glsl/depth.glsl` — kx_focus, kx_depthfog, kx_coc, kx_depth
+  - `src/kinetix/api.py`, `capabilities.py` — `depth` capability (api.depth_pass)
+  - `src/kinetix/proxy.py` — rgb_blocks, gray_video_command (shared, from roto)
+  - `src/kinetix/vendor.py` — require_tier(repos, models, fix) shared
+  - `src/kinetix/roto.py` — uses shared helpers; writable frames
+  - `src/kinetix/cli.py` — escape Rich markup in help/errors
+  - `examples/wolf/edit.html` — rack focus to wolf, depth fog
+  - `vendor.toml`, `pyproject.toml`, `uv.lock` — VDA pin, weights, easydict
+  - `tests/test_depth.py`, `tests/test_toolkit.py` — fake-model windowing, GLSL compile
+  - `bench/depth_spike.py`, `bench/vda_spike.py` — DA-V2 vs VDA measurements
+  - docs: SKILL (depth row, recipe), ARCHITECTURE, PLAN, DECISIONS ADR-025
 
 - **Locked Invariants / Gotchas Discovered:**
-  - Playwright sync API is thread-bound; MCP runs tools on worker threads -> all browser work
-    goes through `Session.run` (dedicated thread). `export`/`render_frame` dispatch themselves.
-  - The page fetches assets in parallel and the server is threaded: cache writes use unique
-    temp names, `cache.lock(key)` per key, and a bounded retry for Windows sharing violations.
-  - SAM2 and MatAnyone2 both configure the global Hydra singleton: `roto` resets it before
-    each model. Vendored imports carry `# ty: ignore[import-not-found]`.
-  - Never put backticks in comments inside the runtime's GLSL template strings (broke every
-    edit once); `test_runtime_is_valid_javascript` runs `node --check`.
-  - Drop detection runs on a fixed 20 Hz grid (energy is peak-normalised; finer grids have
-    sharper peaks and missed drops). ANALYZER_VERSION is 3.
-  - Writing text files from Python on Windows turns LF into CRLF: restore edits with git, not
-    `write_text` round-trips, when a benchmark mutates an example.
-  - Earlier: `texc()` for neighbourhood sampling; proxy frames carry SPS/PPS; NVENC intra
-    `-tune ll`; NVDEC `-threads 1`; MCP surfaces only `ToolError`; always `uv run`.
+  - Depth is normalised per shot over +-15 frames: values compare within a shot only.
+  - Per-pixel 2.5D parallax warps ghost silhouettes (soft depth edge vs sharp image edge),
+    even with a fixed-point inverse: rejected; parallax = move matte-cut layers.
+  - DoF must gather over the full max radius with per-tap reach (scatter-as-gather);
+    gathering within the pixel's own radius draws a bright rim round blurred dark subjects.
+  - Vendored VDA attention is monkeypatched to `F.scaled_dot_product_attention` at load
+    (no xformers on Windows). VDA's repo has a top-level `utils` package on sys.path.
+  - Typer/Rich parse `[...]` in docstrings as markup: CLI help is escaped centrally.
+  - Running code from a fresh clone in the scratchpad is refused: vendor via `vendor.toml`.
+  - Earlier: Session thread for all browser work; cache locks + unique temps; Hydra reset in
+    roto; no backticks in runtime GLSL comments; 20 Hz drop grid; LF/CRLF via git restore.
 
 - **Exact Next 1–3 Steps:**
-  1. Depth: spike Depth-Anything-V2-Small (transformers) on wolf frames: fps, VRAM, flicker;
-     then `depth(src, start, end)` -> cached gray depth MP4 (same contract as mattes) and
-     recipes (depth fog, focus pull, parallax by depth layers).
-  2. Long videos: render segments in 2-3 pages in parallel; test ingest + export on a
-     20-minute clip end to end; measure.
-  3. Matte quality (re-seed for objects entering later), then `lint-edit` and the real
-     benchmark against HyperFrames.
+  1. Long videos: render segments in 2-3 pages in parallel (measure 1 vs 2 vs 3 pages);
+     then ingest + export a real 20-minute clip end to end; measure every stage.
+  2. Matte quality: re-seed for objects entering later (SAM2 video predictor or keyframe
+     re-clicks); layer parallax recipe from mattes.
+  3. `lint-edit` taste linter, then the real benchmark against HyperFrames (ADR-002).
 
 - **Open questions for the user:** none blocking.
 

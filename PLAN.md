@@ -48,14 +48,16 @@ an updated `HANDOFF.md`. Order is firm; the *how* inside each milestone is flexi
       streamed splice => one-change re-export **0.83 s** warm (ADR-023)
 - [ ] Parallel segment rendering (several pages) for long edits; preview-vs-export SSIM check
 
-## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering  (roto done)
+## M4 — Cached Roto (SAM / MatAnyone2) + Depth Layering  (roto + depth done)
 - [x] Spike: SAM2.1 B+ 0.7 GB, MatAnyone2 8.6 fps at 1080x720 / 1.1 GB peak VRAM (ADR-024)
 - [x] Capability `rotoscope(src, include, start, end, exclude, out)` -> cached gray matte MP4;
       frames streamed in blocks (flat RAM), models loaded one at a time and released
 - [x] Runtime: extra textures per draw (`textures`, `texOf`) -> mattes as masks
 - [x] `examples/wolf`: title sandwiched behind the wolf and its sword
 - [ ] Matte quality pass: re-seed / exclude objects that enter later (hand merge), edge refine
-- [ ] Depth pass (DA-V2-Small) -> cached depth video; depth fog, parallax, focus pulls
+- [x] Depth pass: VDA-Small (2.5x steadier than DA-V2-Small), streamed per shot, 22 fps /
+      3.5 GB; `kx_focus` (scatter-as-gather DoF), `kx_depthfog`; wolf rack focus (ADR-025)
+- [ ] Parallax from matte-cut layers (per-pixel 2.5D warp ghosts edges; dropped)
 - [ ] SAM2Matting bake-off on anime fast motion (ADR-004)
 
 ## M5 — Chaos Tests + Benchmark + 1-Minute Anime Edit Demo

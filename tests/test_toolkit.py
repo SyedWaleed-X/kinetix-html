@@ -11,8 +11,11 @@ from kinetix.errors import KinetixError
 # or a `// needs:` dependency is missing, this edit fails to render.
 ALL_EFFECTS = """
   const fx = k.shader(`
+    uniform sampler2D depth;
     vec4 pixel(vec2 uv) {
       vec3 c = kx_dirblur(uv, vec2(0.02, 0.0)).rgb + kx_dirblur_deg(uv, 30.0, 12.0).rgb;
+      c += kx_focus(uv, depth, 0.5, 0.05, 8.0).rgb + kx_coc(0.5, 0.5, 0.05, 8.0) * 0.0;
+      c = kx_depthfog(c, kx_depth(depth, uv), 0.6, 0.1, vec3(0.9), 0.5);
       c += kx_zoomblur(uv, vec2(0.5), 0.1).rgb + kx_chroma(uv, vec2(0.5), 0.01).rgb;
       c += kx_halation(uv, 0.5, 20.0, vec3(1.0, 0.5, 0.3));
       c = kx_grade(c * 0.25, vec3(0.0), vec3(1.0), vec3(1.0), 0.9);

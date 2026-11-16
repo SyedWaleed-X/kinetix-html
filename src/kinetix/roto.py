@@ -13,9 +13,7 @@ Models are loaded one at a time and released before returning.
 from __future__ import annotations
 
 import gc
-import importlib.util
 import json
-import sys
 import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
@@ -26,14 +24,14 @@ import numpy as np
 
 from kinetix import cache, media, paths, proxy, vendor
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import feed, require, run_bytes
+from kinetix.proc import feed
 
 ROTO_VERSION = 1  # part of the cache key: bump when the matte pipeline changes
 ROTO_FIX = "uv sync --extra roto && uv run kinetix setup-vendor && uv run kinetix models --download"
-BLOCK = 48  # frames decoded per ffmpeg call: bounds RAM at ~110 MB for 1080x720 RGB
 WARMUP = 10  # MatAnyone2 settles its memory on the first frame this many times first
 SAM_CONFIG = "configs/sam2.1/sam2.1_hiera_b+.yaml"
+REPOS = ("MatAnyone2", "sam2")
+MODEL_FILES = ("matanyone2.pth", "sam2.1_hiera_base_plus.pt")
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,42 +63,6 @@ def parse_points(text: str) -> list[tuple[float, float]]:
             raise KinetixError(f"point {part!r} is outside the frame", fix="use 0..1 coordinates")
         points.append((x, y))
     return points
-
-
-def _require_tier() -> None:
-    if importlib.util.find_spec("torch") is None:
-        raise KinetixError("the roto tier is not installed", fix=ROTO_FIX)
-    manifest = vendor.load_manifest()
-    for name in ("MatAnyone2", "sam2"):
-        repo = next(r for r in manifest.repos if r.name == name)
-        if vendor.repo_head(repo) != repo.sha:
-            raise KinetixError(
-                f"vendor/{name} is missing or not at its pinned commit", fix=ROTO_FIX
-            )
-    for model in manifest.models:
-        if not vendor.model_present(model):
-            raise KinetixError(f"model {model.file} is missing", fix=ROTO_FIX)
-    for repo_dir in ("MatAnyone2", "sam2"):
-        path = str(paths.vendor_dir() / repo_dir)
-        if path not in sys.path:
-            sys.path.insert(0, path)
-
-
-def _blocks(built: proxy.Proxy, start: int, end: int) -> Iterator[np.ndarray]:
-    """RGB frames start..end-1 of the proxy, BLOCK at a time. Every proxy frame is
-    self-contained, so a block is one contiguous byte range and one ffmpeg call."""
-    offsets: list[int] = json.loads(Path(built.index).read_text(encoding="utf-8"))
-    size = Path(built.path).stat().st_size
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
-    cmd += ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-    with Path(built.path).open("rb") as handle:
-        for first in range(start, end, BLOCK):
-            last = min(first + BLOCK, end)
-            handle.seek(offsets[first])
-            data = handle.read((offsets[last] if last < len(offsets) else size) - offsets[first])
-            raw = run_bytes(cmd, stdin=data, timeout=600.0)
-            yield np.frombuffer(raw, np.uint8).reshape(-1, built.height, built.width, 3)
 
 
 def _first_mask(
@@ -155,7 +117,7 @@ def _alphas(
             target = torch.from_numpy(mask).float().cuda()
             for block in blocks:
                 for frame in block:
-                    image = torch.from_numpy(frame).permute(2, 0, 1).float().div(255).cuda()
+                    image = torch.from_numpy(frame.copy()).permute(2, 0, 1).float().div(255).cuda()
                     if count == 0:
                         # The first frame is repeated WARMUP times so the memory settles
                         # on the mask before it has to track motion (MatAnyone2's recipe).
@@ -204,25 +166,19 @@ def rotoscope(
         saved = json.loads(meta.read_text(encoding="utf-8"))
         return replace(Matte(**saved, cache_hit=False), cache_hit=True)
 
-    _require_tier()
+    vendor.require_tier(REPOS, MODEL_FILES, ROTO_FIX)
     import torch
 
     if not torch.cuda.is_available():
         raise KinetixError("rotoscoping needs a CUDA GPU here", fix="uv run kinetix doctor")
     torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
-    first = next(_blocks(built, start, start + 1))[0]
+    first = next(proxy.rgb_blocks(built, start, start + 1))[0]
     mask, score = _first_mask(first, include, exclude)
     stats: dict[str, Any] = {}
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    rate = f"{built.fps_num}/{built.fps_den}"
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray"]
-    cmd += ["-s", f"{built.width}x{built.height}", "-r", rate, "-i", "pipe:0"]
-    # libx264 at near-lossless quality: mattes are smooth gray images where block noise on
-    # the edge shows up as a buzzing outline. CPU encode is far faster than the 8 fps matting.
-    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-qp", "4", "-g", "1", "-pix_fmt", "yuv420p"]
     with cache.atomic_output(out) as tmp:
-        result = feed([*cmd, str(tmp)], _alphas(_blocks(built, start, end), mask, stats))
+        alphas = _alphas(proxy.rgb_blocks(built, start, end), mask, stats)
+        result = feed(proxy.gray_video_command(built, tmp), alphas)
         if not result.ok:
             raise KinetixError(f"matte encode failed: {result.error_line}")
     matte = Matte(

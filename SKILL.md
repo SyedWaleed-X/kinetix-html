@@ -17,6 +17,7 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 | Look at frames (grid, any video) | `kinetix inspect-frames <clip> "40-60:4,90"` | `inspect_frames` |
 | Start an edit | `kinetix new-edit <folder>` | `new_edit` |
 | Cut a subject out (alpha matte) | `kinetix rotoscope <clip> "x,y;x,y" --start a --end b --out m.mp4` | `rotoscope` |
+| Depth video (white = near) | `kinetix depth <clip> --start a --end b --out d.mp4` | `depth` |
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
@@ -83,6 +84,9 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
   `kx_vignette(c, uv, amt, softness)`, `kx_grain(c, amt)`, `kx_invert(c, amt)`,
   `kx_ink(c, threshold, softness, amt)` (manga impact), `kx_halftone(c, cellPx, amt)`,
   `kx_speedlines(uv, center, density, amt)` (returns coverage), `kx_hash`, `kx_ign`, `kx_luma`.
+  Depth (sampler from `kinetix depth`): `kx_depth(depth, uv)` (1 = near),
+  `kx_focus(uv, depth, focus, band, maxPx)` (depth of field, no halos),
+  `kx_depthfog(c, d, near, far, fogColor, amt)`, `kx_coc(d, focus, band, maxPx)`.
 - DOM layers: change text/styles/attributes inside the callback (`title.el.textContent = …`);
   CSS, SVG, web fonts and GSAP-style inline styles all work. Only changed elements re-upload.
 - three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
@@ -141,6 +145,14 @@ Colour, type, layout
   `a = texOf(matte, uv).r`. End the title before the subject fills the frame, or it
   vanishes. Known limit: objects entering later (a hand) can merge into the matte;
   exclude clicks only act on the first frame. ~8 fps at 720p, cached; roto only the span.
+- **Long lens from a depth pass:** `kinetix depth` the clip once (~22 fps, cached), pass it
+  as `textures: { depth: [d, clip.frameAt(f) - start] }`, then `kx_focus` for a rack focus
+  (open on one depth, snap `focus` to the subject on a hit with `outExpo`) and
+  `kx_depthfog` so the background sinks into the atmosphere. Read real depth values off
+  the depth video first (inspect it); a ground plane is deep, so widen `band` to hold it.
+  Depth is per shot, normalised over +-15 frames: compare values within a shot only.
+  No per-pixel 2.5D warps: soft depth edges ghost silhouettes (measured). For parallax,
+  move matte-cut layers instead.
 - **Halation + grain:** warm bloom on highlights only, fine grain last, both subtle. Hash
   grain from `floor(gl_FragCoord.xy)` plus a *hashed* frame offset — adding `frame * c`
   directly makes visible diagonal bands.
@@ -149,7 +161,7 @@ Colour, type, layout
 - **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
   contrast first, the effects second.
 - Worked examples: `examples/wolf/edit.html` (one clip, hits on drops, velocity motion
-  blur, title behind the rotoscoped wolf) and `examples/montage/edit.html` (three clips + music: beat-cut list as data,
+  blur, rack focus + depth fog, title behind the rotoscoped wolf) and `examples/montage/edit.html` (three clips + music: beat-cut list as data,
   monochrome until the big drop, whip cuts, title in the lower third, comedic punch-in).
 
 ## 5. Self-check before showing an edit

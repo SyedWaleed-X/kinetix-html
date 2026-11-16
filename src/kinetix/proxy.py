@@ -16,13 +16,16 @@ import json
 import mmap
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+
+import numpy as np
 
 from kinetix import cache, hardware
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX, MediaInfo
-from kinetix.proc import require, run
+from kinetix.proc import require, run, run_bytes
 
 PROXY_VERSION = 3  # bump when the format or encode settings change: part of the cache key
 _ENCODE_TIMEOUT_S = 3600.0
@@ -212,3 +215,35 @@ def frame_bytes(proxy: Proxy, frame: int) -> bytes:
     with Path(proxy.path).open("rb") as handle:
         handle.seek(start)
         return handle.read((offsets[frame + 1] - start) if frame + 1 < len(offsets) else -1)
+
+
+def rgb_blocks(proxy: Proxy, start: int, end: int, block: int = 48) -> Iterator[np.ndarray]:
+    """RGB frames start..end-1 as (n, h, w, 3) uint8 arrays, ``block`` at a time. Every proxy
+    frame is self-contained, so a block is one contiguous byte range and one ffmpeg call; 48
+    frames of 1080x720 RGB is ~110 MB, so RAM stays flat however long the range is."""
+    offsets: list[int] = json.loads(Path(proxy.index).read_text(encoding="utf-8"))
+    size = Path(proxy.path).stat().st_size
+    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
+    cmd += ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+    with Path(proxy.path).open("rb") as handle:
+        for first in range(start, end, block):
+            last = min(first + block, end)
+            handle.seek(offsets[first])
+            data = handle.read((offsets[last] if last < len(offsets) else size) - offsets[first])
+            raw = run_bytes(cmd, stdin=data, timeout=600.0)
+            yield np.frombuffer(raw, np.uint8).reshape(-1, proxy.height, proxy.width, 3)
+
+
+def gray_video_command(proxy: Proxy, out: Path) -> list[str]:
+    """ffmpeg reading raw gray frames (proxy size) on stdin into a derived all-intra MP4.
+
+    Mattes and depth are smooth gray images where block noise shows up as a buzzing edge,
+    so libx264 runs near-lossless (qp 4); CPU encode is far faster than the model feeding it.
+    """
+    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+    rate = f"{proxy.fps_num}/{proxy.fps_den}"
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray"]
+    cmd += ["-s", f"{proxy.width}x{proxy.height}", "-r", rate, "-i", "pipe:0"]
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-qp", "4", "-g", "1", "-pix_fmt", "yuv420p"]
+    return [*cmd, str(out)]

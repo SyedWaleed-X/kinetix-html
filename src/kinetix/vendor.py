@@ -159,3 +159,28 @@ def fetch_model(model: ModelSpec, *, source_dir: Path | None, download: bool) ->
         _download(model, target)
         return "downloaded"
     raise VendorError(f"{model.file}: not found locally; re-run with --download")
+
+
+def require_tier(repos: tuple[str, ...], models: tuple[str, ...], fix: str) -> None:
+    """Fail with ``fix`` unless torch, the pinned ``repos`` and verified ``models`` (file
+    names) are present; then put the repos on sys.path for their module-level imports."""
+    import importlib.util
+    import sys
+
+    from kinetix.errors import KinetixError
+
+    if importlib.util.find_spec("torch") is None:
+        raise KinetixError("the roto tier is not installed", fix=fix)
+    manifest = load_manifest()
+    for name in repos:
+        repo = next(r for r in manifest.repos if r.name == name)
+        if repo_head(repo) != repo.sha:
+            raise KinetixError(f"vendor/{name} is missing or not at its pinned commit", fix=fix)
+    for file in models:
+        model = next(m for m in manifest.models if m.file == file)
+        if not model_present(model):
+            raise KinetixError(f"model {file} is missing", fix=fix)
+    for name in repos:
+        path = str(paths.vendor_dir() / name)
+        if path not in sys.path:
+            sys.path.insert(0, path)
