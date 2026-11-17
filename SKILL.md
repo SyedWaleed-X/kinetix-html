@@ -30,6 +30,7 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | **Judge it like an editor** (score + fixes) | `kinetix lint-edit <folder>` | `lint_edit` |
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
+| Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
@@ -59,7 +60,8 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
    equal shot lengths, 1.5 s+ of frozen picture, default UI fonts, one easing for every
    tween, fade-only entrances, type under 3:1 contrast with the picture under it (measured:
    each sampled frame rendered with and without its HTML layers), and flashing that fails
-   WCAG 2.3.1 (> 3 flashes a second in the frame or any quarter: a seizure risk, -30).
+   WCAG 2.3.1 (> 3 flashes a second in the frame or any quarter: a seizure risk, -30), and
+   type covering >= 15 % of a face for half a second (faces found under the type).
    Each finding has a time and a fix. Fix the worst rule, re-run.
    A score of 100 is the floor, not the goal: then look at frames and judge taste.
 

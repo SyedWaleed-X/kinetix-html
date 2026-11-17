@@ -132,3 +132,24 @@ def test_low_contrast_type_is_flagged_only_when_it_lasts() -> None:
     assert "darken the plate" in found[0].fix, "light type on a light plate"
     fading = [_sample(0, 1.5), *(_sample(f, 9.0) for f in range(15, 120, 15))]
     assert taste.contrast(fading, FPS) == [], "a quarter second during a fade-in"
+
+
+def test_type_over_a_face_counts_only_when_it_stays() -> None:
+    def at(frame: int, cover: float) -> dict[str, float]:
+        return {"frame": frame, "coverage": 0.02, "ratio": 9.0, "face_cover": cover}
+
+    held = [at(0, 0.4), at(30, 0.5), at(60, 0.0), at(90, 0.0)]
+    found = taste.type_over_face(held, FPS)
+    assert rules(found) == ["type_over_face"] and "50%" in found[0].message
+    passing = [at(0, 0.0), at(30, 0.6), at(60, 0.0)]  # one 2 Hz sample: a word sliding past
+    assert taste.type_over_face(passing, FPS) == []
+
+
+def test_face_cover_counts_the_type_cells_on_the_face() -> None:
+    from kinetix import api
+    from kinetix.faces import Face
+
+    face = Face(x=0.25, y=0.5, w=0.125, h=0.25, score=0.9)  # grid cells x 8..11, y 9..13
+    left_half = {y * 32 + x for y in range(9, 14) for x in range(8, 10)}
+    assert abs(api._face_cover(face, left_half) - 0.5) < 1e-9
+    assert api._face_cover(face, {0, 1, 2}) == 0.0

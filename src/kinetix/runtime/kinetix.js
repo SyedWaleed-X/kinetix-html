@@ -1031,8 +1031,11 @@ R${fingerprint}.${f}`;
       // is drawn twice, with and without its HTML layers. Pixels that change are the type;
       // the same pixels in the second image are the plate under it. Returns only numbers:
       // median relative luminance of each, their WCAG ratio, and the type's coverage.
-      async measureType(step, cap) {
-        const W = WIDTH, H = HEIGHT, STRIDE = 3, BINS = 1024;
+      // Also where the type is (`cells`: indices into a GRID_X x GRID_Y grid, row-major
+      // from the top-left, of cells the type covers) and, when `plates` names a sink
+      // folder, every 2nd sample's plate as a small JPEG there, for a face check.
+      async measureType(step, cap, plates = '') {
+        const W = WIDTH, H = HEIGHT, STRIDE = 3, BINS = 1024, GRID_X = 32, GRID_Y = 18;
         const full = new Uint8Array(W * H * 4), plate = new Uint8Array(W * H * 4);
         const linear = Float32Array.from({ length: 256 }, (_, i) => {
           const c = i / 255;
@@ -1055,6 +1058,7 @@ R${fingerprint}.${f}`;
           execute(commands.filter((c) => !isHtml(c)), f);
           gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, plate);
           const textHist = new Uint32Array(BINS), plateHist = new Uint32Array(BINS);
+          const grid = new Uint32Array(GRID_X * GRID_Y);
           let count = 0, samples = 0;
           for (let y = 0; y < H; y += STRIDE) {
             for (let x = 0; x < W; x += STRIDE) {
@@ -1065,14 +1069,33 @@ R${fingerprint}.${f}`;
                 + Math.abs(full[i + 2] - plate[i + 2]) < 60) continue;
               textHist[Math.min(BINS - 1, Math.floor(lum(full, i) * BINS))]++;
               plateHist[Math.min(BINS - 1, Math.floor(lum(plate, i) * BINS))]++;
+              // readPixels rows run bottom-up: flip to the picture's top-down rows.
+              const row = Math.min(GRID_Y - 1, Math.floor(((H - 1 - y) / H) * GRID_Y));
+              grid[row * GRID_X + Math.min(GRID_X - 1, Math.floor((x / W) * GRID_X))]++;
               count++;
             }
           }
           if (!count) continue;
           const text = median(textHist, count), under = median(plateHist, count);
+          // A cell is type when a tenth of its samples are: anti-aliased edges do not count.
+          const perCell = (W / STRIDE / GRID_X) * (H / STRIDE / GRID_Y);
+          const cells = [];
+          grid.forEach((n, cell) => { if (n >= perCell * 0.1) cells.push(cell); });
+          let plateFile = '';
+          if (plates && results.length % 2 === 0) {
+            plateFile = `${plates}-f${f}.jpg`; // the sink takes one folder level
+            const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(plate.buffer), W, H),
+              { imageOrientation: 'flipY', resizeWidth: 640, resizeHeight: Math.round(640 * H / W) });
+            const small = new OffscreenCanvas(bitmap.width, bitmap.height);
+            small.getContext('2d').drawImage(bitmap, 0, 0);
+            const blob = await small.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+            const response = await fetch(`/__sink/${plateFile}`, { method: 'PUT', body: blob });
+            if (!response.ok) throw new Error(`sink rejected ${plateFile}: HTTP ${response.status}`);
+          }
           results.push({
             frame: f, coverage: count / samples, text, plate: under,
             ratio: (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05),
+            cells, plateFile,
           });
         }
         currentFrame = -1; // the canvas holds a measurement, not a seeked frame

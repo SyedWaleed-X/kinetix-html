@@ -32,7 +32,8 @@ INSTRUCTIONS = (
     "file, JS library "
     "or HTML in the edit folder works frame-exact. Speed ramps (`k.ramp`), beat phase "
     "(`K.beat`) and transitions (`kx_whip`, `kx_zoomthrough`, `kx_lumawipe`) are recipes "
-    "in SKILL.md; `captions` turns speech into phrases for `K.caption`. `rotoscope` and "
+    "in SKILL.md; `captions` turns speech into phrases for `K.caption`; `faces` says where "
+    "faces are so type stays off them. `rotoscope` and "
     "`depth` are cached AI passes for type behind a subject, focus pulls and depth fog. "
     "Everything is cached by content hash."
 )

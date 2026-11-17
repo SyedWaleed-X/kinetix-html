@@ -26,7 +26,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Captions: word-timed phrases, runtime helpers, lint aware of speech | done |
 | Director v2: velocity, motivated whips, drafts lint 100 | done |
 | Lint v2: measured type contrast, flash safety (WCAG) | done |
-| Agent quality: face pass -> lint v3 (type over faces) + director v3 | **next** |
+| Faces: `faces`, lint v3 (type over faces), director v3 (title placement) | done |
+| Proof: preview==export check, benchmark vs HyperFrames/Remotion | **next** |
 | Chaos part 1: rotation, VFR, odd/10-bit/WebM, corrupt cache (4 real bugs fixed) | done |
 | Proof: benchmark vs HyperFrames/Remotion, chaos part 2, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
@@ -54,7 +55,10 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
       0.3 s warm; found a dead drop in examples/opener (fixed with a punch-in).
 - [x] **lint v2** (ADR-037): type contrast measured per sampled frame (with/without HTML
       layers, WCAG ratio), WCAG 2.3.1 flash safety per frame and quarter; cached by export.
-- [ ] lint v3: type over faces/subjects (shared face pass with director v3), palettes,
+- [x] **Faces** (ADR-040): YuNet pinned (MIT); `faces` capability; lint v3 `type_over_face`
+      (faces found on the plate under the type); director v3 puts the title in the third
+      without faces.
+- [ ] lint v4: palettes,
       flash/strobe safety (needs per-layer renders or a face pass).
 - [x] **Recipes, part 1** (ADR-033): `k.ramp` speed curves, fractional source frames
       that blend, `K.beat`, transitions `kx_whip`/`kx_zoomthrough`/`kx_lumawipe` with the

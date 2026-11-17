@@ -30,6 +30,8 @@ from fractions import Fraction
 
 import numpy as np
 
+from kinetix.faces import Face, overlap
+
 EDIT_FPS = 60
 BEATS_PER_BAR = 4
 # Shot lengths in beats per section, cycled. Varied on purpose (SKILL: BAN equal lengths).
@@ -47,6 +49,11 @@ FALLBACK_PERIOD_S = 0.5  # 120 BPM when the music has no usable beat grid
 # frame width per second at 24 fps.
 WHIP_FLOW = 0.004
 WHIP_HALF_FRAMES = 5  # a whip spans 10 edit frames, the cut in the middle
+TITLE_DELAY_S = 2 / EDIT_FPS  # the title lands two frames after the big drop's ink frames
+TITLE_S = 3.2
+# Where the title can sit (0..1 of the frame height, the band its letters fill): the lower
+# third by default, the upper third when faces own the lower one.
+TITLE_BANDS = {"low": (0.72, 0.88), "high": (0.12, 0.28)}
 # Speed stops per shot, [fraction of the shot, speed, ease arriving there]: the velocity
 # grammar of SKILL.md. Averages: run ~0.78x, into-drop ~0.93x. A drop hangs for a fixed
 # HANG_FRAMES, not a fraction: 40 % of a 1.2 s shot held the picture still for half a
@@ -295,10 +302,47 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
     return Plan(round(length, 4), tuple(cuts), tuple(round(d, 4) for d in drops), round(big, 4))
 
 
+def title_window(plan: Plan) -> tuple[float, float]:
+    """Edit seconds the title is on screen."""
+    start = plan.big_drop_s + TITLE_DELAY_S
+    return start, min(plan.duration_s, start + TITLE_S)
+
+
+def title_looks(plan: Plan) -> list[tuple[str, float]]:
+    """(clip, source seconds) to check for faces: the start and middle of every shot the
+    title sits over. A handful of frames, however long the edit."""
+    start, end = title_window(plan)
+    looks: list[tuple[str, float]] = []
+    for cut in plan.cuts:
+        a, b = max(start, cut.at_s), min(end, cut.at_s + cut.length_s)
+        if b <= a:
+            continue
+        frames = max(1, round(cut.length_s * EDIT_FPS))
+        speed = consumed_s(cut.speed, frames) / cut.length_s  # source seconds per edit second
+        for t in (a, (a + b) / 2):
+            looks.append((cut.clip, round(cut.src_s + (t - cut.at_s) * speed, 3)))
+    return looks
+
+
+def title_band(faces: list[Face]) -> str:
+    """The band covering the least face (summed share of each face's height in the band);
+    the lower third on a tie: it is where a title is expected."""
+    cost = {
+        band: sum(overlap(face, top, bottom) for face in faces)
+        for band, (top, bottom) in TITLE_BANDS.items()
+    }
+    return min(TITLE_BANDS, key=lambda band: (cost[band], band != "low"))
+
+
 def render_html(
-    plan: Plan, clips: dict[str, tuple[str, Fraction]], music_src: str, title: str
+    plan: Plan,
+    clips: dict[str, tuple[str, Fraction]],
+    music_src: str,
+    title: str,
+    band: str = "low",
 ) -> str:
-    """The draft edit.html. ``clips``: name -> (src relative to the edit, fps)."""
+    """The draft edit.html. ``clips``: name -> (src relative to the edit, fps). ``band``:
+    where the title sits (title_band of the faces under it)."""
     data = {
         "frames": math.ceil(plan.duration_s * EDIT_FPS),
         "cuts": [
@@ -316,6 +360,7 @@ def render_html(
         ],
         "drops": list(plan.drops_s),
         "big": plan.big_drop_s,
+        "titleTop": band == "high",
         "clips": {
             name: [src, fps.numerator, fps.denominator] for name, (src, fps) in clips.items()
         },
@@ -382,19 +427,23 @@ TEMPLATE = """<!doctype html>
   const footage = k.shader(`
     uniform float sat;    // 0 = monochrome
     uniform float punch;  // zoom punch on drops
-    uniform float floor_; // 0..1: the lower third falls off while the title is up
+    uniform float floor_; // 0..1: the third under the title falls off while it is up
+    uniform float top_;   // 1: the title (and the falloff) is in the upper third
     vec4 pixel(vec2 uv) {
       vec4 c = tex(uv);
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * 0.15), punch);
       vec3 graded = kx_grade(c.rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat);
-      return vec4(graded * (1.0 - 0.7 * floor_ * smoothstep(0.55, 0.95, uv.y)), 1.0);
+      float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
+      return vec4(graded * (1.0 - 0.7 * floor_ * under), 1.0);
     }`);
   // A whip only where the footage moves: in the outgoing shot's own flow direction.
   const whip = k.shader(`
     uniform float p; uniform float deg; uniform float sat; uniform float floor_;
+    uniform float top_;
     vec4 pixel(vec2 uv) {
       vec3 c = kx_grade(kx_whip(uv, p, deg, 0.45).rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat);
-      return vec4(c * (1.0 - 0.7 * floor_ * smoothstep(0.55, 0.95, uv.y)), 1.0);
+      float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
+      return vec4(c * (1.0 - 0.7 * floor_ * under), 1.0);
     }`);
   const WHIP = 5; // half a whip, in frames: the cut sits in the middle
   // The contrast plan: no colour until the big drop, then a fast flood that settles.
@@ -402,6 +451,7 @@ TEMPLATE = """<!doctype html>
     ? K.key(f, [[0, 0], [BIG, 0], [BIG + 8, 1.3, 'outExpo'], [BIG + 70, 1.05, 'inOutCubic']]) : 1);
   // Type contrast without a box: while the title is up, the lower third under it falls off
   // (lint caught off-white type at 2.3:1 over bright grass in a draft).
+  const TOP = DRAFT.titleTop ? 1 : 0;
   const TITLE_IN = BIG + 2, TITLE_OUT = Math.min(DRAFT.frames, BIG + 2 + at(3.2));
   // It follows the title whenever there is one (no drops: the title opens the edit).
   const floorAt = (f) => K.key(f, [[TITLE_IN - 6, 0], [TITLE_IN + 10, 1, 'outCubic'],
@@ -425,7 +475,7 @@ TEMPLATE = """<!doctype html>
       const fromFrame = Math.round(clips[from.clip].frameOf(sourceTime(from, f)));
       s.draw(clips[to.clip], {
         time: sourceTime(to, Math.max(f, to.start)), x: 960 + dx, y: 540 + dy, scale,
-        shader: whip, uniforms: { p, deg: to.whip, sat, floor_: floorAt(f) },
+        shader: whip, uniforms: { p, deg: to.whip, sat, floor_: floorAt(f), top_: TOP },
         textures: { from: [clips[from.clip], fromFrame] },
       });
       return;
@@ -436,7 +486,7 @@ TEMPLATE = """<!doctype html>
       ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
     s.draw(clips[cut.clip], {
       ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage,
-      uniforms: { sat, punch: K.pulse(f, DROPS, 20), floor_: floorAt(f) },
+      uniforms: { sat, punch: K.pulse(f, DROPS, 20), floor_: floorAt(f), top_: TOP },
     });
   });
 
@@ -451,7 +501,8 @@ TEMPLATE = """<!doctype html>
     .from('#title', { fontStretch: '75%', duration: 1.6, ease: 'power3.out' }, 0)
     .to(letters, { y: -70, opacity: 0, duration: 0.45, ease: 'power2.in',
       stagger: { each: 0.025, from: 'edges' } }, 2.4);
-  k.scene('title', TITLE_IN, TITLE_OUT, (s) => s.draw(title, { y: 860 }));
+  // Lower third unless faces own it (the draft checked the shots under the title).
+  k.scene('title', TITLE_IN, TITLE_OUT, (s) => s.draw(title, { y: TOP ? 220 : 860 }));
 
   // Finish over everything: ink frames on the big drop, one negative frame on the others,
   // warm halation, contrast, vignette, grain.

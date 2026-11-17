@@ -96,6 +96,32 @@ def test_whips_only_where_the_footage_moves_and_follow_its_direction() -> None:
     assert all(c.section == "run" and not c.on_drop for c in whips), "drops stay hard cuts"
 
 
+def test_the_title_goes_where_the_faces_are_not() -> None:
+    from kinetix.faces import Face
+
+    low_face = Face(x=0.4, y=0.72, w=0.1, h=0.16, score=0.9)  # filling the lower band
+    high_face = Face(x=0.4, y=0.12, w=0.1, h=0.16, score=0.9)  # filling the upper band
+    assert director.title_band([]) == "low", "no faces: the lower third"
+    assert director.title_band([low_face]) == "high"
+    assert director.title_band([high_face]) == "low"
+    assert director.title_band([low_face, high_face]) == "low", "a tie stays low"
+
+
+def test_title_looks_are_the_shots_under_the_title() -> None:
+    plan = director.plan([_clip("a.mp4", 0.05), _clip("b.mp4", 0.05)], MUSIC)
+    start, end = director.title_window(plan)
+    looks = director.title_looks(plan)
+    under = [c for c in plan.cuts if c.at_s < end and c.at_s + c.length_s > start]
+    assert len(looks) == 2 * len(under) and {clip for clip, _ in looks} <= {c.clip for c in under}
+    for clip, at_s in looks:
+        plays = [
+            (c.src_s, c.src_s + director.consumed_s(c.speed, round(c.length_s * 60)))
+            for c in under
+            if c.clip == clip
+        ]
+        assert any(a - 1e-3 <= at_s <= b + 1e-3 for a, b in plays), (clip, at_s, plays)
+
+
 @pytest.mark.slow
 def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_path: Path) -> None:
     folder = tmp_path / "trip" / "clips"

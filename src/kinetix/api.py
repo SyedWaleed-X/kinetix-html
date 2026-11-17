@@ -18,11 +18,26 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 
-from kinetix import cache, depth, director, ears, eyes, media, project, roto, sheet, taste, vendor
+from kinetix import (
+    cache,
+    depth,
+    director,
+    ears,
+    eyes,
+    media,
+    paths,
+    project,
+    roto,
+    sheet,
+    taste,
+    vendor,
+)
 from kinetix import captions as captions_pass
 from kinetix import export as export_pass
+from kinetix import faces as faces_pass
 from kinetix import proxy as proxy_pass
 from kinetix.depth import Depth
 from kinetix.errors import KinetixError
@@ -663,7 +678,17 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
 
     named = root.name if root.name.lower() not in GENERIC_FOLDER_NAMES else root.parent.name
     clips = {f.name: (rel(f.name), f.fps) for f in footage}
-    html_text = director.render_html(made, clips, rel(music.name), title or named)
+    under_title: list[faces_pass.Face] = []
+    fps_of = {f.name: f.fps for f in footage}
+    for clip, at_s in director.title_looks(made):
+        frame = min(
+            round(at_s * float(fps_of[clip])), next(f.frames for f in footage if f.name == clip) - 1
+        )
+        under_title += faces(str(root / clip), str(frame)).frames[0].faces
+    band = director.title_band(under_title)
+    if band != "low":
+        notes.append("title in the upper third: faces fill the lower third under it")
+    html_text = director.render_html(made, clips, rel(music.name), title or named, band)
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     edit_dir.mkdir(parents=True, exist_ok=True)
     page.write_text(html_text, encoding="utf-8")
@@ -706,15 +731,41 @@ class Lint:
 TYPE_SAMPLES = 240  # type-contrast frames measured per lint, spread over the edit
 
 
-def _type_samples(source: Path, made: Export, fps: float) -> list[dict[str, float]]:
-    """Type contrast samples (~4 per second of type on screen), cached by the export's
-    content: an unchanged edit re-lints without opening a browser."""
+TYPE_GRID = (32, 18)  # runtime measureType's GRID_X x GRID_Y
+
+
+def _face_cover(face: faces_pass.Face, cells: set[int]) -> float:
+    """Share of a face's grid cells that type covers."""
+    gx, gy = TYPE_GRID
+    xs = range(int(face.x * gx), min(gx, math.ceil((face.x + face.w) * gx)))
+    ys = range(int(face.y * gy), min(gy, math.ceil((face.y + face.h) * gy)))
+    under = [y * gx + x for y in ys for x in xs]
+    return sum(cell in cells for cell in under) / len(under) if under else 0.0
+
+
+def _type_samples(source: Path, made: Export, fps: float) -> list[dict[str, Any]]:
+    """Type samples (~4 per second of type on screen): contrast, where the type is and,
+    at 2 Hz, how much of any face under it the type covers (faces found on the plate, the
+    picture WITHOUT the type, which would hide them). Cached by the export's content: an
+    unchanged edit re-lints without opening a browser."""
     step = max(round(fps / 4), math.ceil(made.frames / TYPE_SAMPLES))
-    key = cache.key_of("type-contrast", media.probe(Path(made.path)).sha256, step)
+    key = cache.key_of("type-samples", 2, media.probe(Path(made.path)).sha256, step)
     out = cache.entry("lint", key, ".json")
     if out.is_file():
         return json.loads(out.read_text(encoding="utf-8"))
-    samples = export_pass.measure_type(source, step, TYPE_SAMPLES)
+    cache.folder("lint-plates")
+    samples = export_pass.measure_type(source, step, TYPE_SAMPLES, f"lint-plates/{key}")
+    for sample in samples:
+        plate = sample.pop("plateFile", "")
+        if not plate:
+            continue
+        image = cv2.imread(str(paths.cache_dir() / plate))
+        if image is None:
+            raise KinetixError(f"lint could not read its own plate image {plate}")
+        found = faces_pass.detect(image)
+        cells = set(sample["cells"])
+        sample["face_cover"] = round(max((_face_cover(f, cells) for f in found), default=0.0), 3)
+        (paths.cache_dir() / plate).unlink()  # measured: the plate has done its job
     with cache.atomic_output(out) as tmp:
         tmp.write_text(json.dumps(samples), encoding="utf-8")
     return samples
@@ -725,6 +776,7 @@ def lint_edit(edit: str) -> Lint:
     analyses the MP4 the viewer will get, and flags cuts off the beat grid, drops that land
     mid-shot, runs of equal shot lengths, frozen picture, default UI fonts, one easing for
     every move, fade-only entrances, type below 3:1 contrast with the picture under it,
+    type over a face (YuNet on the picture under the type),
     and flashing that fails WCAG 2.3.1 (a seizure risk: costs 30). Each finding has a time
     and a fix. Use it on every draft: fix the worst rule, re-run (only changed segments
     re-render). Score 0-100.
@@ -751,11 +803,13 @@ def lint_edit(edit: str) -> Lint:
         )
         beats, drops = [], []
     library = frozenset(f.family for f in vendor.load_manifest().fonts)
+    samples = _type_samples(source, made, fps)
     findings = (
         taste.rhythm(list(full["cuts"]), beats, drops, list(full["motion"]), fps)
         + taste.code(source.read_text(encoding="utf-8"), library)
         + taste.strobe(full.get("luma") or [], fps)
-        + taste.contrast(_type_samples(source, made, fps), fps)
+        + taste.contrast(samples, fps)
+        + taste.type_over_face(samples, fps)
     )
     counts: dict[str, int] = {}
     for f in findings:
@@ -828,3 +882,56 @@ def captions(
         notes=notes,
         seconds=round(time.perf_counter() - started, 3),
     )
+
+
+# --- faces: where the people are -----------------------------------------------------------
+
+FACE_FRAMES_CAP = 60  # ~30 ms each at 720p on the CPU: a bounded look, not a pass
+
+
+@dataclass(frozen=True, slots=True)
+class FrameFaces:
+    frame: int
+    time_s: float
+    faces: list[faces_pass.Face]  # largest first; x, y, w, h in 0..1 of the frame
+
+
+@dataclass(frozen=True, slots=True)
+class Faces:
+    frames: list[FrameFaces]
+    seconds: float
+
+
+def faces(src: str, frames: str) -> Faces:
+    """Where faces are in chosen frames of any video (a clip or an exported edit): boxes in
+    0..1 of the frame (x, y = top-left), largest first, with a confidence. frames uses the
+    inspect_frames spec ('0-300:30,450'), at most 60. Use it to keep titles and captions off
+    faces and to frame punch-ins on them. Cached per frame; ~30 ms a frame on the CPU.
+    """
+    started = time.perf_counter()
+    info, video, proxy = _look_source(src, 720)
+    count = proxy.frames if proxy else video.frames
+    chosen = sheet.parse_frames(frames, count)
+    if len(chosen) > FACE_FRAMES_CAP:
+        raise KinetixError(
+            f"{len(chosen)} frames asked; faces looks at {FACE_FRAMES_CAP} at most",
+            fix="pass a sparser spec, e.g. '0-3000:60'",
+        )
+    found: list[FrameFaces] = []
+    for frame in chosen:
+        key = cache.key_of(
+            "faces", faces_pass.MODEL, info.sha256, proxy.path if proxy else "", frame
+        )
+        memo = cache.entry("faces", key, ".json")
+        if memo.is_file():
+            boxes = [faces_pass.Face(**f) for f in json.loads(memo.read_text(encoding="utf-8"))]
+        else:
+            shot = inspect_frame(src, frame)
+            image = cv2.imread(shot.path)
+            if image is None:
+                raise KinetixError(f"cannot read frame {frame} of {Path(src).name}")
+            boxes = faces_pass.detect(image)
+            with cache.atomic_output(memo) as tmp:
+                tmp.write_text(json.dumps([asdict(b) for b in boxes]), encoding="utf-8")
+        found.append(FrameFaces(frame, round(frame / float(video.fps), 4), boxes))
+    return Faces(found, round(time.perf_counter() - started, 3))

@@ -11,6 +11,7 @@ import re
 from bisect import bisect_left
 from dataclasses import dataclass
 from itertools import pairwise
+from typing import Any
 
 # Penalty per finding and the most one rule can cost: a 40-cut edit that is all off-beat is
 # bad, but not 120 points bad, and one rule must not hide every other.
@@ -25,6 +26,7 @@ WEIGHTS: dict[str, tuple[int, int]] = {
     # Safety, not taste: one strobe costs as much as the worst taste rule.
     "strobe": (30, 30),
     "low_contrast": (6, 18),
+    "type_over_face": (8, 16),
 }
 
 # Families that read as "default UI", never as a design choice (SKILL.md taste bans).
@@ -279,6 +281,39 @@ def contrast(samples: list[dict[str, float]], fps: float) -> list[Finding]:
                 )
             )
         stretch = [sample] if sample is not None else []
+    return found
+
+
+# Type covering this share of a face (grid cells) hides it; held MIN_LOW_S it is a finding.
+FACE_COVER = 0.15
+
+
+def type_over_face(samples: list[dict[str, Any]], fps: float) -> list[Finding]:
+    """Stretches where type sits on a face. Samples carrying `face_cover` (2 Hz) count."""
+    checked = [s for s in samples if "face_cover" in s]
+    found: list[Finding] = []
+    stretch: list[dict[str, Any]] = []
+    gap = min((b["frame"] - a["frame"] for a, b in pairwise(checked)), default=1)
+    for sample in [*checked, None]:
+        hit = sample is not None and sample["face_cover"] >= FACE_COVER
+        if hit and (not stretch or sample["frame"] - stretch[-1]["frame"] <= gap):
+            stretch.append(sample)
+            continue
+        # Two samples at least: one 2 Hz sample alone is a word sliding past a face.
+        held = stretch[-1]["frame"] - stretch[0]["frame"] + gap if stretch else 0
+        if len(stretch) >= 2 and held >= MIN_LOW_S * fps:
+            worst = max(s["face_cover"] for s in stretch)
+            found.append(
+                Finding(
+                    "type_over_face",
+                    round(stretch[0]["frame"] / fps, 3),
+                    f"type covers {worst:.0%} of a face for "
+                    f"{(stretch[-1]['frame'] - stretch[0]['frame'] + gap) / fps:.1f} s",
+                    "move the type off the face (`faces` says where faces are), or set it behind "
+                    "the subject with a rotoscope matte",
+                )
+            )
+        stretch = [sample] if hit else []
     return found
 
 

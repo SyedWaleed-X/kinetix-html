@@ -322,16 +322,17 @@ def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:
     return folder / name, info
 
 
-def measure_type(edit: Path, step: int, cap: int) -> list[dict[str, float]]:
-    """Type contrast samples for lint (runtime `measureType`): every `step`-th frame that
-    draws an HTML layer, at most `cap`, as {frame, coverage, text, plate, ratio}."""
+def measure_type(edit: Path, step: int, cap: int, plates: str = "") -> list[dict[str, Any]]:
+    """Type samples for lint (runtime `measureType`): every `step`-th frame that draws an
+    HTML layer, at most `cap`, as {frame, coverage, text, plate, ratio, cells, plateFile}.
+    ``plates``: a cache sub-folder (relative) that receives every 2nd sample's plate JPEG."""
     active = session.ACTIVE
     if active is not None and not active.on_thread():
-        return active.run(measure_type, edit, step, cap)
+        return active.run(measure_type, edit, step, cap, plates)
     with opened(edit) as (page, _, _info):
-        found: list[dict[str, float]] = _page_call(
+        found: list[dict[str, Any]] = _page_call(
             page,
-            "job => window.__kinetix.measureType(job.step, job.cap)",
-            {"step": step, "cap": cap},
+            "job => window.__kinetix.measureType(job.step, job.cap, job.plates)",
+            {"step": step, "cap": cap, "plates": plates},
         )
     return found

@@ -62,3 +62,38 @@ def test_lint_reports_strobing_and_unreadable_type(tmp_path: Path) -> None:
     assert judged.score <= 100 - 30 - 6, judged
     again = api.lint_edit(str(folder))
     assert again.findings == judged.findings and again.seconds < judged.seconds, "cached"
+
+
+DANCE = (
+    Path(__file__).resolve().parent.parent / "examples" / "montage" / "clips" / "example_dance.mp4"
+)
+
+
+@pytest.mark.skipif(not DANCE.is_file(), reason="needs examples/montage/clips (gitignored)")
+def test_type_over_faces_is_caught_and_type_below_them_is_not(tmp_path: Path) -> None:
+    # The dancers' faces sit around 25-40 % of the height. A word there for 2 s is over
+    # them; the same word in the lower third is not.
+    def edit(name: str, top: int) -> Path:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "clip.mp4").write_bytes(DANCE.read_bytes())
+        style = (
+            "#stage { width: 1280px; height: 720px; position: relative; }"
+            f" #t {{ position: absolute; left: 0; top: {top}px; width: 1280px;"
+            ' text-align: center; font: 900 150px/1 "Archivo"; color: #fff; }'
+        )
+        (folder / "edit.html").write_text(
+            f'<!doctype html><meta charset="utf-8"><style>{style}</style>'
+            '<div id="stage"><div id="t">FACES</div></div>'
+            '<script src="/kinetix.js"></script><script>'
+            "const k = Kinetix.edit({ size: [1280, 720], fps: 25, frames: 60 });"
+            "const clip = k.video('clip.mp4'); const stage = k.html('#stage');"
+            "k.scene('a', 0, 60, (s) => { s.draw(clip); s.draw(stage); });</script>",
+            encoding="utf-8",
+        )
+        return folder
+
+    over = api.lint_edit(str(edit("over", 170)))
+    below = api.lint_edit(str(edit("below", 540)))
+    assert over.counts.get("type_over_face") == 1, over
+    assert "type_over_face" not in below.counts, below
