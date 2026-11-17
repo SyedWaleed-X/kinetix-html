@@ -81,7 +81,7 @@ all can always be better, faster.
 | Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |
 | Rotoscope / depth pass at 720p | >= 8 / >= 20 fps | 10 / 22 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Full test suite (one warm browser; `cold` fixture for CLI-path tests) | < 2 min | 117 s |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 132 s |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
@@ -119,8 +119,12 @@ all can always be better, faster.
 - Video decode is lookahead with stale frames closed on arrival; never a per-frame flush.
 - Export: one encoder per run, an IDR per 1 s segment; segments are byte-concatenated and
   muxed with `ffmpeg -c copy`; the frame count is verified on every export.
-- Live preview and export share one render path. Edits render from proxies at least as tall
-  as their output (never above the source).
+- Live preview and export share one render path, and scrubbing equals export frame for frame
+  (tests/test_preview.py). rAF state cannot run backwards: the player reloads and replays,
+  `seekFrame` refuses. Edits render from proxies at least as tall as their output.
+- Colour: sources decode with their own colour space (untagged: BT.601 below 720 lines,
+  BT.709 above, passed to VideoDecoder); exports are tagged BT.709 limited (what Chrome's
+  encoder produces). Never leave a stream for players to guess.
 
 ## Serving and hardware (do not relitigate)
 - Edits are served by `kinetix.serve` on `http://127.0.0.1:<port>`, never `file://`

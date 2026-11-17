@@ -1,55 +1,47 @@
-# HANDOFF (Last Updated: 2026-11-18 00:50)
+# HANDOFF (Last Updated: 2026-11-18 02:00)
 
 - **Phase / Milestone:** M0-M4, long footage, time ownership, type library, speed-of-light
-  profiling, lint v1-v3 (ADR-031/037/040), recipes part 1 (ADR-033), captions (ADR-034),
-  suite speed (ADR-035), director v2-v3 (ADR-036/040), chaos parts 1-2 (ADR-038/039),
-  faces (ADR-040) done. Next: P2 proof: preview == export check; benchmark vs HyperFrames/
-  Remotion (user said "if u need to download smth, safely, do it": npm installs allowed,
-  into an isolated bench folder, pinned versions).
+  profiling, lint v1-v3, recipes part 1, captions, director v2-v3, chaos 1-2, faces,
+  preview == export + colour-exact round trip (ADR-041) done. Next: whisper on the GPU
+  (product speed + suite time), benchmark vs HyperFrames/Remotion (user OK'd safe
+  downloads: pinned npm versions in an isolated bench/rivals/), recipes part 3.
 - **Active Goal:** Agent drops clips in a folder -> `ingest`/`draft` -> writes edit.html in
   any web code (nothing built in is a ceiling) -> looks at frames -> `lint_edit` -> exports
   fast. The editor must never be the creativity bottleneck (AGENTS.md rule).
 
-- **Environment Status:** `kinetix doctor` all tiers OK; YuNet pinned in vendor.toml
-  [models.yunet] (sha256-verified via `kinetix models --download`). `KINETIX_BROWSER_ARGS`
-  adds Chrome flags. Whisper on CPU. `gh` absent (use curl + api.github.com). Cache 21 GB.
-  Media: `../wolf.mp4`, `examples/montage/clips/`, `examples/captions/clips/` (gitignored),
-  `bench/media/` (gitignored: pan/, 4k/, montage-draft/, pan-draft/).
+- **Environment Status:** `kinetix doctor` all tiers OK; YuNet pinned; whisper models cached:
+  faster-whisper small, medium.en, large-v3-turbo (no tiny); whisper runs on CPU because
+  cublas64_12.dll is missing. Cache 21 GB. Media: `../wolf.mp4`, `examples/montage/clips/`,
+  `examples/captions/clips/` (gitignored), `bench/media/` (gitignored).
 
 - **Last Verified Command & Result:**
-  - Gate: ruff/ty clean, **173 passed in 117 s** (budget 2 min: no headroom).
-  - Faces: dance 4/4 faces per frame (0.90-0.94), bunny + squirrel, none on the wolf;
-    ~30 ms/frame at 720p CPU. `kinetix faces <clip> "10,70"` 0.49 s.
-  - lint v3: word over dancers' faces flagged, same word in the lower third not; all
-    examples + both drafts still lint 100 via MCP. Draft warm 1.25 s (was 0.67 s).
-  - Director v3 upper-third layout rendered and looked at (title + sky falloff).
-  - xdist measured: -n 4 95.6 s, -n 8 148.8 s: rejected (ADR-040 note).
+  - Gate: ruff/ty clean, **178 passed in 132 s** (budget now 2.5 min, ADR-041).
+  - tests/test_preview.py (5): scrub == export hashes; MP4 frame k == render k (< 3 levels,
+    neighbours further); rAF scrub-back replays via reload; backward seekFrame refused;
+    colours: untagged SD bars render within 4 levels of ffmpeg's reading, export tagged bt709.
+  - Before the colour fix: pure green 254 rendered 216; export decoded as 601 off by 14.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `vendor.toml` — YuNet pinned (MIT, sha256)
-  - `src/kinetix/faces.py` — YuNet detector, normalised boxes
-  - `src/kinetix/api.py`, `capabilities.py` — `faces` capability; lint face cover
-  - `src/kinetix/runtime/kinetix.js` — measureType grid + plate JPEGs
-  - `src/kinetix/taste.py` — `type_over_face` rule
-  - `src/kinetix/director.py` — title band away from faces
-  - `src/kinetix/export.py` — measure_type plates argument
-  - `bench/face_spike.py`; tests: test_lint, test_taste, test_director
-  - docs: ADR-040, SKILL, AGENTS, ARCHITECTURE, PLAN, MCP instructions
+  - `src/kinetix/runtime/kinetix.js` — decoder colorSpace, rAF rewind handling
+  - `src/kinetix/media.py` — source colour space from probe
+  - `src/kinetix/project.py` — colorSpace in asset manifest
+  - `src/kinetix/export.py` — BT.709 tags on the MP4
+  - `tests/test_preview.py`, `tests/conftest.py` (`in_page`) + 4 tests moved to it
+  - docs: ADR-041, AGENTS (invariants, budget), PLAN
 - **Locked Invariants / Gotchas Discovered:**
-  - Faces are found on chosen frames only (~30 ms each), never a whole-clip pass.
-  - Lint finds faces on the PLATE (picture without type), at 2 Hz; type_over_face needs
-    two samples (>= 0.5 s). readPixels rows are bottom-up: flip for grids and images.
-  - The sink takes one folder level: `lint-plates/<key>-f<frame>.jpg`.
-  - OpenCV 5: log level via `cv2.utils.logging.setLogLevel`; images typed `cv2.typing.MatLike`.
-  - Page performance.now is virtual: time page code with an iframe's clock.
+  - Never leave colour to guessing: decode sources with their colour space, tag exports 709.
+  - rAF-stateful edits: the player reloads to scrub back; `seekFrame` refuses backwards.
+  - Tests: seek + frameHash in ONE evaluate; `wait_for_function(..., polling=ms)` (rAF is
+    virtual); open pages through `in_page` (warm session), never `export.opened` directly.
+  - Python patch scripts through bash heredocs lose `\n`: write them with the Write tool.
   - Run ruff AFTER the last docs edit.
 
 - **Exact Next 1–3 Steps:**
-  1. Preview == export: hash frames rendered by the live player path vs the export
-     (sampled), as a test; fix any divergence.
-  2. Benchmark vs HyperFrames and Remotion: same composition, clip and machine, pinned
-     npm versions in an isolated `bench/rivals/` (gitignored), table in ARCHITECTURE.
-  3. Recipes part 3 (flow interpolation < 0.4x, camera-move motion blur); director: use
-     the title's width when choosing its band.
+  1. Whisper on GPU: CUDA 12 cuBLAS for ctranslate2 (pip wheel + DLL directory), measured on
+     the 20-min clip and the speech test; fall back to CPU with a note.
+  2. Benchmark vs HyperFrames and Remotion: same composition/clip/machine, pinned versions in
+     gitignored bench/rivals/, table in ARCHITECTURE (ADR-002 proven or rewritten).
+  3. Recipes part 3 (flow interpolation < 0.4x, camera-move motion blur); a human-facing
+     timeline/inspector UI over edit.html (biggest UX gap for people, not agents).
 - **Open questions for the user:** none blocking.
 
 - **Read On Demand:** `ARCHITECTURE.md` | `PLAN.md` | `DECISIONS.md` | `SKILL.md`

@@ -1,11 +1,17 @@
 """Shared fixtures: an isolated cache per test session and a synthetic clip with known truth."""
 
-from collections.abc import Iterator
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from kinetix import paths, session
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
+
+from kinetix import export, paths, project, session
 from kinetix.proc import run, which
 
 FPS = 30
@@ -75,3 +81,16 @@ def clip(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     assert result.ok, result.stderr
     return out
+
+
+def in_page[T](edit: Path, fn: Callable[[Page], T]) -> T:
+    """Run ``fn(page)`` in the edit's page inside the suite's warm browser. Opening a page
+    from the test thread launched a cold Chrome each time (~1.5 s): the suite crept past
+    its 2-minute budget on that alone."""
+
+    def opened() -> T:
+        with export.opened(project.locate(edit)) as (page, _, _info):
+            return fn(page)
+
+    active = session.ACTIVE
+    return active.run(opened) if active is not None else opened()

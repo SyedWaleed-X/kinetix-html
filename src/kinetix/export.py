@@ -250,9 +250,27 @@ def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
             "-map",
             "1:a:0",
         ]
+    # Chrome's encoder converts the canvas with BT.709, limited range (measured: decoding
+    # an export as BT.709 matches the render within 2 levels, as BT.601 off by 14). Say so
+    # in the H.264 stream and the MP4, or each player guesses (by resolution) differently.
+    tags = [
+        "-bsf:v",
+        "h264_metadata=colour_primaries=1:transfer_characteristics=1"
+        ":matrix_coefficients=1:video_full_range_flag=0",
+    ]
+    tags += [
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-colorspace",
+        "bt709",
+        "-color_range",
+        "tv",
+    ]
     with cache.atomic_output(out) as tmp_out:
         result = feed(
-            [*cmd, "-c", "copy", "-movflags", "+faststart", str(tmp_out)],
+            [*cmd, "-c", "copy", *tags, "-movflags", "+faststart", str(tmp_out)],
             _segment_bytes(plan["segments"]),
         )
         if not result.ok:

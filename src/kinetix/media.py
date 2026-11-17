@@ -36,6 +36,11 @@ class VideoStream:
     # and height above are DISPLAY size: a phone held upright reports 1080x1920 even though
     # its pixels are stored 1920x1080.
     rotation: int = 0
+    # How the YUV samples encode colour, as WebCodecs names it (VideoColorSpaceInit): the
+    # file's tags, else the players' convention for untagged video (BT.601 below 720 lines,
+    # BT.709 from 720 up). Chrome decoded untagged SD as BT.709: pure green came out 216.
+    color: tuple[str, str, str, bool] = ("bt709", "bt709", "bt709", False)  # matrix,
+    #   primaries, transfer, full range
 
     @property
     def fps(self) -> Fraction:
@@ -108,7 +113,50 @@ def _video(stream: dict[str, Any], duration_s: float) -> VideoStream:
         frames=round(duration_s * fps) if vfr or not counted.isdigit() else int(counted),
         vfr=vfr,
         rotation=rotation,
+        color=_color(stream, min(width, height)),
     )
+
+
+# ffprobe names -> WebCodecs names. Unknown values fall back to the matrix's own family.
+_MATRIX = {
+    "bt709": "bt709",
+    "smpte170m": "smpte170m",
+    "bt470bg": "bt470bg",
+    "bt2020nc": "bt2020-ncl",
+    "bt2020c": "bt2020-ncl",
+    "gbr": "rgb",
+}
+_PRIMARIES = {
+    "bt709": "bt709",
+    "smpte170m": "smpte170m",
+    "bt470bg": "bt470bg",
+    "bt2020": "bt2020",
+    "smpte432": "smpte432",
+}
+_TRANSFER = {
+    "bt709": "bt709",
+    "smpte170m": "smpte170m",
+    "iec61966-2-1": "iec61966-2-1",
+    "linear": "linear",
+    "smpte2084": "pq",
+    "arib-std-b67": "hlg",
+    "bt2020-10": "bt709",
+    "bt2020-12": "bt709",
+}
+
+
+def _color(stream: dict[str, Any], lines: int) -> tuple[str, str, str, bool]:
+    """(matrix, primaries, transfer, full range) in WebCodecs terms."""
+    sd = lines < 720
+    matrix = _MATRIX.get(str(stream.get("color_space") or ""), "smpte170m" if sd else "bt709")
+    family = {"bt2020-ncl": "bt2020", "rgb": "bt709"}.get(matrix, matrix)
+    primaries = _PRIMARIES.get(str(stream.get("color_primaries") or ""), family)
+    transfer = _TRANSFER.get(
+        str(stream.get("color_transfer") or ""), "bt709" if family == "bt2020" else family
+    )
+    pix_fmt = str(stream.get("pix_fmt") or "")
+    full = stream.get("color_range") == "pc" or pix_fmt.startswith("yuvj")
+    return matrix, primaries, transfer, full
 
 
 def _rotation(stream: dict[str, Any]) -> int:

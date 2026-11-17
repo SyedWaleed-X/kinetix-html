@@ -87,7 +87,9 @@
   }
   // True when the edit runs rAF-driven code. Planning never runs rAF ticks and every
   // export / render_frame opens a freshly loaded page, so renders only ever move forward
-  // from a clean state; seeking backwards in the live player replays nothing (preview only).
+  // from a clean state. Going backwards cannot un-run code: the live player reloads and
+  // replays from frame 0, and the host API refuses (tests/test_preview.py measured the
+  // player showing other frames than the export when it did neither).
   // (A live rAF loop always has its next tick queued; GSAP's ticker sleeps after takeover.)
   const stateful = () => rafQueue.size > 0;
   // What an HTML layer looks like beyond its markup: the progress of every animation in it.
@@ -493,7 +495,9 @@
               waiting.clear();
             },
           });
-          decoder.configure({ codec: asset.codec, optimizeForLatency: true });
+          // colorSpace overrides what the bitstream says (or does not say): the host read it
+          // from the source, so untagged SD is BT.601, not Chrome's BT.709 guess.
+          decoder.configure({ codec: asset.codec, optimizeForLatency: true, colorSpace: asset.colorSpace });
         };
         const restart = (k) => {
           if (decoder.state !== 'closed') decoder.close(); // drops in-flight decodes
@@ -920,6 +924,11 @@
       // Resolves once frame f is fully drawn. Calls must not overlap: await each one.
       async seekFrame(f) {
         const target = clamp(Math.round(f), 0, FRAMES - 1);
+        if (target < pumped && stateful()) {
+          throw new Error(`frame ${target} is behind frame ${pumped}, and this edit runs requestAnimationFrame code `
+            + 'that carries state, which cannot run backwards: render it from a freshly loaded page (export and '
+            + 'render_frame do), or keep its state a function of the frame');
+        }
         await renderFrame(target);
         currentFrame = target;
       },
@@ -1121,6 +1130,13 @@ R${fingerprint}.${f}`;
     let wanted = 0, drawn = -1, seeking = false;
     async function show(f) {
       wanted = clamp(Math.round(f), 0, FRAMES - 1);
+      if (wanted < pumped && stateful()) {
+        // rAF state cannot run backwards: reload and replay up to the frame, so what is on
+        // screen is what the export holds (~1 s; edits without rAF state seek instantly).
+        sessionStorage.setItem(RESUME, JSON.stringify({ frame: wanted, playing: Boolean(playing) }));
+        location.reload();
+        return;
+      }
       if (seeking) return;
       seeking = true;
       try {
@@ -1138,6 +1154,7 @@ R${fingerprint}.${f}`;
         seeking = false;
       }
     }
+    const RESUME = `kinetix:resume:${location.pathname}`;
     const players = []; // <audio> elements, created when the edit is ready
     let playing = null;
     function setPlaying(on) {
@@ -1198,7 +1215,10 @@ R${fingerprint}.${f}`;
           }
           loaded = true;
           resolve();
-          show(0);
+          const resume = JSON.parse(sessionStorage.getItem(RESUME) || 'null');
+          sessionStorage.removeItem(RESUME);
+          await show(resume ? resume.frame : 0);
+          if (resume && resume.playing) setPlaying(true);
         } catch (error) {
           errorBox.textContent = error.message;
           reject(error);

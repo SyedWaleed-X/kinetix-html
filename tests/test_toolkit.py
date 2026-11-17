@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from kinetix import api, export, project
+from conftest import in_page
+from kinetix import api, project
 from kinetix.errors import KinetixError
 
 # Every public toolkit function, called once, in one shader. If any snippet stops compiling,
@@ -98,8 +99,7 @@ def test_motion_helpers_are_pure_and_shaped_right(tmp_path: Path) -> None:
         toFrame: K.toFrame(74, 24, 60),
       };
     }"""
-    with export.opened(edit) as (page, _, _info):
-        result = page.evaluate(script)
+    result = in_page(edit, lambda page: page.evaluate(script))
     before, on, mid, gone, second = result["pulse"]
     assert before == 0 and on == 1 and 0 < mid < 1 and gone == 0 and 0 < second < 1
     assert result["same"] and result["bounded"]

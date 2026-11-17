@@ -10,6 +10,7 @@ from shutil import which
 import numpy as np
 import pytest
 
+from conftest import in_page
 from kinetix import api, captions, ears
 from kinetix.proc import run
 
@@ -115,7 +116,6 @@ PHRASES = [
 def test_caption_runtime_finds_the_phrase_and_word_and_writes_stable_markup(
     tmp_path: Path,
 ) -> None:
-    from kinetix import export, project
 
     folder = tmp_path / "cap"
     folder.mkdir()
@@ -141,8 +141,7 @@ def test_caption_runtime_finds_the_phrase_and_word_and_writes_stable_markup(
         cleared: el.innerHTML, style: el.getAttribute('style'),
       };
     }"""
-    with export.opened(project.locate(folder)) as (page, _, _info):
-        got = page.evaluate(script, PHRASES)
+    got = in_page(folder, lambda page: page.evaluate(script, PHRASES))
     assert got["before"] is None and got["gap"] is None, "nothing between phrases"
     assert got["held"] == 0, "a phrase stays up for reading time after its last word"
     assert got["states"] == ["active", "future"] and abs(got["p"] - 0.5) < 1e-6
@@ -155,7 +154,6 @@ def test_caption_runtime_finds_the_phrase_and_word_and_writes_stable_markup(
 
 @pytest.mark.slow
 def test_edit_data_files_load_before_frame_zero(tmp_path: Path) -> None:
-    from kinetix import export, project
     from kinetix.errors import KinetixError
 
     page_html = (
@@ -167,8 +165,9 @@ def test_edit_data_files_load_before_frame_zero(tmp_path: Path) -> None:
     (folder / "data").mkdir(parents=True)
     (folder / "data" / "lines.json").write_text(json.dumps(PHRASES), encoding="utf-8")
     (folder / "edit.html").write_text(page_html.replace("{src}", "data/lines.json"), "utf-8")
-    with export.opened(project.locate(folder)) as (page, _, _info):
-        got = page.evaluate("() => Kinetix.caption(3.4, window.lines.value).text")
+    got = in_page(
+        folder, lambda page: page.evaluate("() => Kinetix.caption(3.4, window.lines.value).text")
+    )
     assert got == "Again <now>"
     missing = tmp_path / "missing"
     missing.mkdir()

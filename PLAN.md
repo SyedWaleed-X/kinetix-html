@@ -27,7 +27,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Director v2: velocity, motivated whips, drafts lint 100 | done |
 | Lint v2: measured type contrast, flash safety (WCAG) | done |
 | Faces: `faces`, lint v3 (type over faces), director v3 (title placement) | done |
-| Proof: preview==export check, benchmark vs HyperFrames/Remotion | **next** |
+| Preview == export, colour-exact round trip | done |
+| Proof: benchmark vs HyperFrames/Remotion; whisper on GPU | **next** |
 | Chaos part 1: rotation, VFR, odd/10-bit/WebM, corrupt cache (4 real bugs fixed) | done |
 | Proof: benchmark vs HyperFrames/Remotion, chaos part 2, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
@@ -81,7 +82,9 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
       timings, 1800/1800 frames); no GPU renders the same picture and says why it is slow;
       4K60 sources (analysis 2.3x realtime) and 4K60 exports (H.264 level by size: was 4.2).
 - [ ] Chaos, part 3: sources on a slow network drive, missing `/lib` while offline.
-- [ ] Preview == export check (frame hashes of the live player vs export, sampled).
+- [x] **Preview == export** (ADR-041): scrub order == export order hash for hash; the MP4
+      holds each frame at its own index; rAF state replays on scrub-back. Found + fixed:
+      SD colours (BT.601 decoded as 709) and untagged exports (now BT.709).
 
 ### P3 — Showcase
 - [ ] 1-minute beat-synced anime edit using every flagship effect, made through MCP, with

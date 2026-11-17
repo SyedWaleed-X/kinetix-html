@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from conftest import CLIP_FRAMES
+from conftest import CLIP_FRAMES, in_page
 from kinetix import api, export, eyes, project
 from kinetix.errors import KinetixError
 from kinetix.proc import run, which
@@ -122,9 +122,11 @@ def test_seeking_is_deterministic(tmp_path: Path) -> None:
       }
       return hashes;
     }"""
-    with export.opened(edit) as (page, _, info):
-        first, other, again, last, third = page.evaluate(script)
-    assert info["htmlMode"] in ("html-in-canvas", "foreignObject")
+    mode, (first, other, again, last, third) = in_page(
+        edit,
+        lambda page: (page.evaluate("() => window.__kinetix.info.htmlMode"), page.evaluate(script)),
+    )
+    assert mode in ("html-in-canvas", "foreignObject")
     assert first == again == third, "same frame must give the same pixels after seeking away"
     assert len({first, other, last}) == 3, "different frames must differ"
 

@@ -12,8 +12,10 @@ from shutil import which
 import numpy as np
 import numpy.typing as npt
 import pytest
+from playwright.sync_api import Page
 
-from kinetix import cache, export, eyes, project
+from conftest import in_page
+from kinetix import cache, eyes
 from kinetix.proc import run
 
 pytestmark = pytest.mark.slow
@@ -109,12 +111,18 @@ def board(tmp_path_factory: pytest.TempPathFactory) -> dict[str, npt.NDArray[np.
     (folder / "edit.html").write_text(page, encoding="utf-8")
     shots = cache.folder("frames")
     found: dict[str, npt.NDArray[np.float64]] = {}
-    with export.opened(project.locate(folder)) as (live, _, _info):
-        for i, name in enumerate(cases):
-            png = f"recipes-{folder.name}-{i}.png"
-            live.evaluate("job => window.__kinetix.savePng(job.frame, job.name)",
-                          {"frame": i, "name": f"frames/{png}"})  # fmt: skip
-            found[name] = next(iter(eyes.gray_frames(shots / png))).astype(np.float64)
+
+    def render_all(live: Page) -> None:
+        for i in range(len(cases)):
+            name = f"frames/recipes-{folder.name}-{i}.png"
+            live.evaluate(
+                "job => window.__kinetix.savePng(job.frame, job.name)", {"frame": i, "name": name}
+            )
+
+    in_page(folder, render_all)
+    for i, name in enumerate(cases):
+        png = shots / f"recipes-{folder.name}-{i}.png"
+        found[name] = next(iter(eyes.gray_frames(png))).astype(np.float64)
     return found
 
 
