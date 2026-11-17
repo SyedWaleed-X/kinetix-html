@@ -8,9 +8,9 @@
 - **Environment Status:** `kinetix doctor` OK (not re-run); whisper on CPU (cublas64_12.dll
   missing). `gh` absent. Media: `../wolf.mp4`, `examples/*/clips/`, `bench/media/`
   (gitignored; `review5/`, `patch-a2/`, `seek/` scratch edit, `long/long20.mp4`).
-  `.kinetix-cache/proxy` still holds ~17 GB of pre-ADR-044 (v5) proxies nothing uses any
-  more: deleting them is safe (derived) but was left for the user to OK. No MCP server
-  left running.
+  Stale pre-ADR-044 proxies deleted with the user's OK (26.7 GB freed; proxy cache now
+  2.5 GB). 12 index-less .mp4/.json pairs (0.4 GB) left in place: origin unverified.
+  No MCP server left running.
 
 - **Last Verified Command & Result:**
   - Gate: ruff + format + ty clean; pytest **195 passed**, 135 s wall.
@@ -43,7 +43,7 @@
   2. A7 BENCHMARKS.md vs HyperFrames/Remotion (pinned in gitignored `bench/rivals/`) +
      stress (9:16, offline `/lib` missing, zero zombies after a hard kill).
   3. A4 recipes 3 / A5 director 4, then A8 suite health.
-- **Open questions for the user:** OK to delete the ~17 GB of stale v5 proxies?
+- **Open questions for the user:** none.
 
 - **Read On Demand:** `PLAN.md` | `DECISIONS.md` ADR-042/043/044 | `ARCHITECTURE.md` |
   `bench/bench_seek.py`, `bench/bench_proxy_size.py`
