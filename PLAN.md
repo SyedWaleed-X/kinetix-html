@@ -25,7 +25,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Recipes part 1: speed ramps, frame blending, beat phase, transitions | done |
 | Captions: word-timed phrases, runtime helpers, lint aware of speech | done |
 | Director v2: velocity, motivated whips, drafts lint 100 | done |
-| Agent quality: lint v2 (contrast, faces, strobe), director v3 | **next** |
+| Lint v2: measured type contrast, flash safety (WCAG) | done |
+| Agent quality: face pass -> lint v3 (type over faces) + director v3 | **next** |
 | Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
 
@@ -50,7 +51,9 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 - [x] **`lint-edit`** (ADR-031): judges the exported MP4 + edit.html: off-beat cuts, dead
       drops, metronome runs, frozen picture, UI fonts, one easing, fade-only entrances.
       0.3 s warm; found a dead drop in examples/opener (fixed with a punch-in).
-- [ ] lint v2: type contrast vs the plate under it, type over faces/subjects, palettes,
+- [x] **lint v2** (ADR-037): type contrast measured per sampled frame (with/without HTML
+      layers, WCAG ratio), WCAG 2.3.1 flash safety per frame and quarter; cached by export.
+- [ ] lint v3: type over faces/subjects (shared face pass with director v3), palettes,
       flash/strobe safety (needs per-layer renders or a face pass).
 - [x] **Recipes, part 1** (ADR-033): `k.ramp` speed curves, fractional source frames
       that blend, `K.beat`, transitions `kx_whip`/`kx_zoomthrough`/`kx_lumawipe` with the

@@ -995,6 +995,57 @@ R${fingerprint}.${f}`;
         const digest = await crypto.subtle.digest('SHA-256', pixels);
         return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
       },
+      // Type contrast, for lint: every `step`-th frame that draws an HTML layer (at most `cap`)
+      // is drawn twice, with and without its HTML layers. Pixels that change are the type;
+      // the same pixels in the second image are the plate under it. Returns only numbers:
+      // median relative luminance of each, their WCAG ratio, and the type's coverage.
+      async measureType(step, cap) {
+        const W = WIDTH, H = HEIGHT, STRIDE = 3, BINS = 1024;
+        const full = new Uint8Array(W * H * 4), plate = new Uint8Array(W * H * 4);
+        const linear = Float32Array.from({ length: 256 }, (_, i) => {
+          const c = i / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        const isHtml = (c) => c.op === 'draw' && c.resource.kind === 'html';
+        const lum = (px, i) => 0.2126 * linear[px[i]] + 0.7152 * linear[px[i + 1]] + 0.0722 * linear[px[i + 2]];
+        const median = (hist, count) => {
+          let seen = 0;
+          for (let i = 0; i < BINS; i++) { seen += hist[i]; if (seen * 2 >= count) return (i + 0.5) / BINS; }
+          return 1;
+        };
+        const results = [];
+        for (let f = 0; f < FRAMES && results.length < cap; f += step) {
+          const commands = record(f);
+          if (!commands.some(isHtml)) continue;
+          await prepare(commands);
+          execute(commands, f);
+          gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, full);
+          execute(commands.filter((c) => !isHtml(c)), f);
+          gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, plate);
+          const textHist = new Uint32Array(BINS), plateHist = new Uint32Array(BINS);
+          let count = 0, samples = 0;
+          for (let y = 0; y < H; y += STRIDE) {
+            for (let x = 0; x < W; x += STRIDE) {
+              const i = (y * W + x) * 4;
+              samples++;
+              // ~20 levels per channel: type cores, not a halo of glow or anti-aliasing.
+              if (Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1])
+                + Math.abs(full[i + 2] - plate[i + 2]) < 60) continue;
+              textHist[Math.min(BINS - 1, Math.floor(lum(full, i) * BINS))]++;
+              plateHist[Math.min(BINS - 1, Math.floor(lum(plate, i) * BINS))]++;
+              count++;
+            }
+          }
+          if (!count) continue;
+          const text = median(textHist, count), under = median(plateHist, count);
+          results.push({
+            frame: f, coverage: count / samples, text, plate: under,
+            ratio: (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05),
+          });
+        }
+        currentFrame = -1; // the canvas holds a measurement, not a seeked frame
+        return results;
+      },
       // Render one frame and hand it to the host as a PNG, so an agent can look at its work.
       async savePng(f, name) {
         await host.seekFrame(f);

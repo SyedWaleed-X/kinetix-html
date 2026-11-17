@@ -57,7 +57,10 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
    holds however you wrote the edit: cuts off the beat grid (beats, half-beats and drops
    count), drops where nothing happens (no cut and no visual hit: punch, flash, slam), 4+
    equal shot lengths, 1.5 s+ of frozen picture, default UI fonts, one easing for every
-   tween, fade-only entrances. Each finding has a time and a fix. Fix the worst rule, re-run.
+   tween, fade-only entrances, type under 3:1 contrast with the picture under it (measured:
+   each sampled frame rendered with and without its HTML layers), and flashing that fails
+   WCAG 2.3.1 (> 3 flashes a second in the frame or any quarter: a seizure risk, -30).
+   Each finding has a time and a fix. Fix the worst rule, re-run.
    A score of 100 is the floor, not the goal: then look at frames and judge taste.
 
 ## 2. SDK

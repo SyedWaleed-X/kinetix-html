@@ -382,22 +382,30 @@ TEMPLATE = """<!doctype html>
   const footage = k.shader(`
     uniform float sat;    // 0 = monochrome
     uniform float punch;  // zoom punch on drops
+    uniform float floor_; // 0..1: the lower third falls off while the title is up
     vec4 pixel(vec2 uv) {
       vec4 c = tex(uv);
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * 0.15), punch);
-      return vec4(kx_grade(c.rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat), 1.0);
+      vec3 graded = kx_grade(c.rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat);
+      return vec4(graded * (1.0 - 0.7 * floor_ * smoothstep(0.55, 0.95, uv.y)), 1.0);
     }`);
   // A whip only where the footage moves: in the outgoing shot's own flow direction.
   const whip = k.shader(`
-    uniform float p; uniform float deg; uniform float sat;
+    uniform float p; uniform float deg; uniform float sat; uniform float floor_;
     vec4 pixel(vec2 uv) {
-      vec3 c = kx_whip(uv, p, deg, 0.45).rgb;
-      return vec4(kx_grade(c, vec3(0.0), vec3(1.0), vec3(1.0), sat), 1.0);
+      vec3 c = kx_grade(kx_whip(uv, p, deg, 0.45).rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat);
+      return vec4(c * (1.0 - 0.7 * floor_ * smoothstep(0.55, 0.95, uv.y)), 1.0);
     }`);
   const WHIP = 5; // half a whip, in frames: the cut sits in the middle
   // The contrast plan: no colour until the big drop, then a fast flood that settles.
   const saturation = (f) => (BIG > 0
     ? K.key(f, [[0, 0], [BIG, 0], [BIG + 8, 1.3, 'outExpo'], [BIG + 70, 1.05, 'inOutCubic']]) : 1);
+  // Type contrast without a box: while the title is up, the lower third under it falls off
+  // (lint caught off-white type at 2.3:1 over bright grass in a draft).
+  const TITLE_IN = BIG + 2, TITLE_OUT = Math.min(DRAFT.frames, BIG + 2 + at(3.2));
+  // It follows the title whenever there is one (no drops: the title opens the edit).
+  const floorAt = (f) => K.key(f, [[TITLE_IN - 6, 0], [TITLE_IN + 10, 1, 'outCubic'],
+    [TITLE_OUT - 20, 1], [TITLE_OUT, 0, 'inOutCubic']]);
 
   k.scene('picture', 0, DRAFT.frames, (s) => {
     const f = s.frame;
@@ -417,7 +425,7 @@ TEMPLATE = """<!doctype html>
       const fromFrame = Math.round(clips[from.clip].frameOf(sourceTime(from, f)));
       s.draw(clips[to.clip], {
         time: sourceTime(to, Math.max(f, to.start)), x: 960 + dx, y: 540 + dy, scale,
-        shader: whip, uniforms: { p, deg: to.whip, sat },
+        shader: whip, uniforms: { p, deg: to.whip, sat, floor_: floorAt(f) },
         textures: { from: [clips[from.clip], fromFrame] },
       });
       return;
@@ -428,7 +436,7 @@ TEMPLATE = """<!doctype html>
       ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
     s.draw(clips[cut.clip], {
       ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage,
-      uniforms: { sat, punch: K.pulse(f, DROPS, 20) },
+      uniforms: { sat, punch: K.pulse(f, DROPS, 20), floor_: floorAt(f) },
     });
   });
 
@@ -443,8 +451,7 @@ TEMPLATE = """<!doctype html>
     .from('#title', { fontStretch: '75%', duration: 1.6, ease: 'power3.out' }, 0)
     .to(letters, { y: -70, opacity: 0, duration: 0.45, ease: 'power2.in',
       stagger: { each: 0.025, from: 'edges' } }, 2.4);
-  const titleEnd = Math.min(DRAFT.frames, BIG + 2 + at(3.2));
-  k.scene('title', BIG + 2, titleEnd, (s) => s.draw(title, { y: 860 }));
+  k.scene('title', TITLE_IN, TITLE_OUT, (s) => s.draw(title, { y: 860 }));
 
   // Finish over everything: ink frames on the big drop, one negative frame on the others,
   // warm halation, contrast, vignette, grain.

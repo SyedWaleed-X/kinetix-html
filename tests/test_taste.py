@@ -85,3 +85,50 @@ def test_pulse_tells_music_from_speech() -> None:
     scattered = [37 + i * 11 for i in range(50)]  # onsets ignoring the grid, like speech
     assert taste.pulse(scattered, BEATS, FPS) < taste.PULSE_MIN
     assert taste.pulse(on_grid, BEATS[:2], FPS) == 0.0, "two beats are not a grid"
+
+
+def _flashing(per_second: float, seconds: float = 3.0, low: float = 0.02, high: float = 0.9):
+    period = FPS / per_second  # frames per flash (one dark->bright->dark cycle)
+    return [high if (i % period) < period / 2 else low for i in range(int(seconds * FPS))]
+
+
+def _rows(light: list[float], region: int = 0) -> list[list[float]]:
+    rows = []
+    for value in light:
+        row = [0.3] * 5
+        row[region] = value
+        if region:  # a quarter flashing moves the whole frame by a quarter of its swing
+            row[0] = 0.3 * 0.75 + value * 0.25
+        rows.append(row)
+    return rows
+
+
+def test_strobe_follows_wcag_three_flashes_a_second() -> None:
+    assert rules(taste.strobe(_rows(_flashing(4)), FPS)) == ["strobe"]
+    assert taste.strobe(_rows(_flashing(2)), FPS) == [], "2 flashes a second is allowed"
+    bright = _flashing(5, low=0.85, high=0.98)
+    assert taste.strobe(_rows(bright), FPS) == [], "both states above 0.8: not a flash"
+    flicker = _flashing(6, low=0.40, high=0.46)
+    assert taste.strobe(_rows(flicker), FPS) == [], "a 6 % swing is under the 10 % line"
+    fade = [i / 180 for i in range(180)]
+    assert taste.strobe(_rows(fade), FPS) == [], "a slow fade is one transition"
+
+
+def test_strobe_in_one_quarter_is_caught_and_named() -> None:
+    found = taste.strobe(_rows(_flashing(5), region=4), FPS)
+    assert [f.rule for f in found] == ["strobe"] and "bottom-right" in found[0].message
+
+
+def _sample(frame: int, ratio: float) -> dict[str, float]:
+    return {"frame": frame, "coverage": 0.01, "text": 1.0, "plate": 0.7, "ratio": ratio}
+
+
+def test_low_contrast_type_is_flagged_only_when_it_lasts() -> None:
+    held = [_sample(f, 1.4) for f in range(0, 60, 15)] + [
+        _sample(f, 8.0) for f in range(60, 120, 15)
+    ]
+    found = taste.contrast(held, FPS)
+    assert rules(found) == ["low_contrast"] and "1.4:1" in found[0].message
+    assert "darken the plate" in found[0].fix, "light type on a light plate"
+    fading = [_sample(0, 1.5), *(_sample(f, 9.0) for f in range(15, 120, 15))]
+    assert taste.contrast(fading, FPS) == [], "a quarter second during a fade-in"

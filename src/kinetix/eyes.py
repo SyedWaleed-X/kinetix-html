@@ -62,6 +62,10 @@ class Eyes:
     # dropped. A shot's mean cancels out (a dancer moving left then right reads ~0); the
     # direction of a WINDOW (a whip out of the shot actually used) needs the samples.
     flow: list[tuple[int, float, float]]
+    # Per frame: relative luminance (linear, 0..1) of the whole frame and its four quarters
+    # (top-left, top-right, bottom-left, bottom-right). A quarter is WCAG's "25 % of the
+    # field": the flash-safety check counts flashes in each.
+    luma: list[tuple[float, float, float, float, float]]
 
 
 def gray_frames(video: Path) -> Iterator[Gray]:
@@ -133,8 +137,22 @@ def observe(video: Path, fps: Fraction) -> Eyes:
     dis = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
     motion_values: list[float] = []
     flow: list[tuple[int, float, float]] = []  # (frame, dx, dy) in frame-widths per frame
+    luma: list[tuple[float, float, float, float, float]] = []
+    linear = (np.arange(256, dtype=np.float64) / 255.0) ** 2.2  # display gamma -> light
+    half_w, half_h = GRID_W // 2, GRID_H // 2
     previous: Gray | None = None
     for index, frame in enumerate(gray_frames(video)):
+        light = linear[frame]
+        top, bottom = light[:half_h], light[half_h:]
+        luma.append(
+            (
+                round(float(light.mean()), 4),
+                round(float(top[:, :half_w].mean()), 4),
+                round(float(top[:, half_w:].mean()), 4),
+                round(float(bottom[:, :half_w].mean()), 4),
+                round(float(bottom[:, half_w:].mean()), 4),
+            )
+        )
         if previous is None:
             motion_values.append(0.0)
         else:
@@ -159,4 +177,5 @@ def observe(video: Path, fps: Fraction) -> Eyes:
         shots=_shots(motion, cuts, flow),
         impacts=find_impacts(motion, cuts, fps),
         flow=[(f, round(dx, 5), round(dy, 5)) for f, dx, dy in flow],
+        luma=luma,
     )

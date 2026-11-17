@@ -9,6 +9,7 @@ as tool descriptions. Write them for someone who has never seen the code.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,8 +33,9 @@ from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 from kinetix.roto import Matte
 
-ANALYZER_VERSION = 6  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 7  # bump when eyes/ears output changes: it is part of the cache key
 # 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz). 6: flow samples kept.
+# 7: per-frame luminance (whole frame + quarters) for flash safety.
 # Most items any one list in a response carries. A 20-minute clip has ~3200 beats: listing
 # them all made `analyze` 54K characters of agent context. Responses stay bounded however
 # long the footage is; windows (start/end) give exact detail, the analysis file has all.
@@ -186,6 +188,7 @@ def analyze(
         "impacts": seen.impacts,
         "motion": seen.motion,
         "flow": seen.flow,
+        "luma": seen.luma,
         "audio": asdict(heard) if heard else None,
         "words": [asdict(word) for word in transcript.words] if transcript else None,
         "notes": notes,
@@ -696,12 +699,31 @@ class Lint:
     seconds: float
 
 
+TYPE_SAMPLES = 240  # type-contrast frames measured per lint, spread over the edit
+
+
+def _type_samples(source: Path, made: Export, fps: float) -> list[dict[str, float]]:
+    """Type contrast samples (~4 per second of type on screen), cached by the export's
+    content: an unchanged edit re-lints without opening a browser."""
+    step = max(round(fps / 4), math.ceil(made.frames / TYPE_SAMPLES))
+    key = cache.key_of("type-contrast", media.probe(Path(made.path)).sha256, step)
+    out = cache.entry("lint", key, ".json")
+    if out.is_file():
+        return json.loads(out.read_text(encoding="utf-8"))
+    samples = export_pass.measure_type(source, step, TYPE_SAMPLES)
+    with cache.atomic_output(out) as tmp:
+        tmp.write_text(json.dumps(samples), encoding="utf-8")
+    return samples
+
+
 def lint_edit(edit: str) -> Lint:
     """Judge an edit like a picky editor: exports it (cached: free when nothing changed),
     analyses the MP4 the viewer will get, and flags cuts off the beat grid, drops that land
     mid-shot, runs of equal shot lengths, frozen picture, default UI fonts, one easing for
-    every move and fade-only entrances. Each finding has a time and a fix. Use it on every
-    draft: fix the worst rule, re-run (only changed segments re-render). Score 0-100.
+    every move, fade-only entrances, type below 3:1 contrast with the picture under it,
+    and flashing that fails WCAG 2.3.1 (a seizure risk: costs 30). Each finding has a time
+    and a fix. Use it on every draft: fix the worst rule, re-run (only changed segments
+    re-render). Score 0-100.
     """
     started = time.perf_counter()
     source = project.locate(Path(edit))
@@ -725,9 +747,12 @@ def lint_edit(edit: str) -> Lint:
         )
         beats, drops = [], []
     library = frozenset(f.family for f in vendor.load_manifest().fonts)
-    findings = taste.rhythm(
-        list(full["cuts"]), beats, drops, list(full["motion"]), fps
-    ) + taste.code(source.read_text(encoding="utf-8"), library)
+    findings = (
+        taste.rhythm(list(full["cuts"]), beats, drops, list(full["motion"]), fps)
+        + taste.code(source.read_text(encoding="utf-8"), library)
+        + taste.strobe(full.get("luma") or [], fps)
+        + taste.contrast(_type_samples(source, made, fps), fps)
+    )
     counts: dict[str, int] = {}
     for f in findings:
         counts[f.rule] = counts.get(f.rule, 0) + 1

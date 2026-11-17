@@ -22,6 +22,9 @@ WEIGHTS: dict[str, tuple[int, int]] = {
     "system_font": (10, 10),
     "one_ease": (5, 5),
     "opacity_only": (3, 12),
+    # Safety, not taste: one strobe costs as much as the worst taste rule.
+    "strobe": (30, 30),
+    "low_contrast": (6, 18),
 }
 
 # Families that read as "default UI", never as a design choice (SKILL.md taste bans).
@@ -162,6 +165,120 @@ def rhythm(
                 )
             )
         still = 0
+    return found
+
+
+# WCAG 2.3.1 general flash: a flash is a pair of opposing changes in relative luminance of
+# >= 0.10 where the darker state is below 0.80; more than 3 flashes (6 transitions) in any
+# one second fails. Counted per region the size of WCAG's 25 % of the field (quarters) and
+# for the whole frame.
+FLASH_DELTA = 0.10
+FLASH_DARK = 0.80
+FLASHES_PER_S = 3
+REGIONS = ("frame", "top-left", "top-right", "bottom-left", "bottom-right")
+
+
+def transitions(light: list[float]) -> list[int]:
+    """Frames where luminance has swung >= FLASH_DELTA against its last extreme (hysteresis,
+    so slow drifts and noise never count), with the darker side below FLASH_DARK."""
+    found: list[int] = []
+    if not light:
+        return found
+    high = low = light[0]  # extremes since the last transition
+    trend = 0  # +1 rising, -1 falling, 0 unknown
+    for i, value in enumerate(light):
+        high, low = max(high, value), min(low, value)
+        if trend >= 0 and high - value >= FLASH_DELTA and value < FLASH_DARK:
+            found.append(i)
+            trend, high, low = -1, value, value
+        elif trend <= 0 and value - low >= FLASH_DELTA and low < FLASH_DARK:
+            found.append(i)
+            trend, high, low = 1, value, value
+    return found
+
+
+def _flash_spans(marks: list[int], window: int) -> list[tuple[int, int]]:
+    """[start, end] frames where more than FLASHES_PER_S flashes fall within one window,
+    extended while the flashing continues."""
+    spans: list[tuple[int, int]] = []
+    for i in range(len(marks) - 2 * FLASHES_PER_S):
+        first, last = marks[i], marks[i + 2 * FLASHES_PER_S]
+        if last - first >= window:
+            continue
+        if spans and first <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], last))
+        else:
+            spans.append((first, last))
+    return spans
+
+
+def strobe(luma: list[list[float]], fps: float) -> list[Finding]:
+    """One finding per stretch with more than 3 flashes in a second, naming every region
+    (whole frame, quarters) that flashes in it: a flashing quarter also moves the frame."""
+    window = max(1, round(fps))
+    spans = sorted(
+        (a, b, name)
+        for region, name in enumerate(REGIONS)
+        for a, b in _flash_spans(transitions([row[region] for row in luma]), window)
+    )
+    merged: list[tuple[int, int, list[str]]] = []
+    for a, b, name in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b), [*merged[-1][2], name])
+        else:
+            merged.append((a, b, [name]))
+    return [
+        Finding(
+            "strobe",
+            round(a / fps, 3),
+            f"more than {FLASHES_PER_S} flashes a second for {(b - a) / fps:.1f} s "
+            f"({', '.join(dict.fromkeys(names))}): a seizure risk (WCAG 2.3.1)",
+            "space flashes >= 1/3 s apart, cut their luminance swing below 10 %, "
+            "or shrink them under a quarter of the frame",
+        )
+        for a, b, names in merged
+    ]
+
+
+# Type contrast: WCAG large-text AA. Titles and captions are large text; below 3:1 they
+# melt into the plate.
+MIN_CONTRAST = 3.0
+MIN_COVERAGE = 0.002  # share of sampled pixels that must be type for a frame to count
+MIN_LOW_S = 0.5  # how long type must stay low-contrast to be a finding
+
+
+def contrast(samples: list[dict[str, float]], fps: float) -> list[Finding]:
+    """One finding per stretch of sampled frames whose type sits below MIN_CONTRAST.
+    A sample: {frame, coverage, text, plate, ratio} (luminances 0..1)."""
+    found: list[Finding] = []
+    bad = [s for s in samples if s["coverage"] >= MIN_COVERAGE and s["ratio"] < MIN_CONTRAST]
+    stretch: list[dict[str, float]] = []
+    step = min((b["frame"] - a["frame"] for a, b in pairwise(samples)), default=1)
+    for sample in [*bad, None]:
+        if sample is not None and (not stretch or sample["frame"] - stretch[-1]["frame"] <= step):
+            stretch.append(sample)
+            continue
+        # Half a second at least: a title fading in passes through low contrast on its way.
+        if stretch and stretch[-1]["frame"] - stretch[0]["frame"] + step >= MIN_LOW_S * fps:
+            worst = min(stretch, key=lambda s: s["ratio"])
+            lighter = worst["text"] > worst["plate"]
+            found.append(
+                Finding(
+                    "low_contrast",
+                    round(stretch[0]["frame"] / fps, 3),
+                    f"type at {worst['ratio']:.1f}:1 against the picture under it for "
+                    f"{(stretch[-1]['frame'] - stretch[0]['frame']) / fps + step / fps:.1f} s "
+                    f"(text {worst['text']:.2f} vs plate {worst['plate']:.2f}; large type "
+                    f"needs {MIN_CONTRAST:.0f}:1)",
+                    (
+                        "darken the plate under the type (a graded falloff, not a box)"
+                        if lighter
+                        else "lighten the plate under the type"
+                    )
+                    + " or change the ink; dark ink on bright plates, light ink on dark",
+                )
+            )
+        stretch = [sample] if sample is not None else []
     return found
 
 
