@@ -32,8 +32,8 @@ from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 from kinetix.roto import Matte
 
-ANALYZER_VERSION = 5  # bump when eyes/ears output changes: it is part of the cache key
-# 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz)
+ANALYZER_VERSION = 6  # bump when eyes/ears output changes: it is part of the cache key
+# 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz). 6: flow samples kept.
 # Most items any one list in a response carries. A 20-minute clip has ~3200 beats: listing
 # them all made `analyze` 54K characters of agent context. Responses stay bounded however
 # long the footage is; windows (start/end) give exact detail, the analysis file has all.
@@ -185,6 +185,7 @@ def analyze(
         "shots": [asdict(shot) for shot in seen.shots],
         "impacts": seen.impacts,
         "motion": seen.motion,
+        "flow": seen.flow,
         "audio": asdict(heard) if heard else None,
         "words": [asdict(word) for word in transcript.words] if transcript else None,
         "notes": notes,
@@ -596,6 +597,7 @@ def _footage(summary: ClipSummary) -> director.Footage:
         shots=tuple((int(s["start"]), int(s["end"])) for s in full["shots"]),
         impacts=tuple(int(i) for i in full["impacts"]),
         motion=tuple(float(m) for m in full["motion"]),
+        flow=tuple((int(f), float(dx), float(dy)) for f, dx, dy in full.get("flow", [])),
     )
 
 

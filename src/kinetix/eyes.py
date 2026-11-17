@@ -58,6 +58,10 @@ class Eyes:
     cuts: list[int]  # frame index where each new shot begins (never 0)
     shots: list[Shot]
     impacts: list[int]  # strongest non-cut motion peaks: where a hit lands visually
+    # (frame, dx, dy) optical flow samples at ~8 Hz, frame-widths per frame, cut frames
+    # dropped. A shot's mean cancels out (a dancer moving left then right reads ~0); the
+    # direction of a WINDOW (a whip out of the shot actually used) needs the samples.
+    flow: list[tuple[int, float, float]]
 
 
 def gray_frames(video: Path) -> Iterator[Gray]:
@@ -154,4 +158,5 @@ def observe(video: Path, fps: Fraction) -> Eyes:
         cuts=cuts,
         shots=_shots(motion, cuts, flow),
         impacts=find_impacts(motion, cuts, fps),
+        flow=[(f, round(dx, 5), round(dy, 5)) for f, dx, dy in flow],
     )

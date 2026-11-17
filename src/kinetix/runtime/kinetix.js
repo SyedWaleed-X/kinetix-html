@@ -1116,13 +1116,19 @@ R${fingerprint}.${f}`;
     // slow motion, 3 = fast; ease = how the speed ARRIVES, like K.key). Returns t(f): source
     // seconds elapsed by edit frame f (fractional f fine). Draw with
     // s.draw(clip, { time: from + ramp(s.frame) }). Integrated once with the midpoint rule
-    // into prefix sums, so any frame costs O(1) and footage never jumps when speed changes.
+    // into prefix sums up to the last stop (constant speed after it: closed form), so any
+    // frame costs O(1) and memory is the ramp's length, not the edit's: a 20-minute draft
+    // with a ramp per shot would otherwise hold ~230 MB of sums.
     function ramp(stops) {
       if (!Array.isArray(stops) || !stops.length) throw new Error('k.ramp: expected [[frame, speed, ease?], ...]');
-      const sums = new Float64Array(FRAMES + 2);
-      for (let i = 0; i <= FRAMES; i++) sums[i + 1] = sums[i] + key(i + 0.5, stops) / RATE;
+      const last = Math.max(0, Math.ceil(stops[stops.length - 1][0]));
+      const sums = new Float64Array(last + 2);
+      for (let i = 0; i <= last; i++) sums[i + 1] = sums[i] + key(i + 0.5, stops) / RATE;
+      const tail = stops[stops.length - 1][1] / RATE;
       return (f) => {
-        const i = Math.min(Math.max(Math.floor(f), 0), FRAMES);
+        if (f < 0) return f * stops[0][1] / RATE;
+        if (f > last + 1) return sums[last + 1] + (f - last - 1) * tail;
+        const i = Math.floor(f);
         return sums[i] + (f - i) * key(i + 0.5, stops) / RATE;
       };
     }

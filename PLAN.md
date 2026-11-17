@@ -24,7 +24,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Taste linter: `lint_edit` scores any edit from its export, with fixes | done |
 | Recipes part 1: speed ramps, frame blending, beat phase, transitions | done |
 | Captions: word-timed phrases, runtime helpers, lint aware of speech | done |
-| Agent quality: director v2 (uses the recipes), lint v2 | **next** |
+| Director v2: velocity, motivated whips, drafts lint 100 | done |
+| Agent quality: lint v2 (contrast, faces, strobe), director v3 | **next** |
 | Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
 
@@ -41,8 +42,11 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
       `fvar`, preloaded before frame 0, listed by `new_edit`; examples re-typed.
 - [x] **Director pass** `draft(folder)` (ADR-030): beat-cut draft with pacing sections,
       impacts on drops, mono-to-colour, GSAP title; clips in -> exported MP4 in 10.5 s.
-- [ ] Director v2: shot variety by content (faces, subjects, flow direction for match
-      cuts), speed ramps into drops, more than one look; word-timed captions.
+- [x] **Director v2** (ADR-036): velocity per section (runs hang and accelerate, drops
+      hang 14 frames, ramps into drops) with exact source budgeting, whips only from real
+      window flow in its direction; drafts lint 100 (test asserts it).
+- [ ] Director v3: faces/subjects for title placement, more than one look, captions when
+      a clip's own speech is the audio, match cuts on similar framing.
 - [x] **`lint-edit`** (ADR-031): judges the exported MP4 + edit.html: off-beat cuts, dead
       drops, metronome runs, frozen picture, UI fonts, one easing, fade-only entrances.
       0.3 s warm; found a dead drop in examples/opener (fixed with a punch-in).

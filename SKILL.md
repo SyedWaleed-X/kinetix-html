@@ -37,10 +37,12 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
    impacts (clip frames), tempo, the **beat grid** (`first_beat_s`, `beat_period_s`) and
    **drops in seconds** (comparable across clips). Exact beat frames for a section:
    `analyze <clip> --start a --end b` (lists stop at 400 items; `truncated` says so).
-   Fastest start: `draft` the folder. It writes a beat-cut edit (calm build, runs after
-   drops, breath before them, impacts on drops, mono-to-colour at the big drop, a GSAP
-   title) in < 1 s; export it (~10 s from clips to MP4), look, then rewrite what is
-   generic: the idea, the title, the footage choices, the look. A draft is a floor.
+   Fastest start: `draft` the folder. It writes a beat-cut edit in < 1 s: calm build, runs
+   after drops that hang in slow motion on each cut and accelerate out, a ramp into each
+   drop, breath before them, impacts on drops, whips only where the footage really moves
+   (its own flow direction), mono-to-colour at the big drop, a GSAP title. It lints 100.
+   Export it (~10 s from clips to MP4), look, then rewrite what is generic: the idea, the
+   title, the footage choices, the look. A draft is a floor.
 2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
    Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
 3. Write `edit.html`. `render-frame` the frames that matter; for motion and timing,
@@ -119,6 +121,9 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
 - **Time is a material.** `s.draw(clip, { time: seconds })` shows the source at any time,
   and `frame` may be fractional: between two frames `tex()` blends them, so slow motion
   and ramps never judder (exact for every shader, opacity and blend; free on whole frames).
+  Use it for retimed shots only: a 30 fps clip at 1x in a 60 fps edit lands between frames
+  every other frame, which blends into ghosting (and a source cut into a 1-frame dissolve);
+  at real time draw with `start`/`frame` (whole frames, repeated).
   `const t = k.ramp([[frame, speed, ease?], ...])` is a speed curve (1 = real time, 0.25 =
   4x slow, 3 = fast; ease = how the speed arrives) integrated once: `t(f)` = source seconds
   by edit frame f, O(1). `s.draw(clip, { time: from + t(s.frame) })`.
@@ -126,7 +131,8 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
   incoming clip with the shader, pass the outgoing one as `textures: { from: [clipA,
   frameA] }` (the toolkit declares `from` and fits it by its own aspect). `p` 0..1 across
   the transition, the cut at p = 0.5: put it on the beat. `kx_whip(uv, p, degrees, travel)`
-  (use the outgoing shot's `flow_dir_deg`), `kx_zoomthrough(uv, p, center, depth)`,
+  (`degrees` = where the content travels: pass the outgoing window's `flow_dir_deg`
+  as is; a camera panning right moves content left, 180), `kx_zoomthrough(uv, p, center, depth)`,
   `kx_lumawipe(uv, p, soft, invert)`, `kx_from(uv)` to read the outgoing shot yourself.
   Any extra texture `name` gets its own cover fit as `uniform vec2 nameFit;` if declared.
 - **GLSL toolkit** — call any `kx_*` function in a shader; it is included automatically

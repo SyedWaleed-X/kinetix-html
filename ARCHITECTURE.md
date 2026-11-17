@@ -36,7 +36,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis; spaced top-k |
 | `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
-| `director` | pure planner: music beats/drops + footage motion/impacts -> cut list; writes the draft edit.html |
+| `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips; writes the draft edit.html |
 | `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |
 | `taste` | pure lint rules: rhythm over the export's cuts/beats/drops/motion (only when the audio has a pulse), code habits over edit.html, capped score |
 | `captions` | pure: frame-timed words -> phrases (pauses, sentence ends, balanced lines by exact DP) in seconds |

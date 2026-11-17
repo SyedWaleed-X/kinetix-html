@@ -38,6 +38,7 @@ def _encode(out: Path, spec: str) -> Path:
 
 
 TRANSITIONS = {
+    "whipright": "kx_whip(uv, p, 0.0, 0.45)",
     "whip": "kx_whip(uv, p, 0.0, 0.45)",
     "zoom": "kx_zoomthrough(uv, p, vec2(0.5), 2.0)",
     "luma": "kx_lumawipe(uv, p, 0.1, 0.0)",
@@ -58,6 +59,10 @@ def _cases() -> dict[str, str]:
         # Frame 45 is 15 of 30 frames past the beat at 30: phase 0.5 -> clip frame 15.
         "beat45": "s.draw(clip, { frame: Math.round(K.beat(45, [0, 30, 60, 90]).phase * 30) });",
         "square": "s.draw(sq, { frame: 10 });",
+        "bar": "s.draw(bar, { frame: 5 });",
+        # kx_whip(0 deg): content travels right. At p = 0.25 the outgoing bar is mid-flight.
+        "bar_whip": "s.draw(clip, { frame: 4, shader: fx.whipright, uniforms: { p: 0.25 },"
+        " textures: { from: [bar, 5] } });",
         "square_leaving": "s.draw(clip, { frame: 30, shader: fx.whip, uniforms: { p: 0 },"
         " textures: { from: [sq, 10] } });",
     }
@@ -78,6 +83,11 @@ def board(tmp_path_factory: pytest.TempPathFactory) -> dict[str, npt.NDArray[np.
         f"nullsrc=s=320x180:r={CLIP_FPS}:d={CLIP_FRAMES / CLIP_FPS},geq=lum='16+5*N':cb=128:cr=128",
     )
     _encode(folder / "square.mp4", "testsrc2=size=480x360:rate=30:duration=1")  # 4:3
+    # A white bar at x 140-180 of 320 on black: where content travels is measurable.
+    _encode(
+        folder / "bar.mp4",
+        "color=c=black:s=320x180:r=30:d=1,drawbox=x=140:y=0:w=40:h=180:color=white:t=fill",
+    )
     cases = _cases()
     shaders = ",".join(
         f"{name}: k.shader(`uniform float p; vec4 pixel(vec2 uv) {{ return {call}; }}`)"
@@ -89,7 +99,7 @@ def board(tmp_path_factory: pytest.TempPathFactory) -> dict[str, npt.NDArray[np.
 <script>
   const K = Kinetix;
   const k = K.edit({{ size: [320, 180], fps: 60, frames: {max(len(cases), 120)} }});
-  const clip = k.video('ramp.mp4'), sq = k.video('square.mp4');
+  const clip = k.video('ramp.mp4'), sq = k.video('square.mp4'), bar = k.video('bar.mp4');
   const t = k.ramp([[0, 1], [60, 0.25]]);
   const fx = {{ {shaders} }};
   k.scene('cases', 0, {len(cases)}, (s) => {{ switch (s.frame) {{
@@ -130,7 +140,7 @@ def test_beat_phase_reads_the_beat_list(board: dict) -> None:
     assert abs(level(board, "beat45") - level(board, "f15")) < TOL
 
 
-@pytest.mark.parametrize("name", list(TRANSITIONS))
+@pytest.mark.parametrize("name", ["whip", "zoom", "luma"])
 def test_transitions_start_on_the_outgoing_shot_and_end_on_the_incoming(
     board: dict, name: str
 ) -> None:
@@ -150,3 +160,17 @@ def test_the_outgoing_shot_keeps_its_own_aspect(board: dict) -> None:
     # it does drawn alone (cover fit), not stretched to the incoming clip's shape.
     diff = np.abs(board["square"] - board["square_leaving"]).mean()
     assert diff < 1.0, diff
+
+
+def centroid_x(gray: npt.NDArray[np.float64]) -> float:
+    columns = np.clip(gray.mean(axis=0) - 40, 0, None)
+    return float((columns * np.arange(columns.size)).sum() / columns.sum())
+
+
+def test_whip_degrees_name_where_the_content_travels(board: dict) -> None:
+    # 0 deg = content moves right, so a shot whose flow_dir_deg is 0 whips on in its own
+    # direction (the first version moved it the opposite way).
+    assert centroid_x(board["bar_whip"]) > centroid_x(board["bar"]) + 3, (
+        centroid_x(board["bar"]),
+        centroid_x(board["bar_whip"]),
+    )

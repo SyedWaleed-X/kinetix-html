@@ -77,10 +77,10 @@
   const transition = (call) => k.shader(`uniform float p;
     vec4 pixel(vec2 uv) { return ${call}; }`);
   const CUTS = [
-    { at: D1, half: 7, fx: transition('kx_whip(uv, p, 0.0, 0.5)') },
+    { at: D1, half: 7, fx: transition('kx_whip(uv, p, 180.0, 0.5)') },
     { at: D3, half: 9, fx: transition('kx_zoomthrough(uv, p, vec2(0.52, 0.4), 2.2)') },
     { at: at(5.83), half: 14, fx: transition('kx_lumawipe(uv, p, 0.12, 1.0)') },
-    { at: D4, half: 7, fx: transition('kx_whip(uv, p, 180.0, 0.55)') },
+    { at: D4, half: 7, fx: transition('kx_whip(uv, p, 0.0, 0.55)') },
   ];
 
   // Every frame of picture is one scene: the shot under the playhead, or a transition.

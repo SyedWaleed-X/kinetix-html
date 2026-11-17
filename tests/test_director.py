@@ -59,11 +59,41 @@ def test_footage_matches_the_section_and_drops_hit_on_impacts() -> None:
         assert any(0 <= i - frame <= 3 for i in busy.impacts)
     used: dict[str, list[tuple[float, float]]] = {}
     for cut in plan.cuts:
+        # A ramped shot uses the source its speed curve plays, not its edit length.
+        source = director.consumed_s(cut.speed, round(cut.length_s * director.EDIT_FPS))
         for a, b in used.get(cut.clip, []):
-            assert cut.src_s >= b - 1e-6 or cut.src_s + cut.length_s <= a + 1e-6, "reused range"
-        used.setdefault(cut.clip, []).append((cut.src_s, cut.src_s + cut.length_s))
+            assert cut.src_s >= b - 0.02 or cut.src_s + source <= a + 0.02, "reused range"
+        used.setdefault(cut.clip, []).append((cut.src_s, cut.src_s + source))
     assert abs(sum(c.length_s for c in plan.cuts) - MUSIC.duration_s) < 1e-3
     assert plan.big_drop_s == 10.0, "the second drop is where colour and the title land"
+
+
+def test_speed_curves_hang_on_the_cut_and_the_planner_counts_what_plays() -> None:
+    build = director.speed_stops("build", 120)
+    assert director.consumed_s(build, 120) == pytest.approx(2.0), "real time: 2 s of 2 s"
+    run = director.speed_stops("run", 60)
+    assert director.key(0, run) < 0.5 < 2.0 < director.key(59, run), "hang, then out fast"
+    # Midpoint sum of 0.3 + 1.9 u^3 over the shot: ~0.78 s of source for 1 s of edit.
+    assert 0.7 < director.consumed_s(run, 60) < 0.85
+    drop = director.speed_stops("drop", 72)
+    assert drop[1] == (director.HANG_FRAMES, 0.25, "linear"), "a drop hangs a fixed moment"
+    tiny = director.speed_stops("drop", 2)
+    assert [s[0] for s in tiny] == sorted({s[0] for s in tiny}), "stops stay ordered"
+
+
+def _panning(name: str, dx: float) -> director.Footage:
+    base = _clip(name, 0.05)
+    flow = tuple((i, dx, 0.0) for i in range(0, base.frames, 4))
+    return director.Footage(base.name, base.fps, base.frames, base.shots, (), base.motion, flow)
+
+
+def test_whips_only_where_the_footage_moves_and_follow_its_direction() -> None:
+    still = director.plan([_clip("a.mp4", 0.05), _clip("b.mp4", 0.05)], MUSIC)
+    assert all(c.whip_deg is None for c in still.cuts), "no flow: hard cuts, no decoration"
+    panning = director.plan([_panning("left.mp4", -0.011), _panning("l2.mp4", -0.011)], MUSIC)
+    whips = [c for c in panning.cuts if c.whip_deg is not None]
+    assert whips and all(c.whip_deg == 180.0 for c in whips), "content moving left: 180"
+    assert all(c.section == "run" and not c.on_drop for c in whips), "drops stay hard cuts"
 
 
 @pytest.mark.slow
@@ -82,6 +112,6 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     # grid must read as on the beat after rendering (whips and punches included).
     judged = api.lint_edit(str(Path(made.path).parent))
     assert judged.beats >= taste.MIN_BEATS and judged.cuts >= made.cuts - 2, judged
-    assert "off_beat_cut" not in judged.counts and "system_font" not in judged.counts, judged
+    assert judged.score == 100, judged
     with pytest.raises(KinetixError, match="already exists"):
         api.draft(str(folder))

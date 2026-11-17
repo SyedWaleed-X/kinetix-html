@@ -11,6 +11,11 @@ Pacing follows the craft rules in SKILL.md, as numbers:
   - calm sections get calm footage and runs get motion (motion curve, prefix sums: O(1)
     per candidate window); a cut on a drop starts on a real visual impact when one exists
   - no shot repeats a source range already used; the same clip twice in a row is avoided
+  - time is a material (v2): run shots hang in slow motion on their cut and accelerate out,
+    drop shots hang longer, the shot before a drop ramps up into it; the planner integrates
+    each speed curve exactly as k.ramp does, so the source window it picks is what plays
+  - a whip only where the footage moves: between run shots whose outgoing window has real
+    optical flow, in that flow's direction (SKILL: BAN transitions as decoration)
 """
 
 from __future__ import annotations
@@ -37,6 +42,30 @@ CYCLES: dict[str, tuple[int, ...]] = {
 WANTED_MOTION = {"build": 0.3, "breath": 0.2, "run": 0.8, "drop": 1.0}
 MIN_SHOT_S = 0.25
 FALLBACK_PERIOD_S = 0.5  # 120 BPM when the music has no usable beat grid
+# Flow (frame-widths per frame) a window needs to motivate a whip. Measured: a synthetic pan
+# of 0.013 fw/frame reads 0.0113; a dancer's whole-shot mean 0.0003; this is ~10 % of the
+# frame width per second at 24 fps.
+WHIP_FLOW = 0.004
+WHIP_HALF_FRAMES = 5  # a whip spans 10 edit frames, the cut in the middle
+# Speed stops per shot, [fraction of the shot, speed, ease arriving there]: the velocity
+# grammar of SKILL.md. Averages: run ~0.78x, into-drop ~0.93x. A drop hangs for a fixed
+# HANG_FRAMES, not a fraction: 40 % of a 1.2 s shot held the picture still for half a
+# second and killed the hit (seen in the first v2 draft).
+HANG_FRAMES = 14
+SPEEDS: dict[str, tuple[tuple[float, float, str], ...]] = {
+    "run": ((0.0, 0.3, "linear"), (1.0, 2.2, "inCubic")),
+    "drop": ((0.0, 0.25, "linear"), (1.0, 1.6, "inCubic")),  # + the hang, in speed_stops
+    "into_drop": ((0.0, 0.8, "linear"), (0.5, 0.8, "linear"), (1.0, 2.6, "inExpo")),
+    "build": ((0.0, 1.0, "linear"),),
+    "breath": ((0.0, 0.85, "linear"),),
+}
+# The runtime's eases (kinetix.js `ease`) that SPEEDS uses, mirrored so the planner integrates
+# the same curve the edit plays.
+EASES = {
+    "linear": lambda t: t,
+    "inCubic": lambda t: t**3,
+    "inExpo": lambda t: 0.0 if t <= 0 else 2 ** (10 * t - 10),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +76,7 @@ class Footage:
     shots: tuple[tuple[int, int], ...]  # [start, end) frames
     impacts: tuple[int, ...]
     motion: tuple[float, ...]  # per frame, 0..1
+    flow: tuple[tuple[int, float, float], ...] = ()  # (frame, dx, dy) ~8 Hz, frame-widths
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +95,8 @@ class Cut:
     src_s: float  # source time shown at at_s
     section: str  # build | run | breath
     on_drop: bool
+    speed: tuple[tuple[int, float, str], ...] = ((0, 1.0, "linear"),)  # k.ramp stops, local
+    whip_deg: float | None = None  # whip INTO this shot, content travelling this way
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +160,46 @@ def cut_times(music: Music, length: float) -> list[tuple[float, str]]:
     return starts
 
 
+def key(f: float, stops: tuple[tuple[int, float, str], ...]) -> float:
+    """K.key: the value at frame f; the ease names how a stop is ARRIVED at."""
+    if f <= stops[0][0]:
+        return stops[0][1]
+    for (fa, va, _), (fb, vb, ease) in itertools.pairwise(stops):
+        if f < fb:
+            return va + (vb - va) * EASES[ease]((f - fa) / (fb - fa))
+    return stops[-1][1]
+
+
+def speed_stops(kind: str, frames: int) -> tuple[tuple[int, float, str], ...]:
+    """k.ramp stops for a shot of ``frames`` edit frames."""
+    span = max(frames - 1, 1)
+    stops: list[tuple[int, float, str]] = []
+    for fraction, speed, ease in SPEEDS[kind]:
+        frame = round(fraction * span)
+        if stops and frame <= stops[-1][0]:
+            continue  # a very short shot: the stops collapse onto the first
+        stops.append((frame, speed, ease))
+    if kind == "drop" and len(stops) > 1 and span > 2 * HANG_FRAMES:
+        stops.insert(1, (HANG_FRAMES, stops[0][1], "linear"))
+    return tuple(stops)
+
+
+def consumed_s(stops: tuple[tuple[int, float, str], ...], frames: int) -> float:
+    """Source seconds a shot uses: the midpoint sum k.ramp computes."""
+    return sum(key(i + 0.5, stops) for i in range(frames)) / EDIT_FPS
+
+
+def window_flow(clip: Footage, start: int, end: int) -> tuple[float, float]:
+    """(direction deg, magnitude) of the content's travel in frames [start, end)."""
+    frames = [sample[0] for sample in clip.flow]
+    lo, hi = bisect.bisect_left(frames, start), bisect.bisect_left(frames, end)
+    if hi <= lo:
+        return 0.0, 0.0
+    dx = sum(sample[1] for sample in clip.flow[lo:hi]) / (hi - lo)
+    dy = sum(sample[2] for sample in clip.flow[lo:hi]) / (hi - lo)
+    return round(math.degrees(math.atan2(dy, dx)) % 360, 1), math.hypot(dx, dy)
+
+
 def _normalised_motion(footage: Footage) -> np.ndarray:
     motion = np.asarray(footage.motion, dtype=np.float64)
     if motion.size == 0:
@@ -145,7 +217,7 @@ def _pick(
     want: float,
     on_drop: bool,
     previous: str,
-) -> tuple[str, float]:
+) -> tuple[str, int]:
     """Best (clip, source seconds) for a shot of ``length_s``. Scores every window inside
     a single shot of every clip: motion close to what the section wants, an impact on the
     cut for drops, minus overlap with ranges already used and repeating the last clip."""
@@ -172,12 +244,16 @@ def _pick(
                 score -= 0.03 * len(used[clip.name])  # spread the footage around
                 if end - start < window:
                     score -= 0.5  # too short: the last frame would hold
+                if start + window > s1:
+                    # Runs past the source shot: the clip's own cut lands mid-shot, off the
+                    # beat (the linter caught one in a ramped draft).
+                    score -= 1.0
                 if score > best[0]:
                     best = (score, clip.name, start)
     _, name, start = best
     clip = next(c for c in footage if c.name == name)
     used[name].append((start, start + max(1, math.ceil(length_s * clip.fps))))
-    return name, start / float(clip.fps)
+    return name, start
 
 
 def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
@@ -188,14 +264,32 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
     curves = {c.name: _normalised_motion(c) for c in footage}
     sums = {name: np.concatenate(([0.0], np.cumsum(curve))) for name, curve in curves.items()}
     used: dict[str, list[tuple[int, int]]] = {c.name: [] for c in footage}
+    by_name = {c.name: c for c in footage}
     cuts: list[Cut] = []
     previous = ""
+    outgoing: tuple[float, float] = (0.0, 0.0)  # flow of the previous shot's window
     for i, (at, section) in enumerate(starts):
         end = starts[i + 1][0] if i + 1 < len(starts) else length
         on_drop = any(abs(at - d) < 1e-6 for d in drops)
+        into_drop = any(abs(end - d) < 1e-6 for d in drops)
+        frames = max(1, round((end - at) * EDIT_FPS))
+        kind = "drop" if on_drop else "into_drop" if into_drop else section
+        stops = speed_stops(kind, frames)
+        source_s = consumed_s(stops, frames)
         want = WANTED_MOTION["drop" if on_drop else section]
-        clip, src = _pick(footage, curves, sums, used, end - at, want, on_drop, previous)
-        cuts.append(Cut(round(at, 4), round(end - at, 4), clip, round(src, 4), section, on_drop))
+        clip, start = _pick(footage, curves, sums, used, source_s, want, on_drop, previous)
+        fps = by_name[clip].fps
+        whip = None
+        if i and section == "run" and not on_drop and cuts[-1].section == "run":
+            direction, magnitude = outgoing
+            whip = direction if magnitude >= WHIP_FLOW else None
+        cuts.append(
+            Cut(
+                round(at, 4), round(end - at, 4), clip, round(start / float(fps), 4), section,
+                on_drop, stops, whip,
+            )
+        )  # fmt: skip
+        outgoing = window_flow(by_name[clip], start, start + math.ceil(source_s * fps))
         previous = clip
     big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
     return Plan(round(length, 4), tuple(cuts), tuple(round(d, 4) for d in drops), round(big, 4))
@@ -215,6 +309,8 @@ def render_html(
                 "src": c.src_s,
                 "section": c.section,
                 "drop": c.on_drop,
+                "speed": [list(stop) for stop in c.speed],
+                "whip": c.whip_deg,
             }
             for c in plan.cuts
         ],
@@ -238,9 +334,11 @@ TEMPLATE = """<!doctype html>
 <title>draft</title>
 <!--
   First draft from `kinetix draft`: cuts on the music's beats, every drop a cut, a calm
-  build, fast runs, a breath before later drops; monochrome until the big drop, where
-  colour floods in and the title lands. Everything below is yours to change: the cut list
-  is data (edit seconds, clip, source seconds), the engine is plain Kinetix SDK code.
+  build, fast runs that hang on each cut and accelerate out (speed ramps), a ramp into each
+  drop, a breath before later drops, whips only where the footage really moves; monochrome
+  until the big drop, where colour floods in and the title lands. Everything below is yours
+  to change: the cut list is data (edit seconds, clip, source seconds, speed stops, whip
+  direction), the engine is plain Kinetix SDK code.
   Look at it: kinetix export <this folder>, then inspect-frames out.mp4 around the drops.
 -->
 <style>
@@ -266,34 +364,71 @@ TEMPLATE = """<!doctype html>
   const DROPS = DRAFT.drops.map(at);
   const BIG = at(DRAFT.big);
 
+  // Each shot plays its own speed curve (k.ramp): a run hangs on its cut and accelerates
+  // out, a drop hangs longer, the shot before a drop ramps up into it. `speed` stops are
+  // [frame in the shot, speed, ease]: change them like any keyframes.
+  const CUTS = DRAFT.cuts.map((c) => ({ ...c, start: at(c.at), t: k.ramp(c.speed),
+    realTime: c.speed.length === 1 && c.speed[0][1] === 1 }));
+  const sourceTime = (c, f) => c.src + c.t(f - c.start);
+  const shotAt = (f) => { // binary search: the last shot starting at or before f
+    let lo = 0, hi = CUTS.length;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (CUTS[mid].start <= f) lo = mid; else hi = mid;
+    }
+    return lo;
+  };
+
   const footage = k.shader(`
     uniform float sat;    // 0 = monochrome
-    uniform float whip;   // signed horizontal smear just after a cut in a run
     uniform float punch;  // zoom punch on drops
     vec4 pixel(vec2 uv) {
-      vec4 c = abs(whip) > 0.01 ? kx_dirblur(uv, vec2(whip * 0.14, 0.0)) : tex(uv);
+      vec4 c = tex(uv);
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * 0.15), punch);
       return vec4(kx_grade(c.rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat), 1.0);
     }`);
+  // A whip only where the footage moves: in the outgoing shot's own flow direction.
+  const whip = k.shader(`
+    uniform float p; uniform float deg; uniform float sat;
+    vec4 pixel(vec2 uv) {
+      vec3 c = kx_whip(uv, p, deg, 0.45).rgb;
+      return vec4(kx_grade(c, vec3(0.0), vec3(1.0), vec3(1.0), sat), 1.0);
+    }`);
+  const WHIP = 5; // half a whip, in frames: the cut sits in the middle
   // The contrast plan: no colour until the big drop, then a fast flood that settles.
   const saturation = (f) => (BIG > 0
     ? K.key(f, [[0, 0], [BIG, 0], [BIG + 8, 1.3, 'outExpo'], [BIG + 70, 1.05, 'inOutCubic']]) : 1);
 
-  DRAFT.cuts.forEach((cut, i) => {
-    k.scene(`${i} ${cut.section} ${cut.clip}`, at(cut.at), at(cut.at + cut.len), (s) => {
-      const f = s.globalFrame;
-      const [dx, dy] = K.shake(f, 12 * K.pulse(f, DROPS, 14, 2), 3);
-      const scale = cut.drop ? K.key(s.frame, [[0, 1.14], [10, 1.03, 'outExpo']])
-        : cut.section === 'run' ? 1.03 + 0.05 * s.progress : 1.0 + 0.04 * s.progress;
-      s.draw(clips[cut.clip], {
-        start: Math.round(cut.src * clipFps(cut.clip)), x: 960 + dx, y: 540 + dy, scale,
-        shader: footage,
-        uniforms: {
-          sat: saturation(f),
-          whip: cut.section === 'run' && i ? (i % 2 ? 1 : -1) * K.pulse(s.frame, [0], 6, 2) : 0,
-          punch: K.pulse(f, DROPS, 20),
-        },
+  k.scene('picture', 0, DRAFT.frames, (s) => {
+    const f = s.frame;
+    const i = shotAt(f), cut = CUTS[i];
+    const local = f - cut.start;
+    const [dx, dy] = K.shake(f, 12 * K.pulse(f, DROPS, 14, 2), 3);
+    const progress = local / (cut.len * FPS);
+    const scale = cut.drop ? K.key(local, [[0, 1.14], [10, 1.03, 'outExpo']])
+      : cut.section === 'run' ? 1.03 + 0.05 * progress : 1.0 + 0.04 * progress;
+    const sat = saturation(f);
+    const next = CUTS[i + 1];
+    const whipping = next && next.whip !== null && next.start - f <= WHIP ? [cut, next]
+      : cut.whip !== null && i && local < WHIP ? [CUTS[i - 1], cut] : null;
+    if (whipping) {
+      const [from, to] = whipping;
+      const p = (f - to.start + WHIP) / (2 * WHIP);
+      const fromFrame = Math.round(clips[from.clip].frameOf(sourceTime(from, f)));
+      s.draw(clips[to.clip], {
+        time: sourceTime(to, Math.max(f, to.start)), x: 960 + dx, y: 540 + dy, scale,
+        shader: whip, uniforms: { p, deg: to.whip, sat },
+        textures: { from: [clips[from.clip], fromFrame] },
       });
+      return;
+    }
+    // Real-time shots show whole source frames (a 30 fps clip in a 60 fps edit repeats each
+    // frame); a fractional `time` would blend neighbours: right for a ramp, ghosting at 1x.
+    const timing = cut.realTime
+      ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
+    s.draw(clips[cut.clip], {
+      ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage,
+      uniforms: { sat, punch: K.pulse(f, DROPS, 20) },
     });
   });
 

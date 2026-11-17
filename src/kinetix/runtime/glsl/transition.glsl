@@ -14,10 +14,11 @@ vec4 kx_from(vec2 p) {
   return texture(from, q);
 }
 
-// Whip pan: the camera snaps toward `degrees` (0 = right, 90 = down; use the outgoing
-// shot's flow_dir_deg from analyze for a motivated whip). Content accelerates out, the cut
-// hides in the peak blur, the next shot decelerates in from the other side. `travel` is the
-// distance in frame widths at the cut (0.3-0.6 reads as a whip).
+// Whip pan: the picture flies toward `degrees` (0 = right, 90 = down), the direction the
+// CONTENT travels, so a motivated whip passes the outgoing shot's flow_dir_deg straight
+// from analyze (a camera panning right moves content left: flow 180). The outgoing shot
+// accelerates out, the cut hides in the peak blur, the next shot decelerates in from the
+// side it is travelling from. `travel`: distance in frame widths at the cut (0.3-0.6).
 vec4 kx_whip(vec2 uv, float p, float degrees, float travel) {
   float a = radians(degrees);
   vec2 dir = vec2(cos(a), sin(a)) * vec2(1.0, resolution.x / resolution.y);
@@ -28,8 +29,8 @@ vec4 kx_whip(vec2 uv, float p, float degrees, float travel) {
   vec4 acc = vec4(0.0);
   for (int i = 0; i < 24; i++) {
     float t = ((float(i) + 0.5 + jitter) / 24.0 - 0.5) * blur;
-    acc += p < 0.5 ? kx_from(uv + dir * (travel * out_ + t))
-                   : texc(uv - dir * (travel * in_ - t));
+    acc += p < 0.5 ? kx_from(uv - dir * (travel * out_ + t))
+                   : texc(uv + dir * (travel * in_ - t));
   }
   return acc / 24.0;
 }
