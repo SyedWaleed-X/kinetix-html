@@ -292,6 +292,13 @@
     });
 
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: true });
+    // A software rasteriser (no usable GPU, or KINETIX_BROWSER_ARGS=--disable-gpu): correct
+    // pixels, but every shader runs per pixel on the CPU. Exports say so (see exportSegments).
+    const RENDERER = (() => {
+      const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      return String(gl ? gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : 'none');
+    })();
+    const SOFTWARE_GL = /swiftshader|llvmpipe|software|basic render/i.test(RENDERER);
     if (!gl) throw new Error('WebGL2 is not available');
     const HTML_IN_CANVAS = typeof gl.texElementSubImage2D === 'function' && typeof canvas.requestPaint === 'function';
 
@@ -890,6 +897,18 @@
       prof.draw += real.now() - t;
     }
 
+    // H.264 level (hex, for the avc1 codec string) that fits a size and rate: the smallest
+    // whose frame size and macroblock rate limits hold (H.264 Table A-1). One fixed level 4.2
+    // (1080p60's ceiling) made every 4K export fail as "no H.264 encoder".
+    function avcLevel(width, height, fps) {
+      const frame = Math.ceil(width / 16) * Math.ceil(height / 16);
+      const LEVELS = [[0x28, 8192, 245760], [0x2A, 8704, 522240], [0x32, 22080, 589824],
+        [0x33, 36864, 983040], [0x34, 36864, 2073600], [0x3C, 139264, 4177920],
+        [0x3D, 139264, 8355840], [0x3E, 139264, 16711680]];
+      const level = LEVELS.find(([, maxFrame, maxRate]) => frame <= maxFrame && frame * fps <= maxRate);
+      return (level ? level[0] : 0x3E).toString(16).toUpperCase().padStart(2, '0');
+    }
+
     // ---- host interface (export, planning, inspection) ------------------------------------
     let currentFrame = -1;
     const host = {
@@ -929,12 +948,13 @@ R${fingerprint}.${f}`;
         };
       },
       async exportSegments(jobs, options) {
-        const config = { codec: 'avc1.64002A', width: WIDTH, height: HEIGHT, framerate: RATE, bitrate: options.bitrate };
+        const config = { codec: `avc1.6400${avcLevel(WIDTH, HEIGHT, RATE)}`, width: WIDTH, height: HEIGHT, framerate: RATE, bitrate: options.bitrate };
         let hardwareAcceleration = 'prefer-hardware';
         if (!(await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
           hardwareAcceleration = 'prefer-software';
           if (!(await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
-            throw new Error('this browser has no H.264 WebCodecs encoder');
+            throw new Error(`no H.264 encoder for ${WIDTH}x${HEIGHT} at ${RATE.toFixed(2)} fps (${config.codec}) in this browser: `
+              + 'check with uv run kinetix doctor; a smaller size or frame rate may fit');
           }
         }
         const started = real.now();
@@ -994,6 +1014,11 @@ R${fingerprint}.${f}`;
         if (failure) throw failure;
         while (open < ordered.length) upload(open++);
         await Promise.all(uploads);
+        if (SOFTWARE_GL) {
+          hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
+            + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
+            + 'export at 720p, drop passes nobody sees, or fix the GPU driver (uv run kinetix doctor)');
+        }
         return { hardwareAcceleration, ms: real.now() - started, phases: prof, segmentMs, hints: [...hints] };
       },
       async frameHash() {

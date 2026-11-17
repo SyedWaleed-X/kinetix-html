@@ -73,8 +73,10 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 - [x] **Chaos, part 1** (ADR-038, `bench/chaos_spike.py`, tests/test_chaos.py): phones held
       upright (rotation), VFR on the capture-rate grid, odd sizes, 10-bit HEVC, VP9 WebM,
       3-frame clips, no audio, a half-written proxy (detected, rebuilt), late `k.video`.
-- [ ] Chaos, part 2: killed export resume, offline (no `/lib` fetch), forced libx264 export,
-      sources on a slow network drive, a 4K 60 fps source.
+- [x] **Chaos, part 2** (ADR-039): killed exports resume from finished segments (3 kill
+      timings, 1800/1800 frames); no GPU renders the same picture and says why it is slow;
+      4K60 sources (analysis 2.3x realtime) and 4K60 exports (H.264 level by size: was 4.2).
+- [ ] Chaos, part 3: sources on a slow network drive, missing `/lib` while offline.
 - [ ] Preview == export check (frame hashes of the live player vs export, sampled).
 
 ### P3 — Showcase

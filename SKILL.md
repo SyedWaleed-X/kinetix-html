@@ -203,6 +203,9 @@ encode floor is ~3.5 ms/frame (~270-310 fps); everything above it is your edit's
   `kx_halation`, many full-frame passes). Spend it where it shows; drop passes nobody sees.
 - `dom` = HTML snapshots on frames where markup/animation changed (GSAP letters ~1-2.5 ms).
 - `video` stays < 1 ms when frames are read in order; random jumps cost a decoder reset.
+- A note "rendering on the CPU" means no usable GPU: every shader pass costs CPU time per
+  pixel (simple 1080p edits 17-42 fps, blur/halation-heavy ~1.4 fps): preview at 720p,
+  drop passes nobody sees. 4K exports work (encoder-bound: ~35 fps at 4K60 on NVENC).
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion

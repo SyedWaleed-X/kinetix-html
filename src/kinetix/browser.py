@@ -6,6 +6,7 @@ builds ship the proprietary H.264 encoder that WebCodecs export needs.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -25,6 +26,15 @@ GPU_ARGS = ("--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshad
 # exports at 200 fps instead of 59 (bench/bench_html.py).
 RENDER_ARGS = (*GPU_ARGS, "--disable-frame-rate-limit", "--disable-gpu-vsync")
 SOFTWARE_RENDERERS = ("swiftshader", "llvmpipe", "software", "basic render")
+# Extra Chrome flags, space-separated. The escape hatch for a GPU driver that crashes Chrome
+# (KINETIX_BROWSER_ARGS=--disable-gpu renders on SwiftShader) and how the no-GPU path is
+# tested on a machine that has one.
+ENV_BROWSER_ARGS = "KINETIX_BROWSER_ARGS"
+
+
+def render_args() -> list[str]:
+    return [*RENDER_ARGS, *os.environ.get(ENV_BROWSER_ARGS, "").split()]
+
 
 _PROBE_HTML = b"<!doctype html><meta charset=utf-8><title>kinetix probe</title><canvas></canvas>"
 _PROBE_JS = """
@@ -139,7 +149,7 @@ def launch(pw: Playwright) -> tuple[Browser, str]:
     for channel in CHANNELS:
         label = channel or "chromium"
         try:
-            return pw.chromium.launch(channel=channel, headless=True, args=list(RENDER_ARGS)), label
+            return pw.chromium.launch(channel=channel, headless=True, args=render_args()), label
         except PlaywrightError as exc:
             failures.append(f"{label}: {str(exc).splitlines()[0]}")
     raise KinetixError(

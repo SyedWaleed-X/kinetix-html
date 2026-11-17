@@ -52,6 +52,9 @@ Examples: `examples/opener` (GSAP/CSS titles behind a rotoscoped subject), `exam
 whip / zoom-through / luma-wipe transitions), `examples/captions` (word-timed kinetic
 captions; the picture reacts to the words).
 
+No usable GPU, or a driver that crashes Chrome? `KINETIX_BROWSER_ARGS=--disable-gpu` renders
+on the CPU (same picture; exports say how slow and what to cut).
+
 ## Optional AI tiers
 
 ```bash

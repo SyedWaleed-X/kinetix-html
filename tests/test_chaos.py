@@ -128,3 +128,45 @@ def test_declaring_a_clip_inside_a_scene_says_how_to_fix_it(tmp_path: Path) -> N
     )
     with pytest.raises(KinetixError, match=r"k\.video\('clip\.mp4'\) was called after the edit"):
         api.render_frame(str(folder), 0)
+
+
+def test_without_a_gpu_the_edit_is_the_same_and_the_export_says_why_it_is_slow(
+    tmp_path: Path, cold: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "cpu"
+    folder.mkdir()
+    (folder / "edit.html").write_text(
+        '<!doctype html><meta charset="utf-8"><script src="/kinetix.js"></script><script>'
+        "const k = Kinetix.edit({ size: [320, 180], fps: 30, frames: 30 });"
+        # Smooth on purpose: grain is a float hash and differs by a level or two between
+        # GPU and SwiftShader rounding (measured 1.85 mean), which nobody could see.
+        "const fx = k.shader(`vec4 pixel(vec2 uv) {"
+        " return vec4(kx_grade(vec3(uv, 0.4), vec3(0.02), vec3(1.1), vec3(1.0), 0.8), 1.0); }`);"
+        "k.scene('a', 0, 30, (s) => s.fill(fx));</script>",
+        encoding="utf-8",
+    )
+    on_gpu = gray(Path(api.render_frame(str(folder), 12).path))
+    monkeypatch.setenv("KINETIX_BROWSER_ARGS", "--disable-gpu")
+    on_cpu = gray(Path(api.render_frame(str(folder), 12).path))
+    assert np.abs(on_gpu - on_cpu).mean() < 1.0, "same picture on SwiftShader"
+    made = api.export(str(folder), bitrate_mbps=2.0)
+    assert made.frames == 30
+    assert any("rendering on the CPU" in note for note in made.notes), made.notes
+
+
+def test_a_4k60_edit_exports(tmp_path: Path) -> None:
+    # The encoder was always asked for H.264 level 4.2 (1080p60's ceiling): every 4K export
+    # failed as "no H.264 encoder". The level now follows the edit's size and rate.
+    folder = tmp_path / "uhd"
+    folder.mkdir()
+    (folder / "edit.html").write_text(
+        '<!doctype html><meta charset="utf-8"><script src="/kinetix.js"></script><script>'
+        "const k = Kinetix.edit({ size: [3840, 2160], fps: 60, frames: 30 });"
+        "const fx = k.shader(`vec4 pixel(vec2 uv) { return vec4(uv, 0.5, 1.0); }`);"
+        "k.scene('a', 0, 30, (s) => s.fill(fx));</script>",
+        encoding="utf-8",
+    )
+    made = api.export(str(folder), bitrate_mbps=20.0)
+    info = media.probe(Path(made.path))
+    assert info.video is not None
+    assert (info.video.width, info.video.height, info.video.frames) == (3840, 2160, 30)
