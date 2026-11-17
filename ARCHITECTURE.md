@@ -26,7 +26,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, new_edit, render_frame, export |
+| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame, export |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
@@ -36,6 +36,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis; spaced top-k |
 | `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
+| `director` | pure planner: music beats/drops + footage motion/impacts -> cut list; writes the draft edit.html |
 | `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
 | `serve`, `browser` | loopback server (routes, mounts, handlers, PUT sink, Range); Chrome launch/probe |
 | `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |

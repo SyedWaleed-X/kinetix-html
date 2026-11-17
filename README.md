@@ -31,6 +31,7 @@ uv run kinetix setup-vendor  # pinned web libraries (GSAP, three.js, Lottie, ani
 
 ```bash
 uv run kinetix ingest clips/                       # every clip analysed + contact sheets
+uv run kinetix draft clips/                        # first-draft edit cut to the music (< 1 s)
 uv run kinetix analyze clip.mp4 --start 0 --end 900 --json   # exact beats/shots for a section
 uv run kinetix inspect-frames clip.mp4 "40-60:4,90"          # look at frames as one grid
 uv run kinetix new-edit my-edit                    # scaffold edit.html

@@ -1,7 +1,7 @@
-# HANDOFF (Last Updated: 2026-11-17 10:20)
+# HANDOFF (Last Updated: 2026-11-17 12:40)
 
-- **Phase / Milestone:** M0-M4 + long footage + runtime owns time done. PLAN P1 started:
-  type library done (ADR-028); next P1 items: director pass, `lint-edit`, recipes.
+- **Phase / Milestone:** M0-M4, long footage, time ownership, type library, speed-of-light
+  profiling done. P1: director pass done (ADR-030); next: `lint-edit`, recipes, director v2.
 - **Active Goal:** Agent drops clips in a folder -> `ingest` -> writes edit.html in the web
   code it already knows -> looks at frames -> exports fast. The editor must never be the
   creativity bottleneck (AGENTS.md rule).
@@ -14,19 +14,18 @@
   `bench/mcp_call.py <tool> '<json>'` (restart the server after code changes).
 
 - **Last Verified Command & Result:**
-  - Full gate: ruff/ty clean, **124 passed** (~90 s).
-  - `bench/bench_encode.py` (fresh pages, repeated): 1080p encode floor 270-310 fps;
-    opener 145-157 (GPU-bound on its shaders), motion spike 88 -> ~170 fps with its canvas
-    as a k.canvas layer (dom 10.5 -> 3.6 ms/frame).
-  - `kinetix export bench/media/motion --json`: `ms_per_frame` + a `notes` entry naming the
-    canvas-in-HTML layer and the fix; notes persist on a cached re-export.
-  - Rejected on numbers: concurrent per-frame video decode, getError-on-resize only.
+  - Full gate: ruff/ty clean, **128 passed** (new test_director.py: beats, drops, varied
+    lengths, sections, impacts on drops, no reused ranges, folder -> exportable edit).
+  - Via MCP: `draft examples/montage/clips` 0.8 s (13 cuts), `export` 187 fps; clips in ->
+    exported MP4 **10.5 s**. Frames looked at: mono build, ink on the big drop, colour flood,
+    GSAP "MONTAGE" title lower third, whip runs.
+  - Every export returns `ms_per_frame` + `notes` (ADR-029); 1080p encode floor 270-310 fps.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/runtime/kinetix.js` — phase timers, segment times, hints
-  - `src/kinetix/export.py` — RenderPhases, ms_per_frame, notes persisted
-  - `bench/bench_encode.py` — encode floor / phase spike
-  - `tests/test_edit.py`, `tests/test_motion.py` — phases + canvas note asserted
-  - docs: ADR-029, SKILL speed section, AGENTS budgets/loop, ARCHITECTURE
+  - `src/kinetix/director.py` — pure planner + draft HTML
+  - `src/kinetix/api.py`, `capabilities.py` — `draft` capability (CLI + MCP)
+  - `src/kinetix/mcp_server.py` — instructions point at draft
+  - `tests/test_director.py` — pacing rules as numbers
+  - docs: ADR-030, SKILL loop, AGENTS, ARCHITECTURE, PLAN, README
 - **Locked Invariants / Gotchas Discovered:**
   - kinetix.js must load BEFORE any library (it installs the clock); GSAP's root keeps its
     children (`autoRemoveChildren = false`) or a plan-then-render export cannot rewind.
@@ -39,12 +38,12 @@
   - Taste: dark ink on bright plates; rotoscope from the title's first frame; use the type
     library (never system display fonts); keep words out from behind the subject.
 
-- **Exact Next 1–3 Steps:** (PLAN.md P1, in order)
-  1. Director pass `draft(folder)`: ingest -> first-draft edit.html (beat-cut list as data,
-     hits on drops, title slots with library type, a look); measure clips-in -> first
-     watchable export; dogfood via MCP on examples/montage/clips; look at frames.
-  2. `lint-edit` taste linter (off-beat cuts, type contrast vs plate, faces, easing, fonts).
-  3. Recipes as code: transitions, kinetic captions from words, speed ramps, `K.beat`.
+- **Exact Next 1–3 Steps:** (PLAN.md P1)
+  1. `lint-edit` taste linter as a capability: off-beat cuts, equal shot runs, opacity-only
+     entrances, uniform easing, type contrast vs plate, type over faces; score drafts with it.
+  2. Recipes as code: transitions (whip, match cut on flow, luma wipe), word-timed captions,
+     speed ramps, `K.beat(f)`; use them in director v2.
+  3. Director v2: content-aware (faces/subjects for title placement, flow for match cuts).
 - **Open questions for the user:** none blocking.
 
 - **Read On Demand:** `ARCHITECTURE.md` | `PLAN.md` | `DECISIONS.md` | `SKILL.md`

@@ -22,8 +22,10 @@ INSTRUCTIONS = (
     "every clip's shots, impacts, tempo, beat grid and drops plus a contact sheet PNG to look "
     "at. For exact beats/shots in a section use `analyze` with start/end (frame indices; "
     "long footage is analysed section by section). Look with `inspect_frames` before cutting. "
-    "Then `new_edit`, write edit.html (HTML/CSS/JS/GLSL; SKILL.md in the project root is the "
-    "SDK and the craft rules), check your own frames with `render_frame`, and `export` "
+    "Fastest start: `draft` the folder (a beat-cut first draft in under a second), export "
+    "it, look, and rewrite what is generic. Or `new_edit` and write edit.html "
+    "(HTML/CSS/JS/GLSL; SKILL.md in the project root is the SDK and the craft rules), "
+    "check your own frames with `render_frame`, and `export` "
     "(only changed segments re-render). `rotoscope` and `depth` are cached AI passes for "
     "type behind a subject, focus pulls and depth fog. Everything is cached by content hash."
 )

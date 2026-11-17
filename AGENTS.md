@@ -48,6 +48,8 @@ agent experience (AX), without breaking anything.
 7. **Look at frames** (`inspect-frames`, `render-frame`) and judge taste like an editor.
 8. Gate green -> docs/ADR -> `HANDOFF.md` -> commit with the attribution trailer.
 
+all can always be better, faster.
+
 ## Engineering principles (each one paid for by a measured bug or win)
 - **Never do work twice.** Decode once (the proxy pass also writes the motion thumb: eyes
   112 s -> 4 s), hash once (sha256 memo), cache every derived asset by content, skip the
@@ -83,7 +85,7 @@ agent experience (AX), without breaking anything.
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
-  `rotoscope`, `depth`, `new_edit`, `render_frame`, `export`) is ONE pure typed function in
+  `rotoscope`, `depth`, `draft`, `new_edit`, `render_frame`, `export`) is ONE pure typed function in
   `kinetix.api`, registered once in `kinetix.capabilities`, which generates the CLI command
   (`--json` = stable output) and the MCP tool. Never hand-write a CLI-only or MCP-only feature.
 - Primitives in, frozen dataclass out, no printing, idempotent via the cache. Errors are
@@ -160,3 +162,4 @@ agent experience (AX), without breaking anything.
 At the end of **every** turn/task, overwrite `HANDOFF.md` in place using its fixed schema
 (hard cap 80 lines, no history, no appending) so a brand-new or compacted session resumes
 with zero guesswork. Update `PLAN.md` when a roadmap item's state changes.
+all can always be better, faster.

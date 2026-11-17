@@ -13,6 +13,7 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 | Step | CLI (`--json` for machine output) | MCP tool |
 |---|---|---|
 | **See all footage at once** | `kinetix ingest <folder>` | `ingest` |
+| **First draft from the clips** | `kinetix draft <folder> [--title T] [--seconds S]` | `draft` |
 | Inspect / analyze one clip | `kinetix probe <clip>`, `kinetix analyze <clip> [--words]` | `probe`, `analyze` |
 | Look at frames (grid, any video) | `kinetix inspect-frames <clip> "40-60:4,90"` | `inspect_frames` |
 | Start an edit | `kinetix new-edit <folder>` | `new_edit` |
@@ -27,6 +28,10 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
    impacts (clip frames), tempo, the **beat grid** (`first_beat_s`, `beat_period_s`) and
    **drops in seconds** (comparable across clips). Exact beat frames for a section:
    `analyze <clip> --start a --end b` (lists stop at 400 items; `truncated` says so).
+   Fastest start: `draft` the folder. It writes a beat-cut edit (calm build, runs after
+   drops, breath before them, impacts on drops, mono-to-colour at the big drop, a GSAP
+   title) in < 1 s; export it (~10 s from clips to MP4), look, then rewrite what is
+   generic: the idea, the title, the footage choices, the look. A draft is a floor.
 2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
    Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
 3. Write `edit.html`. `render-frame` the frames that matter; for motion and timing,

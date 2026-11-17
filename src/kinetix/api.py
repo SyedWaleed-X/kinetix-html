@@ -9,6 +9,7 @@ as tool descriptions. Write them for someone who has never seen the code.
 from __future__ import annotations
 
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
@@ -18,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from kinetix import cache, depth, ears, eyes, media, project, roto, sheet, vendor
+from kinetix import cache, depth, director, ears, eyes, media, project, roto, sheet, vendor
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
 from kinetix.depth import Depth
@@ -565,3 +566,110 @@ def _copied(path: str, out: str) -> str:
     with cache.atomic_output(target) as tmp:
         tmp.write_bytes(Path(path).read_bytes())
     return str(target.resolve())
+
+
+@dataclass(frozen=True, slots=True)
+class Draft:
+    path: str  # the generated edit.html (refuses to overwrite an existing one)
+    duration_s: float
+    music: str  # the audio bed, relative to the ingested folder
+    drops_s: list[float]
+    big_drop_s: float  # colour floods in and the title lands (0 = no drops found)
+    cuts: int
+    cut_list: list[str]  # "edit_s section clip @src_s (len)", first 60 shots
+    export: str  # the command that renders it
+    seconds: float
+    notes: list[str]
+
+
+GENERIC_FOLDER_NAMES = frozenset({"clips", "footage", "media", "video", "videos", "src", "input"})
+
+
+def _footage(summary: ClipSummary) -> director.Footage:
+    full = json.loads(Path(summary.analysis).read_text(encoding="utf-8"))
+    return director.Footage(
+        name=summary.name,
+        fps=Fraction(int(full["fps"][0]), int(full["fps"][1])),
+        frames=int(full["frames"]),
+        shots=tuple((int(s["start"]), int(s["end"])) for s in full["shots"]),
+        impacts=tuple(int(i) for i in full["impacts"]),
+        motion=tuple(float(m) for m in full["motion"]),
+    )
+
+
+def _music(clips: list[ClipSummary]) -> director.Music | None:
+    """The beat source: a music file if there is one, else the video with the most beats."""
+    for clip in clips:
+        if clip.kind == "audio" and clip.analysis and clip.beat_count:
+            full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+            beats, drops = tuple(full["beats_s"]), tuple(full["drops_s"])
+            return director.Music(clip.name, clip.duration_s, beats, drops)
+    videos = sorted(
+        (c for c in clips if c.kind == "video" and c.beat_count), key=lambda c: -c.beat_count
+    )
+    if not videos:
+        return None
+    clip = videos[0]
+    full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+    rate = float(Fraction(int(full["fps"][0]), int(full["fps"][1])))
+    audio = full["audio"]
+    beats = tuple(b / rate for b in audio["beat_frames"])
+    drops = tuple(d / rate for d in audio["drop_frames"])
+    return director.Music(clip.name, clip.duration_s, beats, drops)
+
+
+def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> Draft:
+    """Clips in, first-draft edit out. Ingests the folder (cached), cuts the footage to the
+    music: cuts on beats, every drop a cut, a calm build, fast runs, a breath before later
+    drops, calm footage for calm sections and motion for runs, a real impact on each drop,
+    monochrome until the big drop where colour floods in and the title lands. Writes a
+    readable edit.html (cut list as data + plain SDK code) to `out` (default: a sibling
+    folder named <folder>-draft). Then export it, LOOK at the frames, and make it yours.
+    seconds: cap the length (0 = the whole music). title: default from the folder name.
+    """
+    started = time.perf_counter()
+    root = Path(folder).resolve()
+    ingested = ingest(str(root))
+    videos = [c for c in ingested.clips if c.kind == "video"]
+    if not videos:
+        raise KinetixError(f"no video clips in {folder}", fix="add video files to the folder")
+    music = _music(ingested.clips)
+    notes = list(ingested.notes)
+    if music is None:
+        notes.append("no beats found (no music, or audio tier missing): cut on a 120 BPM grid")
+        longest = max(videos, key=lambda c: c.duration_s)
+        music = director.Music(longest.name, longest.duration_s, (), ())
+    target = Path(out) if out else root.parent / f"{root.name}-draft"
+    page = project.locate(target) if target.suffix == ".html" else target / project.EDIT_FILE
+    if page.exists():
+        raise KinetixError(f"{page} already exists", fix="pass out= a new folder, or delete it")
+    footage = [_footage(c) for c in videos]
+    made = director.plan(footage, music, seconds)
+    edit_dir = page.parent
+
+    def rel(name: str) -> str:
+        return Path(os.path.relpath(root / name, edit_dir)).as_posix()
+
+    named = root.name if root.name.lower() not in GENERIC_FOLDER_NAMES else root.parent.name
+    clips = {f.name: (rel(f.name), f.fps) for f in footage}
+    html_text = director.render_html(made, clips, rel(music.name), title or named)
+    notes += vendor.ensure_assets()  # the draft loads GSAP and library type
+    edit_dir.mkdir(parents=True, exist_ok=True)
+    page.write_text(html_text, encoding="utf-8")
+    listed = [
+        f"{c.at_s:7.2f}s {c.section:6s} {c.clip} @{c.src_s:.2f}s ({c.length_s:.2f}s)"
+        + (" DROP" if c.on_drop else "")
+        for c in made.cuts[:60]
+    ]
+    return Draft(
+        path=str(page.resolve()),
+        duration_s=made.duration_s,
+        music=music.name,
+        drops_s=list(made.drops_s),
+        big_drop_s=made.big_drop_s,
+        cuts=len(made.cuts),
+        cut_list=listed,
+        export=f'uv run kinetix export "{edit_dir.resolve().as_posix()}"',
+        seconds=round(time.perf_counter() - started, 3),
+        notes=notes,
+    )
