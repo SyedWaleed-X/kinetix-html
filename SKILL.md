@@ -20,8 +20,11 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
 Machine time for a 5-minute edit is ~3-5 min; what is slow is calling tools one at a time
 and rewriting files. Today:
 1. `draft` the folder first (< 2 s, lints 100): you refine a working edit, never a blank page.
-2. Change the draft's data, not its engine: its cut list (`DRAFT` JSON at the top of
-   edit.html: times, clips, speed stops, whips) is what to edit; one small Edit per idea.
+2. Change the draft's data, not its engine: `timeline.json` holds the cuts (edit seconds,
+   clip, source seconds, speed stops, whip), drops, title and look values. Change it with
+   `patch` ops (`[{"op":"replace","path":"/cuts/4/speed/0/1","value":0.3}]`, ~10 ms,
+   `undo` walks back), not by rewriting files. Unsure between values? `variants` shows 2-4
+   of them side by side in one sheet; patch the winner.
 3. Loop on `review`: ONE call exports (changed segments only), lints, and returns a sheet
    of the moments that matter (findings framed red, drops, cuts, type in/out) and a map of
    the whole edit; `changed_s` proves your last fix re-rendered where you meant. Read both
@@ -29,8 +32,9 @@ and rewriting files. Today:
 4. While writing, before an export: `render_frames` (many frames in one grid, ~70 ms each)
    beats `render_frame` (a page load per frame). `inspect_frames` still reads any video.
 5. Batch your fixes per review: one review per idea, not per line.
-Coming in Phase A (PLAN.md): `patch` (JSON ops on timeline.json, shared with the Studio)
-and `variants` (alternatives side by side). Use them when present.
+Your own edits can use the same loop: keep tweakable values in a JSON file and load it
+with `<script src="/__kinetix/json?src=timeline.json&as=TIMELINE"></script>` (the data
+exists before `K.edit`, so it can size the edit).
 
 ## 1. The loop
 | Step | CLI (`--json` for machine output) | MCP tool |
@@ -45,6 +49,8 @@ and `variants` (alternatives side by side). Use them when present.
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
 | Look at YOUR frames (no export) | `kinetix render-frames <folder> "0-300:30"` | `render_frames` |
 | **Judge + look in one call** | `kinetix review <folder> [--start a --end b]` | `review` |
+| Change edit data (JSON Patch) / undo | `kinetix patch <folder> '<ops>'`, `kinetix undo <folder>` | `patch`, `undo` |
+| Compare 2-4 values side by side | `kinetix variants <folder> /look/grain "[0,0.05]" "120,300"` | `variants` |
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | **Judge it like an editor** (score + fixes) | `kinetix lint-edit <folder>` | `lint_edit` |
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |

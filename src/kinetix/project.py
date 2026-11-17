@@ -20,6 +20,7 @@ from kinetix import cache, media, vendor
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import LocalServer, Route, serve
+from kinetix.timeline import HIDDEN
 
 RUNTIME_JS = Path(__file__).parent / "runtime" / "kinetix.js"
 GLSL_DIR = Path(__file__).parent / "runtime" / "glsl"
@@ -113,6 +114,9 @@ def fingerprint(edit: Path, *, exclude: Path | None = None) -> str:
     for file in sorted(p for p in root.rglob("*") if p.is_file()):
         if exclude is not None and file.resolve() == exclude.resolve():
             continue
+        # .kinetix* (edit history, variant pages) never changes what edit.html draws.
+        if file.relative_to(root).parts[0].startswith(HIDDEN):
+            continue
         stat = file.stat()
         digest.update(
             f"{file.relative_to(root).as_posix()}|{stat.st_size}|{stat.st_mtime_ns}\n".encode()
@@ -184,6 +188,9 @@ def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
     def original(query: dict[str, str]) -> Path:
         return _source(edit, query)
 
+    def data_script(query: dict[str, str]) -> Route:
+        return json_script(edit, query.get("src", ""), query.get("as", ""))
+
     runtime: Route = (runtime_source(), "text/javascript; charset=utf-8")
     with serve(
         root=edit.parent,
@@ -194,10 +201,37 @@ def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
             "lib": vendor.libs_dir(),
             "fonts": vendor.fonts_dir(),
         },
-        handlers={"/__kinetix/asset": asset, "/__kinetix/media": original},
+        handlers={
+            "/__kinetix/asset": asset,
+            "/__kinetix/media": original,
+            "/__kinetix/json": data_script,
+        },
         sink=sink,
     ) as server:
         yield server
+
+
+_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*$")
+
+
+def json_script(edit: Path, src: str, name: str) -> Route:
+    """A JSON file of the edit as a classic script: `window[name] = <json>;`. Loaded with
+    `<script src="/__kinetix/json?src=timeline.json&as=TIMELINE">`, the data exists before
+    the next script runs, so it can size the edit (`K.edit({frames: TIMELINE.frames})`);
+    `k.data` only resolves before frame 0. Re-read on every load: patches show at once."""
+    if not _IDENTIFIER.match(name):
+        raise KinetixError(f"as={name!r} is not a JS identifier", fix="e.g. as=TIMELINE")
+    file = (edit.parent / src).resolve()
+    if not src or edit.parent.resolve() not in file.parents or not file.is_file():
+        raise KinetixError(f"data file not found: {src!r}", fix="a path relative to edit.html")
+    text = file.read_bytes().decode("utf-8")
+    try:
+        json.loads(text)
+    except json.JSONDecodeError as exc:
+        fix = f'uv run kinetix undo "{edit.parent}"'
+        raise KinetixError(f"{src} is not valid JSON: {exc}", fix=fix) from exc
+    body = f"window.{name} = {text};\n"  # an external script: no "</script>" hazard
+    return body.encode("utf-8"), "text/javascript; charset=utf-8"
 
 
 def page_url(server: LocalServer, edit: Path) -> str:

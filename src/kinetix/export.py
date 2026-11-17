@@ -27,6 +27,7 @@ from kinetix.media import FFMPEG_FIX
 from kinetix.proc import feed, require, run
 
 if TYPE_CHECKING:  # playwright costs ~0.3 s to import: only pay for it when a page opens
+    import numpy as np
     from playwright.sync_api import Page
 
 # Measured (bench/bench_reedit.py, wolf edit, one keyframe changed): 1 s segments re-export
@@ -445,40 +446,64 @@ def measure_type(
     return found
 
 
+def _snap(page: Page, chosen: list[int], width: int) -> np.ndarray:
+    """``chosen`` frames rendered in the page (runtime `snapshots`), scaled to ``width``.
+    (n, h, w, 3) BGR in the order given; rendered ascending (rAF state only runs forward)."""
+    import base64
+
+    import cv2
+    import numpy as np
+
+    order = sorted(set(chosen))
+    shots = _page_call(
+        page,
+        "job => window.__kinetix.snapshots(job.frames, job.width)",
+        {"frames": order, "width": width},
+    )
+    images: dict[int, np.ndarray] = {}
+    for f, text in zip(order, shots, strict=True):
+        image = cv2.imdecode(np.frombuffer(base64.b64decode(text), np.uint8), 1)
+        if image is None:
+            raise KinetixError(f"the page returned an unreadable image for frame {f}")
+        images[f] = np.asarray(image)
+    return np.stack([images[f] for f in chosen])
+
+
 def render_sheet(edit: Path, spec: str, columns: int) -> tuple[Path, list[int]]:
     """Render the frames ``spec`` names from one loaded page into a labelled grid
     (`sheet.build`), cached by the project's files. Returns (png path, frames)."""
     active = session.ACTIVE
     if active is not None and not active.on_thread():
         return active.run(render_sheet, edit, spec, columns)
-    import base64
-
-    import cv2
-    import numpy as np
-
     from kinetix import sheet
 
     key = cache.key_of("render-sheet", project.fingerprint(edit), project.runtime_hash())
     with opened(edit) as (page, _, info):
         chosen = sheet.parse_frames(spec, info["frames"])
         rate = info["fps"][0] / info["fps"][1]
-        # Ascending: an edit's rAF state only runs forward (ADR-041).
-        order = sorted(set(chosen))
-
-        def tiles() -> np.ndarray:
-            shots = _page_call(
-                page,
-                "job => window.__kinetix.snapshots(job.frames, job.width)",
-                {"frames": order, "width": sheet.TILE_WIDTH},
-            )
-            images: dict[int, np.ndarray] = {}
-            for f, text in zip(order, shots, strict=True):
-                image = cv2.imdecode(np.frombuffer(base64.b64decode(text), np.uint8), 1)
-                if image is None:
-                    raise KinetixError(f"the page returned an unreadable image for frame {f}")
-                images[f] = np.asarray(image)
-            return np.stack([images[f] for f in chosen])
-
         labels = [f"{f}  {f / rate:.2f}s" for f in chosen]
-        path = sheet.build(key, chosen, labels, tiles, columns=columns)
+        path = sheet.build(
+            key, chosen, labels, lambda: _snap(page, chosen, sheet.TILE_WIDTH), columns=columns
+        )
     return path, chosen
+
+
+def render_rows(pages: list[Path], spec: str, width: int) -> tuple[np.ndarray, list[int], float]:
+    """The same frames of several pages of one edit (variants): one page load each.
+    Returns (tiles row by row, frames, fps)."""
+    active = session.ACTIVE
+    if active is not None and not active.on_thread():
+        return active.run(render_rows, pages, spec, width)
+    import numpy as np
+
+    from kinetix import sheet
+
+    rows: list[np.ndarray] = []
+    chosen: list[int] = []
+    rate = 0.0
+    for page_file in pages:
+        with opened(page_file) as (page, _, info):
+            chosen = sheet.parse_frames(spec, info["frames"])
+            rate = info["fps"][0] / info["fps"][1]
+            rows.append(_snap(page, chosen, width))
+    return np.concatenate(rows), chosen, rate

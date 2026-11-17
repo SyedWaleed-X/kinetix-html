@@ -26,17 +26,18 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame(s), export, lint_edit, review, captions, faces |
+| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame(s), export, lint_edit, review, patch, undo, variants, captions, faces |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
-| `project` | hosts an edit folder: `/kinetix.js` (+ GLSL library + font declarations), proxies on request, `/lib`, `/fonts`, media |
+| `project` | hosts an edit folder: `/kinetix.js` (+ GLSL library + font declarations), proxies on request, `/lib`, `/fonts`, media, `/__kinetix/json` (a data file as a script) |
 | `export` | plan -> render dirty segments -> splice + audio mux -> verify frame count |
 | `proxy` | the proxy pass: all-intra Annex B + offsets + audio + motion thumb; `rgb_blocks`, `gray_video_command`, `cached_proxy` |
 | `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis; spaced top-k |
 | `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid (red frames for flagged tiles) |
 | `exported` | an export analysed from its parts: per-segment picture stats + tiles (cached by segment key), ears per audio mix; equals analysing the MP4 (tested) |
 | `review` | pure: which moments to look at (findings, drops, cuts, type), changed segment ranges, the edit map image |
+| `timeline` | edit data: RFC 6902 ops over JSON pointers (type-kept replaces), content-addressed history, undo/redo |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
 | `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips; writes the draft edit.html |
 | `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |

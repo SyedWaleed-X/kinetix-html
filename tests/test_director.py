@@ -1,5 +1,6 @@
 """Director: the draft's pacing rules hold as numbers, and clips in -> an exportable edit."""
 
+import json
 import shutil
 from fractions import Fraction
 from itertools import pairwise
@@ -130,8 +131,8 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     made = api.draft(str(folder), title="Test Draft")
     assert Path(made.path).is_file() and made.cuts >= 2
     assert Path(made.path).parent.name == "clips-draft"
-    page = Path(made.path).read_text(encoding="utf-8")
-    assert "<span>T</span><span>E</span><span>S</span><span>T</span>" in page, "title letters"
+    data = json.loads((Path(made.path).parent / "timeline.json").read_text(encoding="utf-8"))
+    assert data["title"] == "TEST DRAFT" and len(data["cuts"]) == made.cuts, "data, not code"
     result = api.export(str(Path(made.path).parent), bitrate_mbps=2.0)
     assert abs(result.frames - made.duration_s * 60) <= 1
     # The linter judges the exported picture and sound, not the plan: a draft cut on the beat

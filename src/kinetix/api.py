@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
@@ -34,6 +35,7 @@ from kinetix import (
     roto,
     sheet,
     taste,
+    timeline,
     vendor,
 )
 from kinetix import captions as captions_pass
@@ -652,9 +654,10 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     """Clips in, first-draft edit out. Ingests the folder (cached), cuts the footage to the
     music: cuts on beats, every drop a cut, a calm build, fast runs, a breath before later
     drops, calm footage for calm sections and motion for runs, a real impact on each drop,
-    monochrome until the big drop where colour floods in and the title lands. Writes a
-    readable edit.html (cut list as data + plain SDK code) to `out` (default: a sibling
-    folder named <folder>-draft). Then export it, LOOK at the frames, and make it yours.
+    monochrome until the big drop where colour floods in and the title lands. Writes
+    timeline.json (the edit's data: cuts, speed stops, whips, drops, title, look values) and
+    edit.html (plain SDK code that reads it) to `out` (default: a sibling folder named
+    <folder>-draft). Then `review` it, change data with `patch`, compare with `variants`.
     seconds: cap the length (0 = the whole music). title: default from the folder name.
     """
     started = time.perf_counter()
@@ -692,10 +695,12 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     band = director.title_band(under_title)
     if band != "low":
         notes.append("title in the upper third: faces fill the lower third under it")
-    html_text = director.render_html(made, clips, rel(music.name), title or named, band)
+    data = director.timeline_json(made, clips, rel(music.name), title or named, band)
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     edit_dir.mkdir(parents=True, exist_ok=True)
-    page.write_text(html_text, encoding="utf-8")
+    # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.
+    (edit_dir / DATA_FILE).write_bytes(data.encode("utf-8"))
+    page.write_bytes(director.EDIT_HTML.encode("utf-8"))
     listed = [
         f"{c.at_s:7.2f}s {c.section:6s} {c.clip} @{c.src_s:.2f}s ({c.length_s:.2f}s)"
         + (" DROP" if c.on_drop else "")
@@ -1013,6 +1018,156 @@ def render_frames(edit: str, frames: str, columns: int = 6) -> FrameSheet:
     source = project.locate(Path(edit))
     path, chosen = export_pass.render_sheet(source, frames, columns)
     return FrameSheet(path=str(path), frames=chosen, columns=columns)
+
+
+# --- edit data: patch, undo, variants ---------------------------------------------------
+
+DATA_FILE = "timeline.json"
+MAX_VARIANTS = 4
+
+
+@dataclass(frozen=True, slots=True)
+class Patched:
+    file: str  # the data file that changed
+    paths: list[str]  # the JSON pointers the ops touched, in order
+    before: str  # content keys: `undo` returns to `before`
+    after: str
+    changed: bool  # False: the ops left the data as it was (nothing logged)
+    seconds: float
+
+
+def _data_file(edit: str, file: str) -> Path:
+    source = project.locate(Path(edit))
+    target = (source.parent / file).resolve()
+    if source.parent not in target.parents:
+        raise KinetixError(f"{file} is outside the edit folder", fix="a path relative to edit.html")
+    return target
+
+
+def patch(edit: str, ops: str, file: str = DATA_FILE) -> Patched:
+    """Change an edit's DATA with small JSON Patch ops instead of rewriting files: ops is a
+    JSON list like [{"op": "replace", "path": "/cuts/3/speed/0/1", "value": 0.3}, {"op":
+    "add", "path": "/cuts/-", "value": {...}}, {"op": "remove", "path": "/drops/2"}]. Ops:
+    add, remove, replace (keeps the value's JSON type), test (fails if the value is not what
+    you read: safe with a person editing in the Studio). All ops apply or none. Paths are
+    JSON pointers into `file` (default timeline.json, which drafts write). Every patch is
+    logged in the edit's .kinetix/ folder: `undo` walks back. ~ms; then `review`.
+    """
+    started = time.perf_counter()
+    target = _data_file(edit, file)
+    parsed = timeline.parse_ops(ops)
+    before, after = timeline.patch_file(target, parsed)
+    return Patched(
+        file=str(target),
+        paths=[str(op.get("path")) for op in parsed],
+        before=before,
+        after=after,
+        changed=before != after,
+        seconds=round(time.perf_counter() - started, 4),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Undone:
+    file: str
+    done: bool  # False: nothing to undo (or redo)
+    restored: str  # content key now in the file
+    previous: str  # content key it had ("" when nothing was done)
+
+
+def undo(edit: str, file: str = DATA_FILE, redo: bool = False) -> Undone:
+    """Undo the latest patch to an edit's data file (default timeline.json); again to go
+    further back. redo=True reverses the latest undo. History lives in the edit's .kinetix/
+    folder (content-addressed snapshots), shared by agents and the Studio.
+    """
+    target = _data_file(edit, file)
+    moved = timeline.step_back(target, redo=redo)
+    if moved is None:
+        _, text = timeline.read(target)
+        return Undone(str(target), False, timeline.digest(text), "")
+    return Undone(str(target), True, moved[1], moved[0])
+
+
+@dataclass(frozen=True, slots=True)
+class Variants:
+    sheet: str  # PNG: one row per value (labelled), one column per frame
+    values: list[str]  # as JSON, in row order
+    frames: list[int]
+    seconds: float
+
+
+def _variant_page(source: Path, file: str, data_path: str) -> str:
+    """edit.html with every reference to the data file pointed at a variant of it."""
+    html_text = source.read_text(encoding="utf-8")
+    name = re.escape(file)
+    swapped, count = re.subn(rf"(?<![\w./-]){name}(?![\w])", data_path, html_text)
+    if not count:
+        raise KinetixError(
+            f"{source.name} never reads {file}, so its variants would all look the same",
+            fix=f'load it: <script src="/__kinetix/json?src={file}&as=TIMELINE"></script>',
+        )
+    return swapped
+
+
+def variants(edit: str, path: str, values: str, frames: str, file: str = DATA_FILE) -> Variants:
+    """Decide once instead of iterating: render 2-4 values of ONE data path side by side.
+    path: a JSON pointer into `file` (e.g. "/look/grain" or "/cuts/4/speed/0/1"); values: a
+    JSON list (e.g. "[0.02, 0.06, 0.12]"); frames: edit frames like '120,300-360:30'
+    (values x frames <= 48). Nothing is written to the edit: pick a row, then `patch` it.
+    ~0.3 s per value + ~70 ms per tile, warm.
+    """
+    started = time.perf_counter()
+    source = project.locate(Path(edit))
+    target = _data_file(edit, file)
+    try:
+        chosen_values = json.loads(values)
+    except json.JSONDecodeError as exc:
+        raise KinetixError(f"values is not JSON: {exc}", fix='e.g. "[0.02, 0.06, 0.12]"') from exc
+    if not isinstance(chosen_values, list):
+        raise KinetixError("values must be a JSON list", fix='e.g. "[0.02, 0.06, 0.12]"')
+    if not 1 <= len(chosen_values) <= MAX_VARIANTS:
+        raise KinetixError(
+            f"{len(chosen_values)} values: 1-{MAX_VARIANTS} side by side read best",
+            fix="split them over two calls",
+        )
+    doc, _ = timeline.read(target)
+    hidden = source.parent / timeline.HIDDEN / "variants"
+    hidden.mkdir(parents=True, exist_ok=True)
+    pages: list[Path] = []
+    try:
+        for value in chosen_values:
+            text = timeline.dumps(
+                timeline.apply(doc, [{"op": "replace", "path": path, "value": value}])
+            )
+            key = timeline.digest(text)
+            (hidden / f"{key}.json").write_bytes(text.encode("utf-8"))
+            relative = f"{timeline.HIDDEN}/variants/{key}.json"
+            # A sibling of edit.html, so its relative media paths still resolve.
+            page = source.parent / f"{timeline.HIDDEN}-variant-{key}.html"
+            page.write_bytes(_variant_page(source, file, relative).encode("utf-8"))
+            pages.append(page)
+        count = len(sheet.parse_frames(frames, 1 << 30))
+        if count * len(pages) > sheet.MAX_TILES:
+            raise KinetixError(
+                f"{len(pages)} values x {count} frames > {sheet.MAX_TILES} tiles",
+                fix="fewer frames per variant",
+            )
+        # Tiles as wide as a ~1600 px sheet allows (texture, grain and type need pixels).
+        width = min(800, max(sheet.TILE_WIDTH, (1600 - 4 * (count - 1)) // count))
+        tiles, chosen, rate = export_pass.render_rows(pages, frames, width)
+    finally:
+        for page in pages:
+            page.unlink(missing_ok=True)
+    shown = [json.dumps(v) for v in chosen_values]
+    labels = [f"{v[:24]}  {f}  {f / rate:.2f}s" for v in shown for f in chosen]
+    key = cache.key_of("variants", [p.name for p in pages], chosen, project.runtime_hash())
+    grid = sheet.build(key, chosen * len(pages), labels, lambda: tiles, columns=len(chosen))
+    return Variants(
+        sheet=str(grid),
+        values=shown,
+        frames=chosen,
+        seconds=round(time.perf_counter() - started, 3),
+    )
 
 
 # --- captions: what was said, as phrases a viewer can read --------------------------------

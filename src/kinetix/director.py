@@ -21,7 +21,6 @@ Pacing follows the craft rules in SKILL.md, as numbers:
 from __future__ import annotations
 
 import bisect
-import html
 import itertools
 import json
 import math
@@ -334,21 +333,30 @@ def title_band(faces: list[Face]) -> str:
     return min(TITLE_BANDS, key=lambda band: (cost[band], band != "low"))
 
 
-def render_html(
+# The finish's look as data (patch it, compare values with `variants`): film halation,
+# contrast, vignette and grain strengths, and the zoom punch on drops.
+LOOK = {"halation": 0.45, "contrast": 0.18, "vignette": 0.32, "grain": 0.04, "punch": 0.15}
+
+
+def timeline_json(
     plan: Plan,
     clips: dict[str, tuple[str, Fraction]],
     music_src: str,
     title: str,
     band: str = "low",
 ) -> str:
-    """The draft edit.html. ``clips``: name -> (src relative to the edit, fps). ``band``:
-    where the title sits (title_band of the faces under it)."""
+    """The draft's data (timeline.json): everything an editor tweaks, so agents and the
+    Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
+    ``band``: where the title sits (title_band of the faces under it). A cut's length is
+    not stored: it runs to the next cut's `at` (the edit sorts cuts by `at`)."""
     data = {
         "frames": math.ceil(plan.duration_s * EDIT_FPS),
+        "title": title.upper(),
+        "titleTop": band == "high",
+        "look": dict(LOOK),
         "cuts": [
             {
                 "at": c.at_s,
-                "len": c.length_s,
                 "clip": c.clip,
                 "src": c.src_s,
                 "section": c.section,
@@ -360,20 +368,15 @@ def render_html(
         ],
         "drops": list(plan.drops_s),
         "big": plan.big_drop_s,
-        "titleTop": band == "high",
         "clips": {
             name: [src, fps.numerator, fps.denominator] for name, (src, fps) in clips.items()
         },
         "music": music_src,
     }
-    letters = "".join(
-        f"<span>{html.escape(ch)}</span>" if ch != " " else '<span class="gap"></span>'
-        for ch in title.upper()
-    )
-    return TEMPLATE.replace("__DATA__", json.dumps(data, indent=1)).replace("__LETTERS__", letters)
+    return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
 
 
-TEMPLATE = """<!doctype html>
+EDIT_HTML = """<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <title>draft</title>
@@ -382,9 +385,10 @@ TEMPLATE = """<!doctype html>
   build, fast runs that hang on each cut and accelerate out (speed ramps), a ramp into each
   drop, a breath before later drops, whips only where the footage really moves; monochrome
   until the big drop, where colour floods in and the title lands. Everything below is yours
-  to change: the cut list is data (edit seconds, clip, source seconds, speed stops, whip
-  direction), the engine is plain Kinetix SDK code.
-  Look at it: kinetix export <this folder>, then inspect-frames out.mp4 around the drops.
+  to change. The DATA is timeline.json next to this file (cuts: edit seconds, clip, source
+  seconds, speed stops, whip direction; drops; title; look values): change it with
+  `kinetix patch` ops, compare values with `kinetix variants`, look with `kinetix review`.
+  The engine below is plain Kinetix SDK code: change it freely too.
 -->
 <style>
   #title { width: 1700px; font: 900 132px/1 "Archivo", sans-serif; font-stretch: 112%;
@@ -392,11 +396,13 @@ TEMPLATE = """<!doctype html>
   #title span { display: inline-block; }
   #title .gap { width: 0.3em; }
 </style>
-<div id="title">__LETTERS__</div>
+<div id="title"></div>
 <script src="/kinetix.js"></script>
 <script src="/lib/gsap.min.js"></script>
+<script src="/__kinetix/json?src=timeline.json&as=TIMELINE"></script>
 <script>
-  const DRAFT = __DATA__;
+  const DRAFT = window.TIMELINE;
+  const LOOK = DRAFT.look;
 
   const K = Kinetix;
   const FPS = 60;
@@ -412,7 +418,9 @@ TEMPLATE = """<!doctype html>
   // Each shot plays its own speed curve (k.ramp): a run hangs on its cut and accelerates
   // out, a drop hangs longer, the shot before a drop ramps up into it. `speed` stops are
   // [frame in the shot, speed, ease]: change them like any keyframes.
-  const CUTS = DRAFT.cuts.map((c) => ({ ...c, start: at(c.at), t: k.ramp(c.speed),
+  const sorted = [...DRAFT.cuts].sort((a, b) => a.at - b.at);
+  const CUTS = sorted.map((c, i) => ({ ...c, start: at(c.at), t: k.ramp(c.speed),
+    len: (i + 1 < sorted.length ? sorted[i + 1].at : DRAFT.frames / FPS) - c.at,
     realTime: c.speed.length === 1 && c.speed[0][1] === 1 }));
   const sourceTime = (c, f) => c.src + c.t(f - c.start);
   const shotAt = (f) => { // binary search: the last shot starting at or before f
@@ -426,12 +434,13 @@ TEMPLATE = """<!doctype html>
 
   const footage = k.shader(`
     uniform float sat;    // 0 = monochrome
-    uniform float punch;  // zoom punch on drops
+    uniform float punch;  // zoom punch on drops, 0..1
+    uniform float reach;  // how far the punch zooms (look.punch)
     uniform float floor_; // 0..1: the third under the title falls off while it is up
     uniform float top_;   // 1: the title (and the falloff) is in the upper third
     vec4 pixel(vec2 uv) {
       vec4 c = tex(uv);
-      if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * 0.15), punch);
+      if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * reach), punch);
       vec3 graded = kx_grade(c.rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat);
       float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
       return vec4(graded * (1.0 - 0.7 * floor_ * under), 1.0);
@@ -486,14 +495,19 @@ TEMPLATE = """<!doctype html>
       ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
     s.draw(clips[cut.clip], {
       ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage,
-      uniforms: { sat, punch: K.pulse(f, DROPS, 20), floor_: floorAt(f), top_: TOP },
+      uniforms: { sat, punch: K.pulse(f, DROPS, 20), reach: LOOK.punch, floor_: floorAt(f),
+        top_: TOP },
     });
   });
 
   // Title: letters rise in from the centre two frames after the big drop's ink frames,
   // lower third, then leave upward. GSAP, frame-exact (the runtime owns its clock).
   const title = k.html('#title');
-  const letters = [...document.querySelectorAll('#title span')];
+  const letters = [...DRAFT.title].map((ch) => {
+    const span = document.createElement('span');
+    if (ch === ' ') span.className = 'gap'; else span.textContent = ch;
+    return document.querySelector('#title').appendChild(span);
+  });
   const landing = (BIG + 2) / FPS;
   gsap.timeline({ delay: landing })
     .from(letters, { y: 110, opacity: 0, filter: 'blur(12px)', duration: 0.7, ease: 'expo.out',
@@ -509,20 +523,22 @@ TEMPLATE = """<!doctype html>
   const finish = k.shader(`
     uniform float ink;
     uniform float flash;
+    uniform float halation; uniform float contrast; uniform float vignette; uniform float grain;
     vec4 pixel(vec2 uv) {
       vec3 c = tex(uv).rgb;
-      c += kx_halation(uv, 0.85, 34.0, vec3(1.0, 0.5, 0.3)) * 0.45;
-      c = kx_contrast(c, 0.18);
-      c = kx_vignette(c, uv, 0.32, 0.7);
+      c += kx_halation(uv, 0.85, 34.0, vec3(1.0, 0.5, 0.3)) * halation;
+      c = kx_contrast(c, contrast);
+      c = kx_vignette(c, uv, vignette, 0.7);
       c = kx_ink(c, 0.5, 0.02, ink);
       c = kx_invert(c, flash);
-      return vec4(kx_grain(c, 0.04), 1.0);
+      return vec4(kx_grain(c, grain), 1.0);
     }`);
   k.scene('finish', 0, DRAFT.frames, (s) => {
     const f = s.frame;
     const inked = BIG > 0 && (f === BIG || f === BIG + 1);
     const flash = DROPS.some((d) => d !== BIG && f === d);
-    s.post(finish, { ink: inked ? 1 : 0, flash: flash ? 1 : 0 });
+    s.post(finish, { ink: inked ? 1 : 0, flash: flash ? 1 : 0, halation: LOOK.halation,
+      contrast: LOOK.contrast, vignette: LOOK.vignette, grain: LOOK.grain });
   });
 </script>
 </html>

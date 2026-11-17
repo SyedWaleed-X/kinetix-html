@@ -84,11 +84,12 @@ all can always be better, faster.
 | `review` / `lint_edit` unchanged, 5-min edit | < 0.5 s | 0.27 / 0.23 s |
 | Rotoscope / depth pass at 720p | >= 8 / >= 20 fps | 10 / 22 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 153 s wall (over: A8) |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 134-153 s wall (194 tests) |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
-  `rotoscope`, `depth`, `draft`, `new_edit`, `render_frame(s)`, `export`, `lint_edit`, `review`, `captions`, `faces`) is ONE
+  `rotoscope`, `depth`, `draft`, `new_edit`, `render_frame(s)`, `export`, `lint_edit`, `review`, `patch`, `undo`, `variants`,
+  `captions`, `faces`) is ONE
   pure typed function in `kinetix.api`, registered once in `kinetix.capabilities`, which
   generates the CLI command (`--json` = stable output) and the MCP tool. Never hand-write a
   CLI-only or MCP-only feature.
