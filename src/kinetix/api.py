@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 
 from kinetix import cache, depth, director, ears, eyes, media, project, roto, sheet, taste, vendor
+from kinetix import captions as captions_pass
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
 from kinetix.depth import Depth
@@ -31,7 +32,8 @@ from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 from kinetix.roto import Matte
 
-ANALYZER_VERSION = 4  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 5  # bump when eyes/ears output changes: it is part of the cache key
+# 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz)
 # Most items any one list in a response carries. A 20-minute clip has ~3200 beats: listing
 # them all made `analyze` 54K characters of agent context. Responses stay bounded however
 # long the footage is; windows (start/end) give exact detail, the analysis file has all.
@@ -686,7 +688,7 @@ class Lint:
     counts: dict[str, int]  # findings per rule, all of them
     findings: list[taste.Finding]  # worst rules first, at most LINT_CAP
     cuts: int  # cuts seen in the exported picture
-    beats: int  # beats heard in the exported audio (0: rhythm rules skipped)
+    beats: int  # beats the rhythm rules used (0: skipped: no steady pulse, see notes)
     export: str  # the MP4 that was judged
     notes: list[str]
     seconds: float
@@ -707,14 +709,22 @@ def lint_edit(edit: str) -> Lint:
     audio: dict[str, Any] = full.get("audio") or {}
     fps = made.fps_num / made.fps_den
     beats: list[int] = list(audio.get("beat_frames", []))
+    drops: list[int] = list(audio.get("drop_frames", []))
     notes = list(seen.notes)
+    clarity = taste.pulse(list(audio.get("onset_frames", [])), beats, fps)
     if len(beats) < taste.MIN_BEATS:
         notes.append(
             f"fewer than {taste.MIN_BEATS} beats heard in the export: beat and drop rules skipped"
         )
+    elif clarity < taste.PULSE_MIN:
+        notes.append(
+            f"the audio has no steady pulse ({clarity:.2f} of onsets on the beat grid; music "
+            f"is >= {taste.PULSE_MIN}): speech or free time, so beat and drop rules skipped"
+        )
+        beats, drops = [], []
     library = frozenset(f.family for f in vendor.load_manifest().fonts)
     findings = taste.rhythm(
-        list(full["cuts"]), beats, list(audio.get("drop_frames", [])), list(full["motion"]), fps
+        list(full["cuts"]), beats, drops, list(full["motion"]), fps
     ) + taste.code(source.read_text(encoding="utf-8"), library)
     counts: dict[str, int] = {}
     for f in findings:
@@ -727,6 +737,63 @@ def lint_edit(edit: str) -> Lint:
         cuts=len(full["cuts"]),
         beats=len(beats),
         export=made.path,
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )
+
+
+# --- captions: what was said, as phrases a viewer can read --------------------------------
+
+
+CAPTION_PREVIEW = 6  # phrases shown in the response (~90 chars a word); the rest is in `path`
+
+
+@dataclass(frozen=True, slots=True)
+class Captions:
+    path: str  # JSON list of every phrase in the window: load it with k.data(...)
+    phrase_count: int  # in the window
+    word_count: int  # whole clip
+    preview: list[captions_pass.Phrase]  # the first few, to see the shape and the timing
+    notes: list[str]
+    seconds: float
+
+
+def captions(
+    src: str, out: str = "", start: int = 0, end: int = 0, max_chars: int = 32
+) -> Captions:
+    """What is said in a clip as caption phrases: words grouped where speech pauses or a
+    sentence ends, long runs split into balanced lines of <= max_chars that break at
+    punctuation and never end on a weak word ("and", "the"), each word with its time.
+    Emphasis is yours to choose from the text: style words by meaning in CSS.
+    Times are SECONDS of the clip (add your edit's offset); `until_s` keeps a phrase up for
+    reading time without overlapping the next. Every phrase goes to a JSON file (`out`, e.g.
+    "my-edit/captions.json", else the cache); the response previews the first few, so a
+    20-minute talk costs the same context as a 20-second one. start/end window in clip
+    frames (0 = to the end). First call transcribes (whisper, ~1x real time on CPU), then
+    cached. In the edit: const lines = k.data('captions.json'); per frame
+    K.captionInto(el, K.caption(seconds, lines.value)) and style the words with CSS.
+    """
+    started = time.perf_counter()
+    seen = analyze(src, words=True)
+    full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+    fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
+    words = [ears.Word(**w) for w in full.get("words") or []]
+    notes = list(seen.notes)
+    if not words:
+        notes.append("no speech found (or the audio tier is missing): no phrases")
+    first = max(0, start)
+    last = seen.frames if end <= 0 else end
+    window = [w for w in words if w.end_frame > first and w.start_frame < last]
+    found = captions_pass.phrases(window, fps, max_chars=max_chars)
+    key = cache.key_of("captions", seen.path, first, last, max_chars)
+    path = cache.entry("captions", key, ".json")
+    with cache.atomic_output(path) as tmp:
+        tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")
+    return Captions(
+        path=_copied(str(path), out) if out else str(path),
+        phrase_count=len(found),
+        word_count=len(words),
+        preview=found[:CAPTION_PREVIEW],
         notes=notes,
         seconds=round(time.perf_counter() - started, 3),
     )

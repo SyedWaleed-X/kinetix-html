@@ -23,7 +23,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Director pass: clips in -> first-draft edit (beat cuts, drops, title, look) | done |
 | Taste linter: `lint_edit` scores any edit from its export, with fixes | done |
 | Recipes part 1: speed ramps, frame blending, beat phase, transitions | done |
-| Agent quality: captions recipe, director v2 (uses the recipes), lint v2 | **next** |
+| Captions: word-timed phrases, runtime helpers, lint aware of speech | done |
+| Agent quality: director v2 (uses the recipes), lint v2 | **next** |
 | Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
 
@@ -50,9 +51,12 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 - [x] **Recipes, part 1** (ADR-033): `k.ramp` speed curves, fractional source frames
       that blend, `K.beat`, transitions `kx_whip`/`kx_zoomthrough`/`kx_lumawipe` with the
       outgoing shot fitted by its own aspect; `examples/velocity` (lint 100, 172-192 fps).
-- [ ] Recipes, part 2: kinetic captions from word timestamps (not karaoke), optical-flow
-      frame interpolation for slow motion below 0.5x, camera moves with motion blur from
-      their own velocity, match cut on flow direction chosen from analysis.
+- [x] **Captions** (ADR-034): `captions` capability (phrases to a file), `k.data`,
+      `K.caption`/`K.captionInto`; `examples/captions`. Fixed whisper word times (1.378x
+      late since M1) and lint's false beat findings on speech (pulse gate).
+- [ ] Recipes, part 3: optical-flow frame interpolation for slow motion below 0.4x,
+      camera moves with motion blur from their own velocity, match cut on flow direction
+      chosen from analysis; face-aware caption placement.
 - [ ] three.js example (3D type in the footage via depth) + Lottie example.
 
 ### P2 — Prove it

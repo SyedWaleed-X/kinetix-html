@@ -29,6 +29,7 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | **Judge it like an editor** (score + fixes) | `kinetix lint-edit <folder>` | `lint_edit` |
+| What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
@@ -103,6 +104,18 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
   `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
   speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,
   `K.beat(f, beats)` -> `{ index, phase 0..1, since, until, length }` (binary search).
+- `k.data('file.json')` loads JSON from the edit folder before frame 0; read `.value` in
+  scenes. Anything too big to paste (captions of a long talk, a cut list) lives in a file.
+- **Captions:** `captions` writes phrases (pause- and sentence-aware, balanced lines that
+  break at punctuation, never ending on "and"/"the") to a file. Per frame:
+  `K.captionInto(el, K.caption(seconds, lines.value))` writes `<span class="w"
+  data-state="past|active|future" data-w="word" style="--p">` and `--in`/`--out` on `el`.
+  The design is your CSS: `[data-state=future] { opacity: 0 }` (words arrive with the
+  voice), motion from `calc(pow(1 - var(--p), 3) * 0.3em)`, exits from `var(--out)`.
+  Choose emphasis by meaning and style it by word: `.w[data-w="never"]`. Keep weight and
+  width equal across states, or the line shoves sideways as the voice moves on. Drive
+  motion with these variables, never CSS animations on the spans (they start when the
+  span is created, which differs between render orders).
 - **Time is a material.** `s.draw(clip, { time: seconds })` shows the source at any time,
   and `frame` may be fractional: between two frames `tex()` blends them, so slow motion
   and ramps never judder (exact for every shader, opacity and blend; free on whole frames).
@@ -241,6 +254,9 @@ Colour, type, layout
   then accelerate (`inCubic`) to ~2.5x into the next hit; average ~1x so footage lasts.
   Let the LAST hit hang in slow motion: running fast past it uses up the clip and ends on
   a held frame. Build the stops from the beat list (`examples/velocity`, `velocity()`).
+- **Captions as design (`examples/captions`):** the picture listens to the words: speed
+  the footage on "faster", punch in on "tighter". Contrast for type comes from grading
+  the plate under it (a soft falloff in the shader), never a box.
 - **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
   contrast first, the effects second.
 - **Type behind a subject on a bright plate:** dark ink on fog/snow/sky reads; white with

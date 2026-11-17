@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>captions</title>
+<!--
+  Word-timed captions as design, not karaoke: each word lands as it is spoken, the words
+  that carry the meaning switch typeface, and the picture reacts to what is said
+  ("Faster." speeds the footage up, "Tighter." punches in).
+
+  clips/talk.mp4 is any talking clip. This one is offline TTS over the montage dance clip:
+    powershell: Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer;
+      $s.SetOutputToWaveFile("$PWD\voice.wav"); $s.Speak("Nobody tells you this. The first edit is never
+      the edit. You cut it, you watch it, and you cut it again. Faster. Tighter. Until every frame
+      earns its place."); $s.Dispose()
+    ffmpeg -stream_loop 2 -i ../montage/clips/example_dance.mp4 -i voice.wav -map 0:v -map 1:a
+      -shortest -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac clips/talk.mp4
+  then: uv run kinetix captions clips/talk.mp4 --out captions.json
+-->
+<style>
+  #stage { width: 1920px; height: 1080px; position: relative; }
+  #cap {
+    position: absolute; left: 140px; bottom: 150px; width: 1640px;
+    font: 760 96px/1 "Archivo", sans-serif; letter-spacing: -0.02em; color: #fffaf2;
+    /* The phrase leaves in its last 0.3 s: fade and lift, driven by --out (seconds left). */
+    opacity: clamp(0, calc(var(--out, 1) / 0.3), 1);
+    translate: 0 calc((1 - clamp(0, calc(var(--out, 1) / 0.3), 1)) * -24px);
+  }
+  .w { display: inline-block; }
+  /* Not yet spoken: not there. Words arrive with the voice, never before it. */
+  .w[data-state="future"] { opacity: 0; }
+  /* Being spoken: rises into place over the word (--p 0..1, eased). Every state keeps the
+     same weight and width: a word that changed width would shove the rest of the line
+     sideways each time the voice moved on (the first cut did). */
+  .w[data-state="active"] { translate: 0 calc(pow(1 - var(--p), 3) * 0.28em); }
+  /* Said: a little quieter, so the eye moves on to the next word. */
+  .w[data-state="past"] { color: #cfc8bd; }
+  /* The words that carry the meaning: chosen by reading the text, not by a heuristic. */
+  .w:is([data-w="never"], [data-w="again"], [data-w="earns"]) {
+    font: italic 400 1.18em/1 "Instrument Serif", serif; letter-spacing: 0; color: #f7d9a8;
+  }
+  .w:is([data-w="faster"], [data-w="tighter"]) {
+    font: italic 400 2.6em/0.9 "Instrument Serif", serif; letter-spacing: -0.01em;
+  }
+</style>
+<div id="stage"><div id="cap"></div></div>
+
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const k = K.edit({ size: [1920, 1080], fps: 30, frames: 370 });
+  const talk = k.video('clips/talk.mp4');
+  k.audio('clips/talk.mp4');
+  const lines = k.data('captions.json'); // from: kinetix captions clips/talk.mp4 --out captions.json
+
+  const at = (seconds) => Math.round(seconds * 30);
+  const FASTER = [at(7.48), at(8.52)], TIGHTER = [at(8.8), at(9.84)];
+  // The picture listens: 0.85x under the talk, 2.2x while "Faster." is on screen.
+  const time = k.ramp([[0, 0.85], [FASTER[0] - 1, 0.85], [FASTER[0] + 3, 2.2, 'outCubic'],
+    [FASTER[1], 2.2], [FASTER[1] + 6, 0.85, 'inOutCubic']]);
+
+  const plate = k.shader(`
+    vec4 pixel(vec2 uv) {
+      vec3 c = tex(uv).rgb;
+      c = kx_grade(c, vec3(0.02, 0.015, 0.01), vec3(0.95), vec3(1.0), 0.55);
+      // Contrast for the type without a box: the floor under the caption falls off.
+      c *= 1.0 - 0.45 * smoothstep(0.55, 1.0, uv.y) * smoothstep(0.95, 0.05, uv.x);
+      c = kx_vignette(c, uv, 0.35, 0.65);
+      return vec4(kx_grain(c, 0.04), 1.0);
+    }`);
+
+  k.scene('picture', 0, 370, (s) => {
+    const f = s.frame;
+    // "Tighter." punches in fast and holds the crop while the word is up.
+    const tight = K.key(f, [[TIGHTER[0], 1.0], [TIGHTER[0] + 5, 1.16, 'outExpo'],
+      [TIGHTER[1], 1.17], [TIGHTER[1] + 8, 1.03, 'inOutCubic']]);
+    s.draw(talk, { time: time(f), scale: 1.03 * tight, y: 540 - 60 * (tight - 1), shader: plate });
+  });
+
+  const stage = k.html('#stage');
+  const cap = document.getElementById('cap');
+  k.scene('captions', 0, 370, (s) => {
+    K.captionInto(cap, K.caption(s.t, lines.value));
+    s.draw(stage);
+  });
+</script>
+</html>

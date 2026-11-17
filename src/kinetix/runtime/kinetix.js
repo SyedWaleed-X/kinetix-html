@@ -168,6 +168,46 @@
       until: next === null ? Infinity : next - f, length };
   }
 
+  // The caption on screen at `t` seconds, from the `captions` capability's phrases (times
+  // in the same clock as t: add your offset). null between phrases. Each word: text,
+  // state 'past' | 'active' | 'future', p (0..1 through the word).
+  // in / out: seconds since the phrase appeared / until it goes (drive entrances and exits).
+  function caption(t, phrases) {
+    let lo = 0, hi = phrases.length; // first phrase starting after t
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (phrases[mid].start_s <= t) lo = mid + 1; else hi = mid; }
+    const phrase = phrases[lo - 1];
+    if (!phrase || t >= phrase.until_s) return null;
+    const words = phrase.words.map((w) => ({
+      text: w.text,
+      state: t >= w.end_s ? 'past' : t >= w.start_s ? 'active' : 'future',
+      p: clamp((t - w.start_s) / Math.max(w.end_s - w.start_s, 1e-3)),
+    }));
+    return { index: lo - 1, text: phrase.text, words, in: t - phrase.start_s, out: phrase.until_s - t };
+  }
+
+  // Write a caption into an element as <span class="w" data-state=... data-w=...> words,
+  // with --p per word and --in, --out on the element, so the whole design is CSS (weight/
+  // width axes on [data-state=active], transforms from calc(var(--in))). data-w is the word
+  // lowercased without punctuation: emphasise by meaning with .w[data-w="faster"]. Drive
+  // motion from these variables, not CSS animations on inserted spans: those would start
+  // when the span is created, which differs between render orders. Values are rounded to
+  // 1/100 so an unchanged caption is the same markup (a cached layer).
+  const esc = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const r2 = (x) => Math.round(x * 100) / 100;
+  function captionInto(el, cap) {
+    if (!cap) { // only what this function wrote: the author's own inline styles stay
+      if (el.innerHTML) el.innerHTML = '';
+      el.style.removeProperty('--in'); el.style.removeProperty('--out');
+      return;
+    }
+    el.style.setProperty('--in', r2(Math.min(cap.in, 9)));
+    el.style.setProperty('--out', r2(Math.min(cap.out, 9)));
+    const html = cap.words.map((w, i) => `<span class="w" data-i="${i}" data-state="${w.state}" `
+      + `data-w="${esc(w.text.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, ''))}" `
+      + `style="--p:${r2(w.p)}">${esc(w.text)}</span>`).join(' ');
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }
+
   // Camera-shake offset [dx, dy] in pixels: smooth value noise (not per-frame jitter, which
   // reads as a glitch), `amount` px peak, `speed` = noise cycles per frame. 0.18 is ~11 Hz
   // at 60 fps, the range real impact shake lives in; 0.35 already reads as vibration.
@@ -1060,6 +1100,18 @@ R${fingerprint}.${f}`;
     });
     host.ready.catch(() => {}); // surfaced on screen and to the exporter; not an unhandled rejection
 
+    // JSON from the edit's folder (captions, cut lists, analysis), loaded before frame 0:
+    // const lines = k.data('captions.json'); then read lines.value inside scenes. Data too
+    // big for an agent's context lives in a file, not pasted into edit.html.
+    function data(src) {
+      const holder = { value: undefined };
+      pending.push(fetch(src).then(async (response) => {
+        if (!response.ok) throw new Error(`k.data('${src}'): ${response.status} ${response.statusText} (paths are relative to edit.html)`);
+        holder.value = await response.json();
+      }));
+      return holder;
+    }
+
     // Speed ramp: stops [[editFrame, speed, ease?], ...] (speed 1 = real time, 0.25 = 4x
     // slow motion, 3 = fast; ease = how the speed ARRIVES, like K.key). Returns t(f): source
     // seconds elapsed by edit frame f (fractional f fine). Draw with
@@ -1075,7 +1127,7 @@ R${fingerprint}.${f}`;
       };
     }
 
-    return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene, ramp };
+    return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene, ramp, data };
   }
 
   // Kinetix.time: the frame being rendered, for code outside scene callbacks (an rAF loop,
@@ -1098,7 +1150,8 @@ R${fingerprint}.${f}`;
     fonts.push(...faces);
   }
   window.Kinetix = {
-    edit, ease, key, lerp, clamp, remap, random, pulse, beat, shake, toFrame, time, hash: hash53,
+    edit, ease, key, lerp, clamp, remap, random, pulse, beat, caption, captionInto, shake, toFrame, time,
+    hash: hash53,
     fonts, declareFonts,
   };
 })();

@@ -44,6 +44,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("render_frame", api.render_frame),
     Capability("export", api.export),
     Capability("lint_edit", api.lint_edit),
+    Capability("captions", api.captions),
 )
 
 

@@ -77,3 +77,11 @@ def test_code_rules_read_the_habits_skill_md_bans() -> None:
 def test_score_caps_each_rule() -> None:
     many = [taste.Finding("off_beat_cut", 1.0, "", "")] * 50
     assert taste.score(many) == 100 - taste.WEIGHTS["off_beat_cut"][1]
+
+
+def test_pulse_tells_music_from_speech() -> None:
+    on_grid = [b + d for b in BEATS for d in (0, 15)]  # every beat and half-beat
+    assert taste.pulse(on_grid, BEATS, FPS) == 1.0
+    scattered = [37 + i * 11 for i in range(50)]  # onsets ignoring the grid, like speech
+    assert taste.pulse(scattered, BEATS, FPS) < taste.PULSE_MIN
+    assert taste.pulse(on_grid, BEATS[:2], FPS) == 0.0, "two beats are not a grid"

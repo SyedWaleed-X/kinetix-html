@@ -1,57 +1,56 @@
-# HANDOFF (Last Updated: 2026-11-17 16:40)
+# HANDOFF (Last Updated: 2026-11-17 18:20)
 
 - **Phase / Milestone:** M0-M4, long footage, time ownership, type library, speed-of-light
-  profiling, director, `lint_edit` (ADR-031) done. Recipes part 1 done (ADR-033): speed
-  ramps, blended fractional frames, `K.beat`, whip/zoom-through/luma-wipe transitions.
-  Next: captions recipe, director v2 using the recipes, lint v2.
+  profiling, director, `lint_edit` (ADR-031), recipes part 1 (ADR-033), captions (ADR-034)
+  done. Next: director v2 using the recipes, lint v2, recipes part 3.
 - **Active Goal:** Agent drops clips in a folder -> `ingest`/`draft` -> writes edit.html in
   any web code (nothing built in is a ceiling) -> looks at frames -> `lint_edit` -> exports
   fast. The editor must never be the creativity bottleneck (AGENTS.md rule).
 
-- **Environment Status:** `kinetix doctor` all tiers OK; libraries in `models/libs/`
-  (gsap 3.12.5, three 0.170.0, lottie 5.12.2, anime 3.2.2; sha256-pinned in vendor.toml).
-  Whisper on CPU. Media: `../wolf.mp4`, `examples/montage/clips/` (also used by
-  examples/velocity via `../montage/clips`), `bench/media/` (gitignored). Dogfood:
-  `uv run kinetix mcp --http --port 8765` (as a tracked background task) +
-  `bench/mcp_call.py <tool> '<json>'`; restart the server after code changes.
+- **Environment Status:** `kinetix doctor` all tiers OK; libraries in `models/libs/`.
+  Whisper on CPU (cublas64_12.dll missing for CUDA; ~1x real time). Media: `../wolf.mp4`,
+  `examples/montage/clips/` (velocity uses `../montage/clips`), `examples/captions/clips/
+  talk.mp4` (gitignored; SAPI TTS over the dance clip, command in that edit.html),
+  `bench/media/` (gitignored). Dogfood: `uv run kinetix mcp --http --port 8765` as a
+  tracked background task + `bench/mcp_call.py <tool> '<json>'`; restart after changes.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff/ty clean, **146 passed** (the toolkit compile test now covers transitions).
-  - test_recipes.py (7): fractional frame 10.5 = mean(10, 11) and 10.25 = 3:1 blend; linear
-    1 -> 0.25 ramp reaches clip frame 15 at edit frame 40 (closed form) and holds after the
-    last stop; K.beat phase; each transition = outgoing at p 0, incoming at p 1, cut at 0.5;
-    a 4:3 outgoing shot under a 16:9 one is pixel-identical to drawing it alone.
-  - Via MCP: examples/velocity export 192 fps cold (172 after the ending fix), one-change
-    re-export 1.8 s (2 segments), `lint_edit` 100; frames looked at: whip on 0.75, velocity
-    blends, title lower-left, zoom-through 4.25, luma wipe 5.83, whip+ink 7.55, slow hang end.
+  - Gate: ruff/ty clean, **153 passed in 170 s**: OVER the 2-minute suite budget (was 91 s).
+  - test_captions.py (6): pauses/sentence ends, balanced lines break at punctuation and not
+    on weak words, real SAPI speech: words align with the audio energy (+-0.2 s), runtime
+    phrase/word states + stable markup + author styles kept, `k.data` load + 404 error.
+  - test_taste: pulse tells music (1.0) from scattered onsets (< 0.9).
+  - Via MCP: `captions` 0.18 s cached, 1.7K-char response, file written into the edit;
+    examples/captions export 135-163 fps, lint 100 (rhythm skipped: no pulse, 0.79);
+    all music examples still 100 with 18-22 beats. Frames looked at: words arrive with the
+    voice, serif emphasis, "Faster."/"Tighter." hits, no reflow after the metrics fix.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/runtime/kinetix.js` — time/frame blend, ramp, beat, fits
-  - `src/kinetix/runtime/glsl/transition.glsl` — whip, zoom-through, luma wipe
-  - `src/kinetix/mcp_server.py` — instructions name the recipes
-  - `tests/test_recipes.py` — known answers for recipes
-  - `examples/velocity/edit.html` — velocity edit showcasing recipes
-  - docs: ADR-033, SKILL (time, transitions, velocity), PLAN, ARCHITECTURE, README
+  - `src/kinetix/captions.py` — words to readable phrases
+  - `src/kinetix/api.py`, `capabilities.py` — `captions` capability, lint pulse gate
+  - `src/kinetix/ears.py` — whisper fed 16 kHz (bug)
+  - `src/kinetix/taste.py` — `pulse` gate for rhythm rules
+  - `src/kinetix/runtime/kinetix.js` — k.data, K.caption, K.captionInto
+  - `tests/test_captions.py`, `tests/test_taste.py` — known answers
+  - `examples/captions/edit.html` (+ captions.json) — kinetic captions example
+  - docs: ADR-034, SKILL (data, captions), PLAN, ARCHITECTURE, README, AGENTS, MCP text
 - **Locked Invariants / Gotchas Discovered:**
-  - kinetix.js must load BEFORE any library (it installs the clock); GSAP's root keeps its
-    children (`autoRemoveChildren = false`) or a plan-then-render export cannot rewind.
-  - A fractional source position = `sourceFrame` + `next` + `mix` (1/256 steps) in the draw
-    command and its identity; `tex()` mixes. Extras (`textures`) take whole frames only.
-  - Transition toolkit declares `uniform sampler2D from` + `fromFit`: authors must not
-    redeclare `from`. Any extra texture can declare `<name>Fit` for its own aspect fit.
-  - Lint judges the exported MP4: drops/half-beats on the grid; a drop is hit by a cut or a
-    picture change >= 3x its surrounding second within 50 ms.
+  - ANALYZER_VERSION 5: word times before it were 1.378x late (22050 Hz fed as 16 kHz).
+  - Lint rhythm rules need a pulse: >= 0.9 of onsets on the beat grid (speech ~0.8).
+  - Captions: emphasis is the agent's reading decision (data-w), not acoustic; keep weight
+    and width equal across word states; drive motion from --p/--in/--out, never CSS
+    animations on inserted spans (start time differs between render orders).
+  - Transition toolkit declares `from` + `fromFit`; fractional frames blend via `tex()`.
+  - Run lint (ruff) AFTER the last docs edit: twice a docs patch broke mcp_server line
+    length after the gate had already passed.
   - `eyes.gray_frames` returns the 160x90 thumb. pyproject sets `-q`: never add `-q`.
-  - Never start the MCP server detached (`&`): run it as a tracked background task, or you
-    must hunt its PID by port to stop it.
-  - Taste: dark ink on bright plates; library or own font files; anchor type off-centre;
-    the last velocity hit hangs in slow motion (never run a clip out).
 
 - **Exact Next 1–3 Steps:** (PLAN.md P1)
-  1. Captions recipe from `analyze --words`: phrase chunks, emphasis by weight/width axis,
-     no karaoke; a lint rule for caption readability (contrast) if cheap.
-  2. Director v2 using the recipes: ramps into drops, whips on flow direction, content-aware
-     titles; its test asserts `lint_edit` 100 on the rendered draft.
-  3. lint v2: type contrast vs plate, type over faces, strobe safety.
+  0. Suite back under 2 min: `uv run pytest --durations=15`; share one browser/page across
+     the new recipe/caption tests (each render_frame opens a page) before adding more.
+  1. Director v2 using the recipes: velocity ramps into drops, whips on flow direction,
+     captions when a clip has speech; its test asserts `lint_edit` 100 on the render.
+  2. lint v2: type contrast vs the plate under it, type over faces, strobe safety.
+  3. Recipes part 3: flow interpolation for < 0.4x slow motion, camera-move motion blur.
 - **Open questions for the user:** none blocking.
 
 - **Read On Demand:** `ARCHITECTURE.md` | `PLAN.md` | `DECISIONS.md` | `SKILL.md`

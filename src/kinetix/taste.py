@@ -56,6 +56,25 @@ def _near(sorted_frames: list[int], frame: int, tolerance: int) -> bool:
     return i < len(sorted_frames) and sorted_frames[i] <= frame + tolerance
 
 
+# Share of audio onsets that land on the beat grid (beats + half-beats) for the beat rules
+# to apply. A beat tracker always returns a regular grid, even over speech, and phrases
+# after a pause read as "drops": the captions example scored 73 on 5 false dead drops.
+# Measured on our exports: music 0.97, speech 0.79-0.82 (one track, one TTS voice: thin).
+PULSE_MIN = 0.9
+
+
+def pulse(onsets: list[int], beats: list[int], fps: float) -> float:
+    """How strongly the audio follows its beat grid: the fraction of onsets on it, 0..1."""
+    if len(beats) < MIN_BEATS:
+        return 0.0
+    tol = max(1, round(0.035 * fps))
+    grid = sorted({*beats, *((a + b) // 2 for a, b in pairwise(beats))})
+    inside = [o for o in onsets if beats[0] - tol <= o <= beats[-1] + tol]
+    if not inside:
+        return 0.0
+    return sum(_near(grid, o, tol) for o in inside) / len(inside)
+
+
 def visual_hit(motion: list[float], frame: int, tolerance: int, fps: float) -> bool:
     """A punch, flash, slam or whip on ``frame``: picture change near it at least 3x the
     median of the second around it. Measured on the examples: a title slam that moves a

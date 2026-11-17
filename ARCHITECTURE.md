@@ -26,7 +26,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame, export, lint_edit |
+| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame, export, lint_edit, captions |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
@@ -38,7 +38,8 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
 | `director` | pure planner: music beats/drops + footage motion/impacts -> cut list; writes the draft edit.html |
 | `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |
-| `taste` | pure lint rules: rhythm over the export's cuts/beats/drops/motion, code habits over edit.html, capped score |
+| `taste` | pure lint rules: rhythm over the export's cuts/beats/drops/motion (only when the audio has a pulse), code habits over edit.html, capped score |
+| `captions` | pure: frame-timed words -> phrases (pauses, sentence ends, balanced lines by exact DP) in seconds |
 | `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
 | `serve`, `browser` | loopback server (routes, mounts, handlers, PUT sink, Range); Chrome launch/probe |
 | `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |

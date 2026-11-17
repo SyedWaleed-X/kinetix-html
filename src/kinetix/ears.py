@@ -24,6 +24,9 @@ from kinetix.proc import require, run_bytes
 
 AUDIO_FIX = "uv sync --extra audio"
 SAMPLE_RATE = 22050  # librosa's native analysis rate; beat tracking gains nothing above it
+# faster-whisper takes a bare sample array and assumes 16 kHz. Fed 22050 Hz samples, every
+# word time came out 1.378x late (a 12.4 s clip had words ending at 15.9 s).
+WHISPER_RATE = 16000
 DROP_WINDOW_S = 0.5  # energy is compared across windows this long either side of a frame
 DROP_MIN_RISE = 0.2  # of full-scale energy; smaller rises are phrasing, not a drop
 DROP_SPACING_S = 1.0
@@ -67,10 +70,10 @@ def available() -> bool:
     return importlib.util.find_spec("librosa") is not None
 
 
-def decode_mono(src: Path) -> Samples:
+def decode_mono(src: Path, rate: int = SAMPLE_RATE) -> Samples:
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn", "-ac", "1"]
-    raw = run_bytes([*cmd, "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"])
+    raw = run_bytes([*cmd, "-ar", str(rate), "-f", "f32le", "-"])
     return np.frombuffer(raw, dtype=np.float32)
 
 
@@ -139,7 +142,7 @@ def transcribe(src: Path, fps: Fraction, *, model_name: str = "small") -> Transc
     if importlib.util.find_spec("faster_whisper") is None:
         raise KinetixError("audio tier is not installed", fix=AUDIO_FIX)
     whisper: Any = importlib.import_module("faster_whisper")
-    samples = decode_mono(src)
+    samples = decode_mono(src, WHISPER_RATE)
     failures: list[str] = []
     for device, compute_type in WHISPER_DEVICES:
         try:

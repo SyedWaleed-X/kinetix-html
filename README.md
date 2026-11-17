@@ -39,6 +39,7 @@ uv run kinetix preview my-edit                     # live player with audio
 uv run kinetix render-frame my-edit 120            # one frame as PNG
 uv run kinetix export my-edit                      # GPU render to MP4; re-run after edits
 uv run kinetix lint-edit my-edit                   # score 0-100 + timed fixes, like a picky editor
+uv run kinetix captions talk.mp4 --out my-edit/captions.json  # what is said, as caption phrases
 uv run kinetix watch my-edit                       # re-export on every save (warm browser)
 uv run kinetix rotoscope clip.mp4 "0.5,0.4" --start 0 --end 200   # alpha matte (roto tier)
 uv run kinetix depth clip.mp4                      # steady depth video (roto tier)
@@ -48,7 +49,8 @@ uv run kinetix mcp                                 # MCP over stdio (or --http -
 Agents: read `SKILL.md` first. Claude Code: `claude mcp add kinetix -- uv run kinetix mcp`.
 Examples: `examples/opener` (GSAP/CSS titles behind a rotoscoped subject), `examples/wolf`,
 `examples/montage` (three clips cut to music), `examples/velocity` (speed ramps on the beat,
-whip / zoom-through / luma-wipe transitions).
+whip / zoom-through / luma-wipe transitions), `examples/captions` (word-timed kinetic
+captions; the picture reacts to the words).
 
 ## Optional AI tiers
 

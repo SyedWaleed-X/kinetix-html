@@ -31,8 +31,9 @@ INSTRUCTIONS = (
     "calling an edit done. Nothing built in is a ceiling: any shader, font file, JS library "
     "or HTML in the edit folder works frame-exact. Speed ramps (`k.ramp`), beat phase "
     "(`K.beat`) and transitions (`kx_whip`, `kx_zoomthrough`, `kx_lumawipe`) are recipes "
-    "in SKILL.md. `rotoscope` and `depth` are cached AI passes for type behind a subject, "
-    "focus pulls and depth fog. Everything is cached by content hash."
+    "in SKILL.md; `captions` turns speech into phrases for `K.caption`. `rotoscope` and "
+    "`depth` are cached AI passes for type behind a subject, focus pulls and depth fog. "
+    "Everything is cached by content hash."
 )
 
 
