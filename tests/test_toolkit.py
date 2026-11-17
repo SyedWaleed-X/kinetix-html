@@ -23,6 +23,8 @@ ALL_EFFECTS = """
       c = kx_vignette(c, uv, 0.3, 0.6);
       c = kx_ink(c, 0.5, 0.02, 0.0) + kx_invert(c, 0.0) * 0.0 + kx_halftone(c, 8.0, 0.0) * 0.0;
       c += kx_speedlines(uv, vec2(0.5), 90.0, 0.0) + kx_hash(uv) * 0.0 + kx_ign(uv) * 0.0;
+      c += (kx_whip(uv, 0.3, 0.0, 0.4) + kx_zoomthrough(uv, 0.3, vec2(0.5), 1.0)
+        + kx_lumawipe(uv, 0.3, 0.1, 0.0) + kx_from(uv)).rgb * 0.0;
       return vec4(kx_grain(c, 0.02) + kx_luma(c) * 0.0, 1.0);
     }`);
   const base = k.shader(`vec4 pixel(vec2 uv) { return vec4(uv, 0.5, 1.0); }`);

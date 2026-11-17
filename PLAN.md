@@ -22,7 +22,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Type library (13 OFL families, variable axes, offline) | done |
 | Director pass: clips in -> first-draft edit (beat cuts, drops, title, look) | done |
 | Taste linter: `lint_edit` scores any edit from its export, with fixes | done |
-| Agent quality: recipes, director v2, lint v2 | **next** |
+| Recipes part 1: speed ramps, frame blending, beat phase, transitions | done |
+| Agent quality: captions recipe, director v2 (uses the recipes), lint v2 | **next** |
 | Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
 
@@ -46,9 +47,12 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
       0.3 s warm; found a dead drop in examples/opener (fixed with a punch-in).
 - [ ] lint v2: type contrast vs the plate under it, type over faces/subjects, palettes,
       flash/strobe safety (needs per-layer renders or a face pass).
-- [ ] **Recipes as code, not presets**: transitions (whip, match cut on flow, zoom,
-      luma wipe), kinetic captions from word timestamps, speed ramps with flow-blended
-      frames, beat-reactive uniforms (`K.beat(f)`), camera moves with motion blur.
+- [x] **Recipes, part 1** (ADR-033): `k.ramp` speed curves, fractional source frames
+      that blend, `K.beat`, transitions `kx_whip`/`kx_zoomthrough`/`kx_lumawipe` with the
+      outgoing shot fitted by its own aspect; `examples/velocity` (lint 100, 172-192 fps).
+- [ ] Recipes, part 2: kinetic captions from word timestamps (not karaoke), optical-flow
+      frame interpolation for slow motion below 0.5x, camera moves with motion blur from
+      their own velocity, match cut on flow direction chosen from analysis.
 - [ ] three.js example (3D type in the footage via depth) + Lottie example.
 
 ### P2 — Prove it

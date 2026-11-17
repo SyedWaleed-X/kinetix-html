@@ -47,7 +47,8 @@ uv run kinetix mcp                                 # MCP over stdio (or --http -
 
 Agents: read `SKILL.md` first. Claude Code: `claude mcp add kinetix -- uv run kinetix mcp`.
 Examples: `examples/opener` (GSAP/CSS titles behind a rotoscoped subject), `examples/wolf`,
-`examples/montage` (three clips cut to music).
+`examples/montage` (three clips cut to music), `examples/velocity` (speed ramps on the beat,
+whip / zoom-through / luma-wipe transitions).
 
 ## Optional AI tiers
 

@@ -101,7 +101,21 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
   stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic),
   `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1),
   `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
-  speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`.
+  speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,
+  `K.beat(f, beats)` -> `{ index, phase 0..1, since, until, length }` (binary search).
+- **Time is a material.** `s.draw(clip, { time: seconds })` shows the source at any time,
+  and `frame` may be fractional: between two frames `tex()` blends them, so slow motion
+  and ramps never judder (exact for every shader, opacity and blend; free on whole frames).
+  `const t = k.ramp([[frame, speed, ease?], ...])` is a speed curve (1 = real time, 0.25 =
+  4x slow, 3 = fast; ease = how the speed arrives) integrated once: `t(f)` = source seconds
+  by edit frame f, O(1). `s.draw(clip, { time: from + t(s.frame) })`.
+- **Transitions in one draw** (`kx_whip`, `kx_zoomthrough`, `kx_lumawipe`): draw the
+  incoming clip with the shader, pass the outgoing one as `textures: { from: [clipA,
+  frameA] }` (the toolkit declares `from` and fits it by its own aspect). `p` 0..1 across
+  the transition, the cut at p = 0.5: put it on the beat. `kx_whip(uv, p, degrees, travel)`
+  (use the outgoing shot's `flow_dir_deg`), `kx_zoomthrough(uv, p, center, depth)`,
+  `kx_lumawipe(uv, p, soft, invert)`, `kx_from(uv)` to read the outgoing shot yourself.
+  Any extra texture `name` gets its own cover fit as `uniform vec2 nameFit;` if declared.
 - **GLSL toolkit** — call any `kx_*` function in a shader; it is included automatically
   (`runtime/glsl/*.glsl`, all measured at ~200 fps 1080p, i.e. free next to decode):
   `kx_dirblur(uv, dirUv)`, `kx_dirblur_deg(uv, deg, px)` (motion blur; use analyze's
@@ -223,8 +237,10 @@ Colour, type, layout
 - **Halation + grain:** warm bloom on highlights only, fine grain last, both subtle. Hash
   grain from `floor(gl_FragCoord.xy)` plus a *hashed* frame offset — adding `frame * c`
   directly makes visible diagonal bands.
-- **Speed ramps:** slow into the hit, snap out; ramp boundaries on beats. Use `s.draw(clip,
-  { frame })` to choose the exact source frame yourself.
+- **Velocity (speed ramps on the beat):** on each hit snap to ~0.25x in 2 frames, hang,
+  then accelerate (`inCubic`) to ~2.5x into the next hit; average ~1x so footage lasts.
+  Let the LAST hit hang in slow motion: running fast past it uses up the clip and ends on
+  a held frame. Build the stops from the beat list (`examples/velocity`, `velocity()`).
 - **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
   contrast first, the effects second.
 - **Type behind a subject on a bright plate:** dark ink on fog/snow/sky reads; white with

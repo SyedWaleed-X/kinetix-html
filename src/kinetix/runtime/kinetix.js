@@ -154,6 +154,20 @@
     return since < tail ? (1 - since / tail) ** power : 0;
   }
 
+  // Where f sits in a sorted beat list: { index (-1 before the first), phase 0..1 through
+  // the current beat, since / until (frames to the last / next beat), length }. Drive
+  // anything rhythmic: scale = 1 + 0.04 * (1 - beat.phase) ** 3 pumps on every beat.
+  function beat(f, beats) {
+    let lo = 0, hi = beats.length; // first beat strictly after f
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (beats[mid] <= f) lo = mid + 1; else hi = mid; }
+    const prev = lo > 0 ? beats[lo - 1] : null, next = lo < beats.length ? beats[lo] : null;
+    const length = prev !== null && next !== null ? next - prev
+      : beats.length > 1 ? (beats[beats.length - 1] - beats[0]) / (beats.length - 1) : Infinity;
+    const since = prev === null ? Infinity : f - prev;
+    return { index: lo - 1, phase: prev === null ? 0 : Math.min(since / length, 1), since,
+      until: next === null ? Infinity : next - f, length };
+  }
+
   // Camera-shake offset [dx, dy] in pixels: smooth value noise (not per-frame jitter, which
   // reads as a glitch), `amount` px peak, `speed` = noise cycles per frame. 0.18 is ~11 Hz
   // at 60 fps, the range real impact shake lives in; 0.35 already reads as vibration.
@@ -260,13 +274,16 @@
       precision highp float;
       in vec2 uv; in vec2 screen;
       uniform sampler2D src; uniform bool srcFlip; uniform vec2 srcScale;
+      uniform sampler2D srcNext; uniform float srcMix; // fractional source frame: the next one
       uniform float frame; uniform float time; uniform float opacity; uniform vec2 resolution;
       out vec4 outColor;
       vec4 tex(vec2 p) {
         vec2 q = 0.5 + (p - 0.5) * srcScale;
         if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) return vec4(0.0);
         if (srcFlip) q.y = 1.0 - q.y;
-        return texture(src, q);
+        vec4 c = texture(src, q);
+        // A uniform branch: free when the draw is on a whole frame (srcMix = 0).
+        return srcMix > 0.0 ? mix(c, texture(srcNext, q), srcMix) : c;
       }
       // tex() with coordinates held inside the picture. Use it for anything that samples
       // around the pixel (blurs, splits, glows): past the edge tex() is transparent, which
@@ -470,6 +487,8 @@
           return result;
         };
       }));
+      // Source seconds -> source frame position, fractional (for time remaps and slow motion).
+      resource.frameOf = (seconds) => (seconds * resource.asset.fps[0]) / resource.asset.fps[1];
       // Source frame shown at a given edit-local frame, by exact rational arithmetic.
       resource.frameAt = (localFrame, start = 0) => {
         const [an, ad] = resource.asset.fps;
@@ -553,6 +572,18 @@
         return { name, resource, sourceFrame, key: undefined };
       });
     }
+    // A source position (frames, may be fractional) -> the frame to show plus, between two
+    // frames, the next one and how far towards it. Slow motion and speed ramps blend
+    // neighbouring frames instead of repeating one (a 4x slow-mo would otherwise judder at
+    // 15 fps). The mix is quantised to 1/256 so identical positions hash identically.
+    function between(resource, exact) {
+      const last = resource.frames - 1;
+      const at = Math.min(Math.max(exact, 0), last);
+      const k = Math.floor(at + 1 / 512);
+      const mix = Math.round((at - k) * 256) / 256;
+      if (mix <= 0 || mix >= 1 || k >= last) return { sourceFrame: Math.min(Math.round(at), last), next: null, mix: 0 };
+      return { sourceFrame: k, next: { name: 'srcNext', resource, sourceFrame: k + 1, key: undefined }, mix };
+    }
     function record(f, planning = false) {
       setClock(f, RATE, planning);
       const commands = [];
@@ -572,7 +603,11 @@
           // frame), start (video source offset), key (canvas change key).
           draw(resource, opts = {}) {
             const o = { op: 'draw', resource, ...opts, local, extra: extras(opts.textures, local) };
-            if (resource.kind === 'video') o.sourceFrame = opts.frame ?? resource.frameAt(local, opts.start || 0);
+            if (resource.kind === 'video') {
+              const exact = opts.time !== undefined ? resource.frameOf(opts.time)
+                : opts.frame ?? resource.frameAt(local, opts.start || 0);
+              Object.assign(o, between(resource, exact));
+            }
             commands.push(o);
           },
           // A full-frame procedural shader with no source texture (extra textures allowed).
@@ -627,7 +662,8 @@
             : `c${r.id}:${key !== undefined ? num(key) : `opaque.${fingerprint}.${f}`}`);
         const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
         if (c.op !== 'draw') { parts.push(`${c.op}|${sh}|${un}|${c.local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
-        parts.push(`D|${what(c.resource, c.sourceFrame, c.key)}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
+        const mixed = c.next ? `~${c.mix}` : '';
+        parts.push(`D|${what(c.resource, c.sourceFrame, c.key)}${mixed}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
           + `${num(c.h, 'h')}|${num(c.scale, 1)}|${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|`
           + `${c.blend || ''}|${sh}|${un}|${c.local}|${ex}`);
       }
@@ -662,6 +698,7 @@
       const uses = [];
       for (const c of commands) {
         if (c.op === 'draw') uses.push(c);
+        if (c.next) uses.push(c.next);
         for (const e of c.extra || []) uses.push(e);
       }
       for (const u of uses) {
@@ -744,7 +781,18 @@
         const at = locate(entry, e.name);
         if (at === null) throw new Error(`textures.${e.name}: declare \`uniform sampler2D ${e.name};\` in the shader and use it`);
         gl.uniform1i(at, 1 + i);
+        // Its own fit for the layer's box: a 3:2 clip under a 16:9 one must not stretch.
+        const fitAt = locate(entry, `${e.name}Fit`);
+        if (fitAt !== null) gl.uniform2fv(fitAt, fitScale(c.fit, c.box || [WIDTH, HEIGHT], e.resource.naturalSize));
       });
+      const unit = 1 + (c.extra || []).length;
+      const mixAt = locate(entry, 'srcMix');
+      if (mixAt !== null) gl.uniform1f(mixAt, c.next ? c.mix : 0);
+      if (c.next) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, c.next.texture);
+        gl.uniform1i(locate(entry, 'srcNext'), unit);
+      }
       gl.activeTexture(gl.TEXTURE0);
       setUniforms(entry, c.uniforms);
       gl.blendFunc(...(BLENDS[c.blend || 'normal'] || BLENDS.normal));
@@ -774,6 +822,7 @@
           const full = c.resource.kind !== 'html';
           const w = c.w ?? (full ? WIDTH : natural[0]), h = c.h ?? (full ? HEIGHT : natural[1]);
           const matrix = toClip(c.x ?? WIDTH / 2, c.y ?? HEIGHT / 2, w, h, c.scale ?? 1, c.rotation ?? 0);
+          c.box = [w, h];
           const scaleUv = c.resource.kind === 'html' ? [1, 1] : fitScale(c.fit, [w, h], natural);
           run(programFor(c.shader ? c.shader.source : PASS_THROUGH), c, f, matrix, c.texture, false, scaleUv);
         }
@@ -1011,7 +1060,22 @@ R${fingerprint}.${f}`;
     });
     host.ready.catch(() => {}); // surfaced on screen and to the exporter; not an unhandled rejection
 
-    return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene };
+    // Speed ramp: stops [[editFrame, speed, ease?], ...] (speed 1 = real time, 0.25 = 4x
+    // slow motion, 3 = fast; ease = how the speed ARRIVES, like K.key). Returns t(f): source
+    // seconds elapsed by edit frame f (fractional f fine). Draw with
+    // s.draw(clip, { time: from + ramp(s.frame) }). Integrated once with the midpoint rule
+    // into prefix sums, so any frame costs O(1) and footage never jumps when speed changes.
+    function ramp(stops) {
+      if (!Array.isArray(stops) || !stops.length) throw new Error('k.ramp: expected [[frame, speed, ease?], ...]');
+      const sums = new Float64Array(FRAMES + 2);
+      for (let i = 0; i <= FRAMES; i++) sums[i + 1] = sums[i] + key(i + 0.5, stops) / RATE;
+      return (f) => {
+        const i = Math.min(Math.max(Math.floor(f), 0), FRAMES);
+        return sums[i] + (f - i) * key(i + 0.5, stops) / RATE;
+      };
+    }
+
+    return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene, ramp };
   }
 
   // Kinetix.time: the frame being rendered, for code outside scene callbacks (an rAF loop,
@@ -1034,7 +1098,7 @@ R${fingerprint}.${f}`;
     fonts.push(...faces);
   }
   window.Kinetix = {
-    edit, ease, key, lerp, clamp, remap, random, pulse, shake, toFrame, time, hash: hash53,
+    edit, ease, key, lerp, clamp, remap, random, pulse, beat, shake, toFrame, time, hash: hash53,
     fonts, declareFonts,
   };
 })();
