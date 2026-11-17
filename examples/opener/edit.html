@@ -116,15 +116,19 @@
   k.scene('opener', 0, 480, (s) => {
     const f = s.frame;
     const source = wolf.frameAt(f);
+    // The first drop (0.75 s, frame 45) gets a punch-in on the plate; lint-edit caught that
+    // it used to land on nothing. Later drops are hit by the title's own moves.
+    const punch = 0.06 * K.pulse(f, [45], 18, 2);
+    const scale = 1.06 - 0.04 * (f / 480) + punch;
     // Rack focus: the snow-lit distance first, then the wolf as the title lands.
     const look = { focus: K.key(f, [[0, 0.1], [40, 0.1], [110, 0.7, 'inOutCubic']]), cutout: 0 };
     const textures = { depth: [depth, source] };
-    s.draw(wolf, { scale: 1.06 - 0.04 * (f / 480), shader: lens, uniforms: look, textures });
+    s.draw(wolf, { scale, shader: lens, uniforms: look, textures });
     s.draw(titles);
     // The wolf and its sword are always in front of the title: type lives in the fog.
     if (source >= MATTE.start && source < MATTE.end) {
       s.draw(wolf, {
-        scale: 1.06 - 0.04 * (f / 480), shader: lens, uniforms: { ...look, cutout: 1 },
+        scale, shader: lens, uniforms: { ...look, cutout: 1 },
         textures: { ...textures, matte: [matte, source - MATTE.start] },
       });
     }

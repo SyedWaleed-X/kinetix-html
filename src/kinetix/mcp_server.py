@@ -26,7 +26,10 @@ INSTRUCTIONS = (
     "it, look, and rewrite what is generic. Or `new_edit` and write edit.html "
     "(HTML/CSS/JS/GLSL; SKILL.md in the project root is the SDK and the craft rules), "
     "check your own frames with `render_frame`, and `export` "
-    "(only changed segments re-render). `rotoscope` and `depth` are cached AI passes for "
+    "(only changed segments re-render). `lint_edit` scores the result like a picky editor "
+    "(off-beat cuts, dead drops, UI fonts, ...) with a fix per finding: run it before "
+    "calling an edit done. Nothing built in is a ceiling: any shader, font file, JS library "
+    "or HTML in the edit folder works frame-exact. `rotoscope` and `depth` are cached AI passes for "
     "type behind a subject, focus pulls and depth fog. Everything is cached by content hash."
 )
 

@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from kinetix import cache, depth, director, ears, eyes, media, project, roto, sheet, vendor
+from kinetix import cache, depth, director, ears, eyes, media, project, roto, sheet, taste, vendor
 from kinetix import export as export_pass
 from kinetix import proxy as proxy_pass
 from kinetix.depth import Depth
@@ -672,4 +672,61 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
         export=f'uv run kinetix export "{edit_dir.resolve().as_posix()}"',
         seconds=round(time.perf_counter() - started, 3),
         notes=notes,
+    )
+
+
+# --- judging an edit: the taste linter ---------------------------------------------------
+
+LINT_CAP = 40  # findings listed; `counts` always covers all of them
+
+
+@dataclass(frozen=True, slots=True)
+class Lint:
+    score: int  # 0-100: 100 minus capped penalties per rule (taste.WEIGHTS)
+    counts: dict[str, int]  # findings per rule, all of them
+    findings: list[taste.Finding]  # worst rules first, at most LINT_CAP
+    cuts: int  # cuts seen in the exported picture
+    beats: int  # beats heard in the exported audio (0: rhythm rules skipped)
+    export: str  # the MP4 that was judged
+    notes: list[str]
+    seconds: float
+
+
+def lint_edit(edit: str) -> Lint:
+    """Judge an edit like a picky editor: exports it (cached: free when nothing changed),
+    analyses the MP4 the viewer will get, and flags cuts off the beat grid, drops that land
+    mid-shot, runs of equal shot lengths, frozen picture, default UI fonts, one easing for
+    every move and fade-only entrances. Each finding has a time and a fix. Use it on every
+    draft: fix the worst rule, re-run (only changed segments re-render). Score 0-100.
+    """
+    started = time.perf_counter()
+    source = project.locate(Path(edit))
+    made = export(str(source))
+    seen = analyze(made.path)
+    full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+    audio: dict[str, Any] = full.get("audio") or {}
+    fps = made.fps_num / made.fps_den
+    beats: list[int] = list(audio.get("beat_frames", []))
+    notes = list(seen.notes)
+    if len(beats) < taste.MIN_BEATS:
+        notes.append(
+            f"fewer than {taste.MIN_BEATS} beats heard in the export: beat and drop rules skipped"
+        )
+    library = frozenset(f.family for f in vendor.load_manifest().fonts)
+    findings = taste.rhythm(
+        list(full["cuts"]), beats, list(audio.get("drop_frames", [])), list(full["motion"]), fps
+    ) + taste.code(source.read_text(encoding="utf-8"), library)
+    counts: dict[str, int] = {}
+    for f in findings:
+        counts[f.rule] = counts.get(f.rule, 0) + 1
+    worst = sorted(findings, key=lambda f: (-taste.WEIGHTS[f.rule][0], f.time_s or 0.0))
+    return Lint(
+        score=taste.score(findings),
+        counts=counts,
+        findings=worst[:LINT_CAP],
+        cuts=len(full["cuts"]),
+        beats=len(beats),
+        export=made.path,
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
     )

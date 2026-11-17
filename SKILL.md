@@ -11,8 +11,9 @@ makes it deterministic, fast to render, and cheap to re-render after changes.
 
 **Nothing here is a ceiling.** The toolkit, type library and `/lib` libraries are a fast,
 offline head start, not a menu. Write any GLSL shader, any HTML/CSS/SVG, any JS; load any
-font (`@font-face` with a file in the edit folder) or any library (a file in the edit folder,
-or a CDN when online) — the runtime owns time for all of it. If something you need does not
+font (`@font-face` with a file in the edit folder: preloaded before frame 0 like the
+library's; a missing file fails with its family and path) or any library (a file in the edit
+folder, or a CDN when online) — the runtime owns time for all of it. If something you need does not
 work frame-exact and fast, that is a runtime bug to fix, not a limit to work around.
 
 ## 1. The loop
@@ -27,6 +28,7 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
 | Depth video (white = near) | `kinetix depth <clip> --start a --end b --out d.mp4` | `depth` |
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
+| **Judge it like an editor** (score + fixes) | `kinetix lint-edit <folder>` | `lint_edit` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
@@ -48,10 +50,16 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
    Long footage is fine: 20 minutes ingests in ~75 s and a full 1080p30 export of it
    renders at ~150 fps (~4.5 min). Look at any export with `inspect-frames` right away:
    a video without a proxy is read by seeking, not proxied first.
+5. `lint-edit` before calling it done (0.3 s warm). It judges the MP4 the viewer gets, so it
+   holds however you wrote the edit: cuts off the beat grid (beats, half-beats and drops
+   count), drops where nothing happens (no cut and no visual hit: punch, flash, slam), 4+
+   equal shot lengths, 1.5 s+ of frozen picture, default UI fonts, one easing for every
+   tween, fade-only entrances. Each finding has a time and a fix. Fix the worst rule, re-run.
+   A score of 100 is the floor, not the goal: then look at frames and judge taste.
 
 ## 2. SDK
 ```html
-<style> #title { width: 900px; font: 900 180px/0.85 "Arial Black"; color: #f3efe8; } </style>
+<style> #title { width: 900px; font: 900 180px/0.85 "Archivo"; color: #f3efe8; } </style>
 <div id="title">THE WOLF</div>
 <script src="/kinetix.js"></script>
 <script>

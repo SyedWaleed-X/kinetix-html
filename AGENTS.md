@@ -85,9 +85,10 @@ all can always be better, faster.
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
-  `rotoscope`, `depth`, `draft`, `new_edit`, `render_frame`, `export`) is ONE pure typed function in
-  `kinetix.api`, registered once in `kinetix.capabilities`, which generates the CLI command
-  (`--json` = stable output) and the MCP tool. Never hand-write a CLI-only or MCP-only feature.
+  `rotoscope`, `depth`, `draft`, `new_edit`, `render_frame`, `export`, `lint_edit`) is ONE
+  pure typed function in `kinetix.api`, registered once in `kinetix.capabilities`, which
+  generates the CLI command (`--json` = stable output) and the MCP tool. Never hand-write a
+  CLI-only or MCP-only feature.
 - Primitives in, frozen dataclass out, no printing, idempotent via the cache. Errors are
   `KinetixError(message, fix=...)`; the fix is a command or an exact line, never prose.
 - **AX rules**: the docstring IS the agent's documentation (say units, ranges, cost, how to
@@ -139,8 +140,10 @@ all can always be better, faster.
   find it (`-vv`, `--durations`), don't wait it out.
 
 ## Taste and creative license
-- `SKILL.md` holds the craft rules and bans; they are requirements. The `lint-edit` linter
-  will enforce the measurable ones. Look at frames before calling anything done.
+- `SKILL.md` holds the craft rules and bans; they are requirements. `lint-edit` enforces
+  the measurable ones on the exported MP4 (ADR-031): run it on every edit you make, and
+  when it flags something a viewer would not, fix the rule with a measurement, not the
+  edit. Look at frames before calling anything done.
 - Be ambitious where it is a real visual win: type behind the subject, rack focus, optical-
   flow blur, impact frames, beat-bound motion, GSAP/CSS kinetic type, shader particles.
 

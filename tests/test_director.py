@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from kinetix import api, director
+from kinetix import api, director, taste
 from kinetix.errors import KinetixError
 
 BEAT = 0.5  # 120 BPM
@@ -78,5 +78,10 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     assert "<span>T</span><span>E</span><span>S</span><span>T</span>" in page, "title letters"
     result = api.export(str(Path(made.path).parent), bitrate_mbps=2.0)
     assert abs(result.frames - made.duration_s * 60) <= 1
+    # The linter judges the exported picture and sound, not the plan: a draft cut on the beat
+    # grid must read as on the beat after rendering (whips and punches included).
+    judged = api.lint_edit(str(Path(made.path).parent))
+    assert judged.beats >= taste.MIN_BEATS and judged.cuts >= made.cuts - 2, judged
+    assert "off_beat_cut" not in judged.counts and "system_font" not in judged.counts, judged
     with pytest.raises(KinetixError, match="already exists"):
         api.draft(str(folder))

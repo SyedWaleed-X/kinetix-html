@@ -21,7 +21,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Examples: wolf (hits, roto, rack focus), montage (3 clips + music), opener (GSAP/CSS) | done |
 | Type library (13 OFL families, variable axes, offline) | done |
 | Director pass: clips in -> first-draft edit (beat cuts, drops, title, look) | done |
-| Agent quality: taste linter, recipes, director v2 | **next** |
+| Taste linter: `lint_edit` scores any edit from its export, with fixes | done |
+| Agent quality: recipes, director v2, lint v2 | **next** |
 | Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
 
@@ -40,9 +41,11 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
       impacts on drops, mono-to-colour, GSAP title; clips in -> exported MP4 in 10.5 s.
 - [ ] Director v2: shot variety by content (faces, subjects, flow direction for match
       cuts), speed ramps into drops, more than one look; word-timed captions.
-- [ ] **`lint-edit`** (ADR-015) as a capability over recorded commands + analysis: off-beat
-      cuts, equal shot lengths, opacity-only entrances, uniform easing/stagger, type
-      contrast vs the plate under it, type over faces, banned palettes. Bounded output.
+- [x] **`lint-edit`** (ADR-031): judges the exported MP4 + edit.html: off-beat cuts, dead
+      drops, metronome runs, frozen picture, UI fonts, one easing, fade-only entrances.
+      0.3 s warm; found a dead drop in examples/opener (fixed with a punch-in).
+- [ ] lint v2: type contrast vs the plate under it, type over faces/subjects, palettes,
+      flash/strobe safety (needs per-layer renders or a face pass).
 - [ ] **Recipes as code, not presets**: transitions (whip, match cut on flow, zoom,
       luma wipe), kinetic captions from word timestamps, speed ramps with flow-blended
       frames, beat-reactive uniforms (`K.beat(f)`), camera moves with motion blur.

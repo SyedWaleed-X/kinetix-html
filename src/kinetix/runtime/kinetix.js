@@ -982,7 +982,18 @@ R${fingerprint}.${f}`;
           // fallback font and later frames in the real one. Library faces load up front too:
           // text that first appears at frame 300 (or gets its font from JS) must not be
           // captured in a fallback font while the real one is still loading.
-          await Promise.all(fonts.map((f) => document.fonts.load(`${f.style} 400 1em "${f.family}"`)));
+          // Every face counts, not only the library's: an author's own @font-face (or a
+          // FontFace added from JS) is lazy and invisible while loading, so text that first
+          // appears mid-edit was captured blank (measured: 0.7% ink vs 10.8%).
+          await Promise.all([...document.fonts].map((face) => face.load().catch(() => {
+            const src = [...document.styleSheets].flatMap((sheet) => {
+              try { return [...sheet.cssRules]; } catch { return []; } // cross-origin sheet
+            }).find((rule) => rule instanceof CSSFontFaceRule
+              && rule.style.getPropertyValue('font-family').replace(/["']/g, '') === face.family.replace(/["']/g, ''));
+            const where = src ? ` from ${src.style.getPropertyValue('src')}` : '';
+            throw new Error(`font "${face.family.replace(/["']/g, '')}" failed to load${where}: `
+              + 'put the font file at that path, relative to edit.html');
+          })));
           await document.fonts.ready;
           if (!scenes.length) throw new Error('the edit declares no scenes: call k.scene(name, start, end, draw)');
           for (const track of audioTracks) {
