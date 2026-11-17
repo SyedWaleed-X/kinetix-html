@@ -428,7 +428,13 @@
     // Video: any frame is one HTTP Range request + one decode (see proxy.py for the format,
     // bench/bench_video.py for why it is one-frame-at-a-time: 4.5 ms per random frame).
     const BLOCK_FRAMES = 32, MAX_BLOCKS = 6, POOL = 4;
+    let loaded = false; // set once the edit is ready: resources declared later never load
+    const declareFirst = (call) => {
+      if (loaded) throw new Error(`${call} was called after the edit started: declare clips, audio and data at the top `
+        + 'of the script (const clip = k.video(...)), then use them inside scenes');
+    };
     function video(src) {
+      declareFirst(`k.video('${src}')`);
       const resource = { kind: 'video', id: nextId++, src, asset: null, pool: [], naturalSize: [WIDTH, HEIGHT] };
       resources.push(resource);
       pending.push(fetch(`/__kinetix/asset?src=${encodeURIComponent(src)}&height=${HEIGHT}`).then(async (response) => {
@@ -586,6 +592,7 @@
 
     // Audio is mixed into the export by ffmpeg and played in preview; `at` is an edit frame.
     function audio(src, { at = 0, gain = 1 } = {}) {
+      declareFirst(`k.audio('${src}')`);
       audioTracks.push({ src, at, gain });
     }
 
@@ -1141,6 +1148,7 @@ R${fingerprint}.${f}`;
             element.volume = clamp(track.gain); element.preload = 'auto';
             players.push({ element, track });
           }
+          loaded = true;
           resolve();
           show(0);
         } catch (error) {
@@ -1155,6 +1163,7 @@ R${fingerprint}.${f}`;
     // const lines = k.data('captions.json'); then read lines.value inside scenes. Data too
     // big for an agent's context lives in a file, not pasted into edit.html.
     function data(src) {
+      declareFirst(`k.data('${src}')`);
       const holder = { value: undefined };
       pending.push(fetch(src).then(async (response) => {
         if (!response.ok) throw new Error(`k.data('${src}'): ${response.status} ${response.statusText} (paths are relative to edit.html)`);

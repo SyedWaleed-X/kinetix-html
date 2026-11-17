@@ -17,6 +17,8 @@ FFMPEG_FIX = "install ffmpeg, then check with: uv run kinetix doctor"
 # means timestamps are irregular: the file is variable-frame-rate and needs a CFR conform.
 _VFR_TOLERANCE = 0.005
 _MAX_FPS_DENOMINATOR = 1001  # keeps NTSC rates exact (24000/1001) when snapping an average
+# A VFR file's base rate above this is a timebase multiple (90000/1), not a capture rate.
+_MAX_CAPTURE_FPS = 240
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +32,10 @@ class VideoStream:
     fps_den: int
     frames: int
     vfr: bool
+    # Display rotation from the file's display matrix (0/90/180/270, ffprobe's sign). width
+    # and height above are DISPLAY size: a phone held upright reports 1080x1920 even though
+    # its pixels are stored 1920x1080.
+    rotation: int = 0
 
     @property
     def fps(self) -> Fraction:
@@ -75,21 +81,43 @@ def _video(stream: dict[str, Any], duration_s: float) -> VideoStream:
     if nominal is None:
         raise KinetixError("video stream reports no frame rate")
     vfr = bool(base and average and abs(base - average) / base > _VFR_TOLERANCE)
-    # For VFR the base rate is often a meaningless timebase multiple; the average is what a
-    # constant-frame-rate conform should target.
-    fps = average.limit_denominator(_MAX_FPS_DENOMINATOR) if vfr and average else nominal
+    # VFR: conform to the capture rate (the base rate: a 30 fps phone clip with dropped
+    # frames stays a 30 fps grid, drops held), not the average, which re-times EVERY frame
+    # (measured: 30 fps with drops averaged to 23.6). A base rate that is a timebase
+    # multiple (90000/1) is no capture rate: then the average is the best grid there is.
+    if vfr and base and average and average <= base <= _MAX_CAPTURE_FPS:
+        fps = base
+    elif vfr and average:
+        fps = average.limit_denominator(_MAX_FPS_DENOMINATOR)
+    else:
+        fps = nominal
     counted = str(stream.get("nb_frames") or "")
+    rotation = _rotation(stream)
+    width, height = int(stream.get("width") or 0), int(stream.get("height") or 0)
+    if rotation in (90, 270):
+        width, height = height, width
     return VideoStream(
         codec=str(stream.get("codec_name") or "unknown"),
-        width=int(stream.get("width") or 0),
-        height=int(stream.get("height") or 0),
+        width=width,
+        height=height,
         pix_fmt=str(stream.get("pix_fmt") or "unknown"),
         bit_depth=_bit_depth(stream),
         fps_num=fps.numerator,
         fps_den=fps.denominator,
-        frames=int(counted) if counted.isdigit() else round(duration_s * fps),
+        # A conformed VFR stream has duration x rate frames, not the decoded count.
+        frames=round(duration_s * fps) if vfr or not counted.isdigit() else int(counted),
         vfr=vfr,
+        rotation=rotation,
     )
+
+
+def _rotation(stream: dict[str, Any]) -> int:
+    """0/90/180/270 from the display matrix side data (or the old `rotate` tag)."""
+    for side in stream.get("side_data_list") or []:
+        if "rotation" in side:
+            return round(float(side["rotation"])) % 360 // 90 * 90
+    tag = str((stream.get("tags") or {}).get("rotate") or "0")
+    return round(float(tag)) % 360 // 90 * 90 if tag.lstrip("-").isdigit() else 0
 
 
 def _is_footage(stream: dict[str, Any]) -> bool:

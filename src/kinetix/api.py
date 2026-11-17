@@ -146,8 +146,12 @@ def analyze(
     if info.video is None:
         raise KinetixError(f"{Path(src).name} has no video stream", fix="pass a video file")
     # ears.available() is in the key: installing the audio tier later must not be answered
-    # by a cached, audio-less analysis.
-    key = cache.key_of("analysis", ANALYZER_VERSION, info.sha256, height, words, ears.available())
+    # by a cached, audio-less analysis. So is the probed stream: when probing learns more
+    # (rotation, the VFR grid) the frame grid changes and old analyses must not answer.
+    key = cache.key_of(
+        "analysis", ANALYZER_VERSION, info.sha256, height, words, ears.available(),
+        asdict(info.video),
+    )  # fmt: skip
     out = cache.entry("analysis", key, ".json")
     if out.is_file():
         full = json.loads(out.read_text(encoding="utf-8"))

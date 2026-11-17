@@ -27,7 +27,9 @@ from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX, MediaInfo
 from kinetix.proc import require, run, run_bytes
 
-PROXY_VERSION = 4  # bump when the format or encode settings change: part of the cache key
+PROXY_VERSION = 5  # bump when the format or encode settings change: part of the cache key
+# 5: rotated sources (phones held upright) are decoded in software so ffmpeg applies their
+# display rotation; with CUDA frames it silently could not, and the proxy came out sideways.
 # The motion thumb: every frame at THUMB size, grayscale, written by the same ffmpeg pass that
 # builds the proxy. The motion/cut pass used to decode the proxy again: on a 20-minute 1080p
 # clip that decode was 112 of 185 s of ingest, with the CPU already saturated by one ffmpeg
@@ -148,12 +150,31 @@ def _key(info: MediaInfo, height: int, forced: str) -> str:
     )
 
 
+def _damage(stream: Path, index: Path, thumb: Path, meta: Path) -> str:
+    """Why a cached proxy cannot be trusted ("" when it can). A crash or a full disk can
+    leave a truncated stream: served as-is, an export "succeeded" over frames that were no
+    longer there. The stream must reach past its last indexed frame start."""
+    try:
+        offsets: list[int] = json.loads(index.read_text(encoding="utf-8"))
+        json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"unreadable index or metadata ({type(exc).__name__})"
+    size = stream.stat().st_size
+    if not offsets or size <= offsets[-1]:
+        return (
+            f"stream is {size} bytes, its last frame starts at byte {offsets[-1] if offsets else 0}"
+        )
+    if thumb.stat().st_size == 0:
+        return "empty motion thumb"
+    return ""
+
+
 def cached_proxy(info: MediaInfo, *, height: int = 720) -> Proxy | None:
     """The proxy for ``info`` if one is already built, without building it."""
     key = _key(info, height, "")
     paths = [cache.entry("proxy", key, s) for s in (".h264", ".idx.json", ".thumb.mp4")]
     meta = cache.entry("proxy", key, ".json")
-    if all(p.is_file() for p in paths) and meta.is_file():
+    if all(p.is_file() for p in paths) and meta.is_file() and not _damage(*paths, meta):
         return replace(Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True)
     return None
 
@@ -177,8 +198,13 @@ def build_proxy(
     thumb = cache.entry("proxy", key, ".thumb.mp4")
     meta = cache.entry("proxy", key, ".json")
     with cache.lock(f"proxy:{key}"):
+        damaged = ""
         if stream.is_file() and index.is_file() and thumb.is_file() and meta.is_file():
-            return replace(Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True)
+            damaged = _damage(stream, index, thumb, meta)
+            if not damaged:
+                return replace(
+                    Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True
+                )
 
         ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
         spec = encoder or _detected_encoder(ffmpeg)
@@ -191,7 +217,12 @@ def build_proxy(
         ):
             outputs = (tmp_stream, tmp_thumb, tmp_audio)
             result = None
-            if spec.kind == "nvenc":
+            if video.rotation:
+                note = (
+                    f"rotated {video.rotation} deg: software decode, so the display rotation is "
+                    "applied (CUDA frames cannot be rotated on the way in)"
+                )
+            elif spec.kind == "nvenc":
                 command = _command(
                     ffmpeg, info, spec, (target_w, target_h), outputs, gpu_decode=True
                 )
@@ -241,6 +272,9 @@ def build_proxy(
         )
         with cache.atomic_output(meta) as tmp_meta:
             tmp_meta.write_text(json.dumps(asdict(proxy), indent=2), encoding="utf-8")
+        if damaged:  # said once, by the call that rebuilt it; later cache hits are healthy
+            rebuilt = f"cached proxy was damaged ({damaged}): rebuilt"
+            return replace(proxy, note=f"{rebuilt}; {note}" if note else rebuilt)
         return proxy
 
 

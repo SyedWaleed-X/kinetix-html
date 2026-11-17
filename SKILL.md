@@ -109,6 +109,9 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
   `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
   speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,
   `K.beat(f, beats)` -> `{ index, phase 0..1, since, until, length }` (binary search).
+- Declare every `k.video` / `k.audio` / `k.data` at the top of the script, never inside a
+  scene (they load before frame 0; a late one fails with that fix). Phone clips held upright
+  come out portrait (their display rotation is applied); `fit: 'contain'` letterboxes them.
 - `k.data('file.json')` loads JSON from the edit folder before frame 0; read `.value` in
   scenes. Anything too big to paste (captions of a long talk, a cut list) lives in a file.
 - **Captions:** `captions` writes phrases (pause- and sentence-aware, balanced lines that

@@ -27,7 +27,8 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 | Director v2: velocity, motivated whips, drafts lint 100 | done |
 | Lint v2: measured type contrast, flash safety (WCAG) | done |
 | Agent quality: face pass -> lint v3 (type over faces) + director v3 | **next** |
-| Proof: benchmark vs HyperFrames/Remotion, chaos tests, preview==export check | after |
+| Chaos part 1: rotation, VFR, odd/10-bit/WebM, corrupt cache (4 real bugs fixed) | done |
+| Proof: benchmark vs HyperFrames/Remotion, chaos part 2, preview==export check | after |
 | Showcase: 1-minute beat-synced anime edit | after |
 
 ## Done (details in DECISIONS.md)
@@ -69,8 +70,11 @@ at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.
 ### P2 — Prove it
 - [ ] Benchmark vs HyperFrames and Remotion on the same composition + clip + machine,
       published as a table (ADR-002 must be proven or rewritten).
-- [ ] Chaos: VFR input, odd sizes, no audio, no GPU (forced libx264), 10-bit/anime input,
-      killed export resume, corrupted cache entry, offline (no `/lib` fetch).
+- [x] **Chaos, part 1** (ADR-038, `bench/chaos_spike.py`, tests/test_chaos.py): phones held
+      upright (rotation), VFR on the capture-rate grid, odd sizes, 10-bit HEVC, VP9 WebM,
+      3-frame clips, no audio, a half-written proxy (detected, rebuilt), late `k.video`.
+- [ ] Chaos, part 2: killed export resume, offline (no `/lib` fetch), forced libx264 export,
+      sources on a slow network drive, a 4K 60 fps source.
 - [ ] Preview == export check (frame hashes of the live player vs export, sampled).
 
 ### P3 — Showcase
