@@ -131,40 +131,54 @@ def _shots(
     return shots
 
 
-def observe(video: Path, fps: Fraction) -> Eyes:
-    """Single pass over ``video``: motion curve, cuts, per-shot flow, impact frames."""
-    flow_every = max(1, round(fps / FLOW_SAMPLES_PER_S))
-    dis = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
-    motion_values: list[float] = []
-    flow: list[tuple[int, float, float]] = []  # (frame, dx, dy) in frame-widths per frame
-    luma: list[tuple[float, float, float, float, float]] = []
-    linear = (np.arange(256, dtype=np.float64) / 255.0) ** 2.2  # display gamma -> light
+_LINEAR = (np.arange(256, dtype=np.float64) / 255.0) ** 2.2  # display gamma -> light
+Luma = tuple[float, float, float, float, float]
+
+
+def luma_of(frame: Gray) -> Luma:
+    """Relative luminance of the whole frame and its quarters (see `Eyes.luma`)."""
+    light = _LINEAR[frame]
     half_w, half_h = GRID_W // 2, GRID_H // 2
-    previous: Gray | None = None
-    for index, frame in enumerate(gray_frames(video)):
-        light = linear[frame]
-        top, bottom = light[:half_h], light[half_h:]
-        luma.append(
-            (
-                round(float(light.mean()), 4),
-                round(float(top[:, :half_w].mean()), 4),
-                round(float(top[:, half_w:].mean()), 4),
-                round(float(bottom[:, :half_w].mean()), 4),
-                round(float(bottom[:, half_w:].mean()), 4),
-            )
-        )
-        if previous is None:
-            motion_values.append(0.0)
-        else:
-            motion_values.append(float(cv2.absdiff(frame, previous).mean()) / 255.0)
-            if index % flow_every == 0:
-                # flow=None on purpose: DIS treats a passed-in array as the *initial* flow, and
-                # a stale field from before a cut would bias the result. The stub omits None.
-                field = dis.calc(previous, frame, None)  # ty: ignore[no-matching-overload]
-                # Both axes are normalised by width so the vector keeps its true direction.
-                dx, dy = float(field[..., 0].mean()), float(field[..., 1].mean())
-                flow.append((index, dx / GRID_W, dy / GRID_W))
-        previous = frame
+    top, bottom = light[:half_h], light[half_h:]
+    return (
+        round(float(light.mean()), 4),
+        round(float(top[:, :half_w].mean()), 4),
+        round(float(top[:, half_w:].mean()), 4),
+        round(float(bottom[:, :half_w].mean()), 4),
+        round(float(bottom[:, half_w:].mean()), 4),
+    )
+
+
+def motion_of(previous: Gray, frame: Gray) -> float:
+    return float(cv2.absdiff(frame, previous).mean()) / 255.0
+
+
+def new_flow() -> cv2.DISOpticalFlow:
+    return cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
+
+
+def flow_of(dis: cv2.DISOpticalFlow, previous: Gray, frame: Gray) -> tuple[float, float]:
+    """Mean optical flow between two thumbs, in frame-widths per frame (both axes by width,
+    so the vector keeps its true direction)."""
+    # flow=None on purpose: DIS treats a passed-in array as the *initial* flow, and a stale
+    # field from before a cut would bias the result. The stub omits None.
+    field = dis.calc(previous, frame, None)  # ty: ignore[no-matching-overload]
+    return float(field[..., 0].mean()) / GRID_W, float(field[..., 1].mean()) / GRID_W
+
+
+def flow_every(fps: Fraction) -> int:
+    """Flow is sampled on frames whose index is a multiple of this (~FLOW_SAMPLES_PER_S)."""
+    return max(1, round(fps / FLOW_SAMPLES_PER_S))
+
+
+def summarize(
+    motion_values: list[float],
+    flow: list[tuple[int, float, float]],
+    luma: list[Luma],
+    fps: Fraction,
+) -> Eyes:
+    """Per-frame measurements -> cuts, shots, impacts. ``flow`` holds the samples taken on
+    `flow_every` frames; samples on cut frames are dropped here."""
     motion = np.asarray(motion_values, dtype=np.float64)
     cuts = find_cuts(motion)
     # A cut frame's flow is garbage (two unrelated images), so it must not skew a shot.
@@ -179,3 +193,23 @@ def observe(video: Path, fps: Fraction) -> Eyes:
         flow=[(f, round(dx, 5), round(dy, 5)) for f, dx, dy in flow],
         luma=luma,
     )
+
+
+def observe(video: Path, fps: Fraction) -> Eyes:
+    """Single pass over ``video``: motion curve, cuts, per-shot flow, impact frames."""
+    every = flow_every(fps)
+    dis = new_flow()
+    motion_values: list[float] = []
+    flow: list[tuple[int, float, float]] = []  # (frame, dx, dy) in frame-widths per frame
+    luma: list[Luma] = []
+    previous: Gray | None = None
+    for index, frame in enumerate(gray_frames(video)):
+        luma.append(luma_of(frame))
+        if previous is None:
+            motion_values.append(0.0)
+        else:
+            motion_values.append(motion_of(previous, frame))
+            if index % every == 0:
+                flow.append((index, *flow_of(dis, previous, frame)))
+        previous = frame
+    return summarize(motion_values, flow, luma, fps)

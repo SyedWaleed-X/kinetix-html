@@ -1,0 +1,150 @@
+"""A1 review loop: the export analysed piecewise equals the MP4 analysed whole; review picks
+the right moments, reports exactly what changed, and stays small; render_frames is the
+same picture as render_frame."""
+
+import json
+import shutil
+from dataclasses import asdict
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from conftest import CLIP_FRAMES, FPS
+from kinetix import api, ears, export, exported, eyes, project, review, sheet
+from kinetix.capabilities import to_jsonable
+
+PAGE = """<!doctype html><meta charset="utf-8">
+<style>
+  #word {{ width: 640px; height: 360px; position: relative; }}
+  #t {{ position: absolute; left: 40px; top: 120px; font: 900 96px/1 "Archivo", sans-serif;
+    color: #ffffff; }}
+</style>
+<div id="word"><div id="t">{text}</div></div>
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const k = K.edit({{ size: [640, 360], fps: {fps}, frames: {frames} }});
+  const clip = k.video('clip.mp4');
+  k.audio('clip.mp4');
+  const word = k.html('#word');
+  // Frames 0-29: white type on a #ddd plate (a low_contrast finding at 0 s); then the clip.
+  const plate = k.shader(`vec4 pixel(vec2 uv) {{ return vec4(vec3(221.0 / 255.0), 1.0); }}`);
+  k.scene('a', 0, {frames}, (s) => {{
+    if (s.frame < 30) s.fill(plate); else s.draw(clip, {{ time: s.frame / {fps} }});
+    if (s.frame < 30 || (s.frame >= 100 && s.frame < 115)) s.draw(word);
+  }});
+</script>"""
+
+
+def make(folder: Path, clip: Path, text: str = "TYPE") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(clip, folder / "clip.mp4")
+    page = PAGE.format(fps=FPS, frames=CLIP_FRAMES, text=text)
+    (folder / "edit.html").write_text(page, encoding="utf-8")
+    return folder
+
+
+@pytest.fixture(scope="module")
+def edit(clip: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return make(tmp_path_factory.mktemp("review") / "edit", clip)
+
+
+@pytest.mark.slow
+def test_piecewise_analysis_equals_the_mp4_analysed_whole(edit: Path) -> None:
+    source = project.locate(edit)
+    done = export.render(source, edit / "out.mp4")
+    made = export.finish(done)
+    seen = exported.observe(done.plan)
+    whole = eyes.observe(Path(made.path), done.plan.fps)
+    # Bit-exact, not "close": the segments ARE the MP4's bytes (colour tags included).
+    assert asdict(seen.eyes) == asdict(whole)
+    assert seen.eyes.cuts == [30, 45, 75], seen.eyes.cuts  # plate -> clip, then its own cuts
+    assert seen.ears is not None
+    assert asdict(seen.ears) == asdict(ears.listen(Path(made.path), done.plan.fps, made.frames))
+    again = exported.observe(done.plan)
+    assert again.decoded == 0 and asdict(again.eyes) == asdict(seen.eyes)
+    # Tiles straight from the segments are the MP4's frames.
+    frames = [0, 44, 45, 120]
+    tiles = exported.tiles(done.plan, frames, 320)
+    size = (done.plan.width, done.plan.height)
+    sought = sheet.seek_tiles(Path(made.path), done.plan.fps, size, frames, 320)
+    assert np.abs(tiles.astype(int) - sought.astype(int)).max() <= 2
+
+
+@pytest.mark.slow
+def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> None:
+    first = api.review(str(edit))
+    assert first.changed_s == [] and any("first review" in n for n in first.notes)
+    why = {m.frame: m.why for m in first.moments}
+    assert why.get(45) == "cut #2" and why.get(75) == "cut #3", why
+    flagged = [m for m in first.moments if m.flagged]
+    assert flagged and flagged[0].why == "finding: low_contrast" and flagged[0].frame < 30
+    assert len(json.dumps(to_jsonable(first))) < 4000
+    grid = cv2.imread(first.sheet)
+    drawn = cv2.imread(first.map)
+    assert grid is not None and drawn is not None
+    assert grid.shape[1] == 4 * api.REVIEW_TILE + 3 * 4  # 4 landscape tiles per row
+    assert drawn.shape[1] == review.MAP_WIDTH
+
+    # Change only the word shown on frames 100-114: segment 3 (frames 90-119) re-renders.
+    (edit / "edit.html").write_text(
+        (edit / "edit.html").read_text(encoding="utf-8").replace(">TYPE<", ">WORD<"), "utf-8"
+    )
+    second = api.review(str(edit))
+    assert second.changed_s == [(0.0, 1.0), (3.0, 4.0)], second.changed_s  # 0-29 has it too
+    third = api.review(str(edit))
+    assert third.changed_s == [] and third.seconds < second.seconds
+
+    focused = api.review(str(edit), start=60, end=90)
+    assert focused.moments and all(60 <= m.frame < 90 for m in focused.moments)
+
+
+@pytest.mark.slow
+def test_render_frames_is_the_same_picture_as_render_frame(edit: Path) -> None:
+    grid = api.render_frames(str(edit), "50,10")
+    assert grid.frames == [50, 10]
+    image = cv2.imread(grid.path)
+    single = cv2.imread(api.render_frame(str(edit), 50).path)
+    assert image is not None and single is not None
+    tile = image[:120, :320].astype(int)  # tile 0 = frame 50, above its label strip
+    small = cv2.resize(single, (320, 180), interpolation=cv2.INTER_AREA)[:120].astype(int)
+    assert np.abs(tile - small).mean() < 3
+
+
+@pytest.mark.slow
+def test_an_unchanged_export_keeps_its_file_and_a_missing_one_is_spliced(edit: Path) -> None:
+    out = edit / "out.mp4"
+    api.export(str(edit))
+    stamp = out.stat().st_mtime_ns
+    again = api.export(str(edit))
+    assert out.stat().st_mtime_ns == stamp and again.segments_rendered == 0
+    out.unlink()
+    rebuilt = api.export(str(edit))
+    assert out.is_file() and rebuilt.frames == CLIP_FRAMES
+
+
+def test_moments_put_findings_first_and_cap_each_rule() -> None:
+    picked = review.pick_moments(
+        frames=3000,
+        window=(0, 3000),
+        findings=[(f, "drop_mid_shot") for f in range(100, 1300, 100)] + [(2500, "strobe")],
+        drops=[100, 200, 900],
+        cuts=[50, 400, 800, 1600, 2400],
+        type_spans=[(10, 90)],
+        cap=12,
+    )
+    rules = [m.why for m in picked if m.flagged]
+    assert rules.count("finding: drop_mid_shot") == review.PER_RULE
+    assert "finding: strobe" in rules
+    assert len(picked) == 12 and [m.frame for m in picked] == sorted(m.frame for m in picked)
+    assert {m.why for m in picked} >= {"cut #1", "type in"}
+
+
+def test_changed_ranges_merge_neighbours_and_skip_the_first_review() -> None:
+    assert review.changed_ranges([], ["a", "b"], 30, 60) == []
+    before, after = ["a", "b", "c", "d"], ["a", "x", "y", "d"]
+    assert review.changed_ranges(before, after, 30, 100) == [(30, 90)]
+    assert review.changed_ranges(before, ["a", "b", "c", "e"], 30, 100) == [(90, 100)]
+    assert review.spans([0, 8, 16, 40], 8) == [(0, 16), (40, 40)]

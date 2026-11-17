@@ -1,48 +1,55 @@
-# HANDOFF (Last Updated: 2026-11-18 02:40)
+# HANDOFF (Last Updated: 2026-11-17 20:10)
 
-- **Phase / Milestone:** Engine, analysis, AI passes, director v3, lint v3, recipes 1,
-  captions, faces, chaos 1-2, preview == export (colour-exact) are DONE. This turn was a
-  planning turn: PLAN.md rewritten into Phases A-D (A next), ARCHITECTURE.md got the target
-  architecture, SKILL.md a "work fast" section, resources.md created. No code changed.
-- **Active Goal:** One engine, two front doors (Studio for people, MCP/CLI for agents) over
-  the same pure capabilities and the same edit data. Make the agent's look-and-fix loop
-  near-instant: a 5-minute edit in ~3-5 min of agent time (PLAN "speed-of-light loop").
+- **Phase / Milestone:** PLAN Phase A. **A1 review loop is DONE** (ADR-042): `review` and
+  `render_frames` capabilities; an export is analysed piecewise (per-segment picture stats,
+  tiles and type samples cached by segment key; ears per audio mix); export split into
+  `render` (segments) + `finish` (splice + verify), run concurrently with the analysis.
+- **Active Goal:** the speed-of-light loop (PLAN): a 5-min edit in ~3-5 min of agent time.
+  Next lever: A2 `timeline.json` + `patch` (+ `variants`, moved here from A1).
 
-- **Environment Status:** `kinetix doctor` all tiers OK; YuNet pinned; whisper on CPU
-  (cublas64_12.dll missing; cached models: faster-whisper small, medium.en,
-  large-v3-turbo). `gh` absent (use curl + api.github.com). Cache ~21 GB. The user OK'd
-  safe downloads (pinned versions, isolated folders, sha256 where possible). Media:
-  `../wolf.mp4`, `examples/montage/clips/`, `examples/captions/clips/` (gitignored),
-  `bench/media/` (gitignored: pan/, 4k/, drafts).
+- **Environment Status:** `kinetix doctor` OK (not re-run this turn); whisper on CPU
+  (cublas64_12.dll missing). `gh` absent. Media: `../wolf.mp4`, `examples/*/clips/`,
+  `bench/media/` (gitignored; `review5/` = 5-min bench edit, `dogfood-a1/` = montage
+  draft retitled "MOVES!" during dogfooding). No MCP server left running.
 
 - **Last Verified Command & Result:**
-  - Gate (last code turn, commit 72822ec): ruff/ty clean, **178 passed in 132 s**
-    (budget 2.5 min, ADR-041). Nothing to re-verify this turn (docs only).
+  - Gate: ruff check + format --check + ty clean; pytest **184 passed**, 153 s wall incl.
+    start-up (budget 150 s: ~3 s over; test_review adds ~10 s; A8/A6 are the fix).
+  - `uv run python bench/bench_review.py bench/media/review5` -> one-change review median
+    **2.30 s** (1.99-3.64), unchanged 0.27 s, lint unchanged 0.23 s.
+  - Dogfood via MCP: draft montage -> review (score 100, 1.6K chars) -> retitle -> review
+    (`changed_s` [(3.0, 7.0)], exactly the title's segments). Sheet + map looked at.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `PLAN.md` — Phases A-D, loop rationale
-  - `ARCHITECTURE.md` — timeline.json/review target design
-  - `SKILL.md` — "work fast today" section
-  - `resources.md` — stock/SFX API rules (new)
-  - `AGENTS.md` — doc map adds resources.md
+  - `src/kinetix/exported.py` — export analysed from its segments (new)
+  - `src/kinetix/review.py` — moments, changed ranges, map image (new)
+  - `src/kinetix/api.py` — review, render_frames, `_judge`, per-segment type samples
+  - `src/kinetix/export.py` — Plan, render/finish split, render_sheet
+  - `src/kinetix/eyes.py` — per-frame pieces + `summarize`
+  - `src/kinetix/runtime/kinetix.js` — `snapshots`; `measureType(frames, plates)`
+  - `src/kinetix/sheet.py` — label strip fix, red marked tiles
+  - `src/kinetix/paths.py` — memoised project root (1.6 s/review)
+  - `src/kinetix/capabilities.py`, `mcp_server.py` — register + instructions
+  - `tests/test_review.py` (new), `tests/test_lint.py` (new measureType signature)
+  - `bench/bench_review.py` (new), `bench/review_spike.py` (the A1 measurements)
+  - docs: ADR-042, PLAN (A1 done), ARCHITECTURE (review path, cache), SKILL, AGENTS budgets
 - **Locked Invariants / Gotchas Discovered:**
-  - Decision (PLAN Phase B): the Studio never edits code; GUI and agent edit
-    `timeline.json` through the same `patch` ops; edit.html reads it via `k.data`.
-  - Decision (PLAN A1): looking never needs an export; review renders chosen frames as
-    PNGs from one warm page (same path as player/exporter; parity tested).
-  - resources.md facts marked (verify) must be checked against official docs when built.
-  - Tests: open pages through `in_page`; seek+frameHash in one evaluate; polling=ms.
-  - Run ruff AFTER the last docs edit; write patch scripts with the Write tool (bash
-    heredocs eat `\n`).
+  - Raw export segments have NO colour tags: decode them with `exported.TAGS`
+    (setparams BT.709 tv) or gray is 13 levels off and red 9 vs the MP4 (tested equal now).
+  - Hershey text: thickness changes glyph advance; never outline text with a thicker pass.
+  - Type sample frames are `range(0, frames, _type_step)`; plates on even candidates.
+  - Review/lint cost is dominated by re-rendering dirty segments (type-heavy 4 s: ~2 s).
+  - Many worktree files are CRLF (index LF): patch scripts normalise before matching.
+  - Bench values must change visible pixels (bench_review keeps the card hold < 240).
+  - Profile with cProfile before guessing: the 1.6 s `project_root` cost was invisible.
 
 - **Exact Next 1–3 Steps:** (PLAN.md Phase A, in order)
-  1. A1 `review` + `render_frames` + `variants`: one call -> score, findings, annotated
-     sheet of auto-picked moments, edit map, changed segments; < 3 s warm on a 5-min edit.
-  2. A2 `timeline.json` + `patch` (JSON-pointer ops, validation, undo log); director
-     writes timeline.json + a thin edit.html.
-  3. A3 smaller proxies (bench first), A6 whisper on GPU, A7 BENCHMARKS.md vs HyperFrames/
-     Remotion + stress (9:16, offline /lib, zero zombies), then A4/A5.
-- **Open questions for the user:** approve Phase A order (A1 review loop first) — the user
-  said they may compact or start a new session before Phase A begins.
+  1. A2 `timeline.json` + `patch` (JSON-pointer ops, validation, content-addressed undo
+     snapshots); director writes timeline.json + thin edit.html (`k.data`); then
+     `variants(edit, path, values)` = render_frames of 2-4 patched copies in one sheet.
+  2. A3 smaller proxies (bench first), A6 whisper on GPU (also the suite's slowest test).
+  3. A7 BENCHMARKS.md vs HyperFrames/Remotion + stress; then A4/A5, A8 suite health.
+- **Open questions for the user:** none blocking. FYI: `variants` moved from A1 to A2
+  (it needs addressable timeline paths; on free-form code it would be text substitution).
 
-- **Read On Demand:** `PLAN.md` (Phases) | `ARCHITECTURE.md` | `DECISIONS.md` | `SKILL.md` |
-  `resources.md`
+- **Read On Demand:** `PLAN.md` | `ARCHITECTURE.md` (review path) | `DECISIONS.md` ADR-042 |
+  `SKILL.md` §0 | `bench/bench_review.py`

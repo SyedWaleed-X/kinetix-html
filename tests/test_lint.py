@@ -42,8 +42,9 @@ def test_type_contrast_is_the_wcag_ratio_of_type_and_plate(tmp_path: Path) -> No
     light = write(tmp_path / "light", "s.fill(plate, { v: 221 / 255 });")  # #dddddd plate
     dark = write(tmp_path / "dark", "s.fill(plate, { v: 0.0 });")
     expected = 1.05 / (srgb_to_linear(221 / 255) + 0.05)  # white on #ddd: 1.36:1
-    low = export.measure_type(project.locate(light), 15, 10)
-    high = export.measure_type(project.locate(dark), 15, 10)
+    every = [(f, False) for f in range(0, 60, 15)]
+    low = export.measure_type(project.locate(light), every)
+    high = export.measure_type(project.locate(dark), every)
     assert [s["frame"] for s in low] == [0, 15, 30, 45]
     assert all(abs(s["ratio"] - expected) < 0.05 for s in low), (expected, low)
     assert all(s["ratio"] > 19 for s in high), high  # white on black is 21:1

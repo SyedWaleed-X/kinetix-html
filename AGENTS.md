@@ -80,13 +80,15 @@ all can always be better, faster.
 | 20-min 1080p30 export, cold | < 300 s | 259 s |
 | 20-min clip ingest, cold | < 90 s | 75.6 s |
 | Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |
+| `review` after one change, 5-min edit, warm (`bench/bench_review.py`) | < 3 s | 2.30 s |
+| `review` / `lint_edit` unchanged, 5-min edit | < 0.5 s | 0.27 / 0.23 s |
 | Rotoscope / depth pass at 720p | >= 8 / >= 20 fps | 10 / 22 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 132 s |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 153 s wall (over: A8) |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
-  `rotoscope`, `depth`, `draft`, `new_edit`, `render_frame`, `export`, `lint_edit`, `captions`, `faces`) is ONE
+  `rotoscope`, `depth`, `draft`, `new_edit`, `render_frame(s)`, `export`, `lint_edit`, `review`, `captions`, `faces`) is ONE
   pure typed function in `kinetix.api`, registered once in `kinetix.capabilities`, which
   generates the CLI command (`--json` = stable output) and the MCP tool. Never hand-write a
   CLI-only or MCP-only feature.
@@ -157,6 +159,8 @@ all can always be better, faster.
 - Writing text from Python on Windows turns LF into CRLF: patch with `read_bytes`/
   `write_bytes` or the edit tools; restore example files with git after benchmarks.
 - Complex shell heredocs with nested quotes break: write the script to the scratchpad.
+- Many working-tree files are CRLF (git stores LF): a patch script must match after
+  `.replace("\r\n", "\n")` and write LF back.
 - Never put backticks in comments inside the runtime's GLSL template strings (`node --check`
   runs in the tests). SAM2 and MatAnyone2 share Hydra: `roto` resets it before each model.
 

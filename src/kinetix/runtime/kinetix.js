@@ -1036,14 +1036,15 @@ R${fingerprint}.${f}`;
         const digest = await crypto.subtle.digest('SHA-256', pixels);
         return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
       },
-      // Type contrast, for lint: every `step`-th frame that draws an HTML layer (at most `cap`)
-      // is drawn twice, with and without its HTML layers. Pixels that change are the type;
+      // Type contrast, for lint: each of `frames` ([frame, wantPlate] pairs, ascending) that
+      // draws an HTML layer is drawn twice, with and without its HTML layers. Pixels that change are the type;
       // the same pixels in the second image are the plate under it. Returns only numbers:
       // median relative luminance of each, their WCAG ratio, and the type's coverage.
       // Also where the type is (`cells`: indices into a GRID_X x GRID_Y grid, row-major
-      // from the top-left, of cells the type covers) and, when `plates` names a sink
-      // folder, every 2nd sample's plate as a small JPEG there, for a face check.
-      async measureType(step, cap, plates = '') {
+      // from the top-left, of cells the type covers) and, for frames with wantPlate, the
+      // plate as a small JPEG in the sink folder `plates`, for a face check. The host picks
+      // the frames, so it can re-measure only the segments that changed.
+      async measureType(frames, plates = '') {
         const W = WIDTH, H = HEIGHT, STRIDE = 3, BINS = 1024, GRID_X = 32, GRID_Y = 18;
         const full = new Uint8Array(W * H * 4), plate = new Uint8Array(W * H * 4);
         const linear = Float32Array.from({ length: 256 }, (_, i) => {
@@ -1058,7 +1059,7 @@ R${fingerprint}.${f}`;
           return 1;
         };
         const results = [];
-        for (let f = 0; f < FRAMES && results.length < cap; f += step) {
+        for (const [f, wantPlate] of frames) {
           const commands = record(f);
           if (!commands.some(isHtml)) continue;
           await prepare(commands);
@@ -1091,7 +1092,7 @@ R${fingerprint}.${f}`;
           const cells = [];
           grid.forEach((n, cell) => { if (n >= perCell * 0.1) cells.push(cell); });
           let plateFile = '';
-          if (plates && results.length % 2 === 0) {
+          if (plates && wantPlate) {
             plateFile = `${plates}-f${f}.jpg`; // the sink takes one folder level
             const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(plate.buffer), W, H),
               { imageOrientation: 'flipY', resizeWidth: 640, resizeHeight: Math.round(640 * H / W) });
@@ -1109,6 +1110,25 @@ R${fingerprint}.${f}`;
         }
         currentFrame = -1; // the canvas holds a measurement, not a seeked frame
         return results;
+      },
+      // Many frames from one loaded page, scaled to `width`, as base64 JPEGs in the order
+      // given (ascending: rAF state only runs forward). One page load for the batch: a page
+      // load per frame (savePng via render_frame) measured 550 ms a frame, this ~70 ms.
+      async snapshots(frames, width) {
+        const w = Math.max(16, Math.round(width)), h = Math.max(16, Math.round((w * HEIGHT) / WIDTH / 2) * 2);
+        const small = new OffscreenCanvas(w, h);
+        const ctx = small.getContext('2d');
+        const out = [];
+        for (const f of frames) {
+          await host.seekFrame(f);
+          // Same task as the draw: a WebGL drawing buffer is cleared once it is composited.
+          ctx.drawImage(canvas, 0, 0, w, h);
+          const bytes = new Uint8Array(await (await small.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
+          let text = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          out.push(btoa(text));
+        }
+        return out;
       },
       // Render one frame and hand it to the host as a PNG, so an agent can look at its work.
       async savePng(f, name) {

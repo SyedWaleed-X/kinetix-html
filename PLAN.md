@@ -27,7 +27,8 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | Lint v3: rhythm, dead drops, code habits, contrast (measured), WCAG flashes, type over faces | done |
 | Chaos 1-2: rotation, VFR, odd/10-bit/WebM, corrupt cache, killed export, no GPU, 4K | done |
 | Preview == export, colour-exact round trip | done |
-| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **next** |
+| A1 review loop: review + render_frames, piecewise export analysis | done |
+| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A2 next)** |
 | Phase B — Kinetix Studio (human GUI over the same data) | after A |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
@@ -54,15 +55,18 @@ Target: a 5-minute edit, agent wall time **~3-5 min** (draft 30 s, 3-5 review/pa
 of ~20-40 s each, final export running while the agent writes its summary).
 
 ## Phase A — engine polish, the fast loop, proof (EXECUTE NEXT)
-- [ ] **A1 Review loop** (the lever above). `review(edit, focus="")` -> {score, findings,
-      sheet.png (auto-picked moments, finding overlays, frame/beat labels), map.png (edit
-      structure), changed (segments since last review)}; `render_frames(edit, "spec")`
-      batch PNGs from one page; `variants(edit, path, values)`. Done when: one call < 3 s
-      warm on a 5-min edit, response < 4K chars, sheet readable at 1600 px wide.
+- [x] **A1 Review loop** (ADR-042). `review(edit, start, end)` -> score, findings, sheet
+      (findings framed red, drops, cuts, type in/out), map (whole edit on one axis),
+      `changed_s`; `render_frames(edit, spec)` from one page, no export. The export is
+      analysed piecewise (per-segment stats, tiles, type samples; ears per mix). Measured,
+      5-min edit warm: one-change review median 2.30 s, unchanged 0.27 s, lint 0.23 s;
+      replies 1.6-3.3K chars; sheet 1612 px wide. `variants` moved to A2 (needs paths).
 - [ ] **A2 Timeline data + patch**: `timeline.json` (cuts, speed stops, transitions, effect
       stacks, titles, captions, markers) read by edit.html via `k.data`; `patch(edit, ops)`
       with JSON-pointer ops + validation + undo snapshots (content-addressed). The director
       writes timeline.json + a thin edit.html. Free-form code stays first class.
+      `variants(edit, path, values)`: 2-4 values of one timeline path rendered side by
+      side in one sheet (render_frames per variant from a patched copy).
 - [ ] **A3 Smaller scrub proxies**: measure first (bench): 20-min 1080p proxy is ~7 GB.
       Candidates: analysis proxy at 540p + higher CQ, edit-height proxies built only for
       the source ranges an edit uses (lazily, cached by range). Target 1-2 GB for 20 min,

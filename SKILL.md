@@ -22,13 +22,15 @@ and rewriting files. Today:
 1. `draft` the folder first (< 2 s, lints 100): you refine a working edit, never a blank page.
 2. Change the draft's data, not its engine: its cut list (`DRAFT` JSON at the top of
    edit.html: times, clips, speed stops, whips) is what to edit; one small Edit per idea.
-3. Look in batches: one `inspect_frames` call on `out.mp4` with every moment that matters
-   ("cut-2..cut+6:2" per cut, the drops, title in/out) beats ten `render_frame` calls.
-4. Let `lint_edit` judge the measurable (0.4 s warm); look with your eyes only for taste.
-5. Re-export after each batch of changes: only the changed 1 s segments render (< 1 s).
-Coming in Phase A (PLAN.md): `review` (one call: lint + one annotated sheet of every moment
-that matters + a map of the whole edit + what changed), `patch` (JSON ops on timeline.json,
-shared with the Studio) and `variants` (alternatives side by side). Use them when present.
+3. Loop on `review`: ONE call exports (changed segments only), lints, and returns a sheet
+   of the moments that matter (findings framed red, drops, cuts, type in/out) and a map of
+   the whole edit; `changed_s` proves your last fix re-rendered where you meant. Read both
+   images every time. ~2 s warm on a 5-minute edit; `start`/`end` (frames) to zoom in.
+4. While writing, before an export: `render_frames` (many frames in one grid, ~70 ms each)
+   beats `render_frame` (a page load per frame). `inspect_frames` still reads any video.
+5. Batch your fixes per review: one review per idea, not per line.
+Coming in Phase A (PLAN.md): `patch` (JSON ops on timeline.json, shared with the Studio)
+and `variants` (alternatives side by side). Use them when present.
 
 ## 1. The loop
 | Step | CLI (`--json` for machine output) | MCP tool |
@@ -41,6 +43,8 @@ shared with the Studio) and `variants` (alternatives side by side). Use them whe
 | Cut a subject out (alpha matte) | `kinetix rotoscope <clip> "x,y;x,y" --start a --end b --out m.mp4` | `rotoscope` |
 | Depth video (white = near) | `kinetix depth <clip> --start a --end b --out d.mp4` | `depth` |
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
+| Look at YOUR frames (no export) | `kinetix render-frames <folder> "0-300:30"` | `render_frames` |
+| **Judge + look in one call** | `kinetix review <folder> [--start a --end b]` | `review` |
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | **Judge it like an editor** (score + fixes) | `kinetix lint-edit <folder>` | `lint_edit` |
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |

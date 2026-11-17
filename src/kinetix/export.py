@@ -17,6 +17,7 @@ import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -111,6 +112,86 @@ def opened(edit: Path) -> Generator[tuple[Page, str, dict[str, Any]]]:
         yield page, name, _page_call(page, _READY)
 
 
+@dataclass(frozen=True, slots=True)
+class Plan:
+    """What an export is made of: for tools that read the export piecewise (review, lint)."""
+
+    segments: list[str]  # segment .h264 paths in picture order; each opens with an IDR
+    segment_frames: int  # frames per segment (the last one may be shorter)
+    frames: int
+    fps: Fraction
+    width: int
+    height: int
+    audio: str  # the mixed AAC track ("" for a silent edit)
+
+
+def _memo(edit: Path, out: Path, bitrate: int) -> Path:
+    stamp = project.fingerprint(edit, exclude=out)
+    key = cache.key_of("export", stamp, project.runtime_hash(), bitrate)
+    return cache.entry("exports", key, ".json")
+
+
+def _segment_frames(info: dict[str, Any]) -> int:
+    return max(1, round(info["fps"][0] / info["fps"][1] * SEGMENT_SECONDS))
+
+
+@dataclass(frozen=True, slots=True)
+class Rendered:
+    """Every segment of an export is on disk; the MP4 is not spliced yet (`finish`)."""
+
+    plan: Plan
+    edit: Path
+    out: Path
+    bitrate: int
+    saved: str  # the plan as the export memo holds it (JSON): what `finish` splices
+    rendered: int  # segments rendered by this call
+    encoder: str
+    browser: str
+    render_fps: float
+    phases: RenderPhases
+    started: float  # perf_counter at the start of the export
+
+
+def render(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Rendered:
+    """Render the edit's dirty segments (and its audio mix) without splicing the MP4.
+    Readers of the picture (review, lint) start on the segments while `finish` muxes."""
+    active = session.ACTIVE
+    if active is not None and not active.on_thread():
+        return active.run(render, edit, out, bitrate=bitrate)
+    started = time.perf_counter()
+    plan, encoder, browser, render_fps, phases = _plan(edit, out, bitrate)
+    info = plan["info"]
+    rendered = plan.pop("rendered")
+    # Mixed here, not in finish: a reader running alongside the splice needs the file too.
+    audio = str(_audio_track(edit, plan["audio"], info)) if plan["audio"] else ""
+    return Rendered(
+        plan=Plan(
+            segments=list(plan["segments"]),
+            segment_frames=_segment_frames(info),
+            frames=int(info["frames"]),
+            fps=Fraction(info["fps"][0], info["fps"][1]),
+            width=int(info["width"]),
+            height=int(info["height"]),
+            audio=audio,
+        ),
+        edit=edit,
+        out=out,
+        bitrate=bitrate,
+        saved=json.dumps(plan),
+        rendered=rendered,
+        encoder=encoder,
+        browser=browser,
+        render_fps=render_fps,
+        phases=phases,
+        started=started,
+    )
+
+
+def _out_state(out: Path) -> list[object]:
+    stat = out.stat() if out.is_file() else None
+    return [str(out.resolve()), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1]
+
+
 def _file_states(edit: Path, sources: list[str]) -> list[list[object]]:
     """(path, size, mtime) of media an edit uses. Media may live outside the project
     folder, where the project fingerprint cannot see it change."""
@@ -132,7 +213,7 @@ def _plan(
     """
     runtime = project.runtime_hash()
     stamp = project.fingerprint(edit, exclude=out)
-    memo = cache.entry("exports", cache.key_of("export", stamp, runtime, bitrate), ".json")
+    memo = _memo(edit, out, bitrate)
     earlier_notes: list[str] = []
     if memo.is_file():
         saved: dict[str, Any] = json.loads(memo.read_text(encoding="utf-8"))
@@ -144,10 +225,7 @@ def _plan(
     cache.folder("segments")  # the page uploads into it by name
     with opened(edit) as (page, browser, info):
         page.evaluate("stamp => window.__kinetix.setFingerprint(stamp)", stamp)
-        rate = info["fps"][0] / info["fps"][1]
-        described = _page_call(
-            page, "n => window.__kinetix.plan(n)", max(1, round(rate * SEGMENT_SECONDS))
-        )
+        described = _page_call(page, "n => window.__kinetix.plan(n)", _segment_frames(info))
         size = [info["width"], info["height"]]
         jobs, paths = [], []
         for segment in described["segments"]:
@@ -289,35 +367,44 @@ def _count_frames(path: Path) -> int:
     return int(count)
 
 
-def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
-    """Export the edit at ``edit`` to ``out`` (.mp4), re-rendering only dirty segments."""
-    active = session.ACTIVE
-    if active is not None and not active.on_thread():
-        return active.run(export, edit, out, bitrate=bitrate)
-    started = time.perf_counter()
-    plan, encoder, browser, render_fps, phases = _plan(edit, out, bitrate)
-    _splice(edit, plan, out)
+def finish(done: Rendered) -> Export:
+    """Splice the rendered segments into the MP4 and verify its frame count. Needs no
+    browser: safe on any thread, alongside readers of the segments."""
+    plan: dict[str, Any] = json.loads(done.saved)
     info = plan["info"]
-    written = _count_frames(out)
-    if written != info["frames"]:
-        raise KinetixError(f"export has {written} frames, the edit declares {info['frames']}")
+    # Nothing re-rendered and out.mp4 is the very file the last export wrote and verified:
+    # re-splicing a 5-minute export (300 segments) and re-counting its packets cost ~1.5 s
+    # of every unchanged lint and review.
+    if done.rendered or plan.get("out") != _out_state(done.out):
+        _splice(done.edit, plan, done.out)
+        written = _count_frames(done.out)
+        if written != info["frames"]:
+            raise KinetixError(f"export has {written} frames, the edit declares {info['frames']}")
+        memo = _memo(done.edit, done.out, done.bitrate)
+        with cache.atomic_output(memo) as tmp:
+            tmp.write_text(json.dumps(plan | {"out": _out_state(done.out)}), encoding="utf-8")
     return Export(
-        path=str(out.resolve()),
-        frames=written,
+        path=str(done.out.resolve()),
+        frames=info["frames"],
         fps_num=info["fps"][0],
         fps_den=info["fps"][1],
         width=info["width"],
         height=info["height"],
         segments=len(plan["segments"]),
-        segments_rendered=plan["rendered"],
-        render_fps=round(render_fps, 1),
-        encoder=encoder,
-        browser=browser,
+        segments_rendered=done.rendered,
+        render_fps=round(done.render_fps, 1),
+        encoder=done.encoder,
+        browser=done.browser,
         audio_tracks=len(plan["audio"]),
-        seconds=round(time.perf_counter() - started, 3),
-        ms_per_frame=phases,
+        seconds=round(time.perf_counter() - done.started, 3),
+        ms_per_frame=done.phases,
         notes=list(plan.get("notes", [])),
     )
+
+
+def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
+    """Export the edit at ``edit`` to ``out`` (.mp4), re-rendering only dirty segments."""
+    return finish(render(edit, out, bitrate=bitrate))
 
 
 def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:
@@ -340,17 +427,58 @@ def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:
     return folder / name, info
 
 
-def measure_type(edit: Path, step: int, cap: int, plates: str = "") -> list[dict[str, Any]]:
-    """Type samples for lint (runtime `measureType`): every `step`-th frame that draws an
-    HTML layer, at most `cap`, as {frame, coverage, text, plate, ratio, cells, plateFile}.
-    ``plates``: a cache sub-folder (relative) that receives every 2nd sample's plate JPEG."""
+def measure_type(
+    edit: Path, frames: list[tuple[int, bool]], plates: str = ""
+) -> list[dict[str, Any]]:
+    """Type samples for lint (runtime `measureType`): each of ``frames`` (frame, want a
+    plate; ascending) that draws an HTML layer, as {frame, coverage, text, plate, ratio,
+    cells, plateFile}. ``plates``: a cache sub-folder (relative) receiving plate JPEGs."""
     active = session.ACTIVE
     if active is not None and not active.on_thread():
-        return active.run(measure_type, edit, step, cap, plates)
+        return active.run(measure_type, edit, frames, plates)
     with opened(edit) as (page, _, _info):
         found: list[dict[str, Any]] = _page_call(
             page,
-            "job => window.__kinetix.measureType(job.step, job.cap, job.plates)",
-            {"step": step, "cap": cap, "plates": plates},
+            "job => window.__kinetix.measureType(job.frames, job.plates)",
+            {"frames": frames, "plates": plates},
         )
     return found
+
+
+def render_sheet(edit: Path, spec: str, columns: int) -> tuple[Path, list[int]]:
+    """Render the frames ``spec`` names from one loaded page into a labelled grid
+    (`sheet.build`), cached by the project's files. Returns (png path, frames)."""
+    active = session.ACTIVE
+    if active is not None and not active.on_thread():
+        return active.run(render_sheet, edit, spec, columns)
+    import base64
+
+    import cv2
+    import numpy as np
+
+    from kinetix import sheet
+
+    key = cache.key_of("render-sheet", project.fingerprint(edit), project.runtime_hash())
+    with opened(edit) as (page, _, info):
+        chosen = sheet.parse_frames(spec, info["frames"])
+        rate = info["fps"][0] / info["fps"][1]
+        # Ascending: an edit's rAF state only runs forward (ADR-041).
+        order = sorted(set(chosen))
+
+        def tiles() -> np.ndarray:
+            shots = _page_call(
+                page,
+                "job => window.__kinetix.snapshots(job.frames, job.width)",
+                {"frames": order, "width": sheet.TILE_WIDTH},
+            )
+            images: dict[int, np.ndarray] = {}
+            for f, text in zip(order, shots, strict=True):
+                image = cv2.imdecode(np.frombuffer(base64.b64decode(text), np.uint8), 1)
+                if image is None:
+                    raise KinetixError(f"the page returned an unreadable image for frame {f}")
+                images[f] = np.asarray(image)
+            return np.stack([images[f] for f in chosen])
+
+        labels = [f"{f}  {f / rate:.2f}s" for f in chosen]
+        path = sheet.build(key, chosen, labels, tiles, columns=columns)
+    return path, chosen

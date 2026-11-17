@@ -26,7 +26,7 @@ from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 
-SHEET_VERSION = 1
+SHEET_VERSION = 2  # 2: labels on a dimmed strip
 TILE_WIDTH = 320
 MAX_TILES = 48
 _SPEC = re.compile(r"^(\d+)(?:-(\d+)(?::(\d+))?)?$")
@@ -134,11 +134,14 @@ def seek_tiles(
 
 
 def _label(tile: np.ndarray, text: str) -> None:
-    # Dark outline under light text: readable on both snow and night footage.
-    origin = (8, tile.shape[0] - 10)
+    # Light text on a dimmed strip: readable on both snow and night footage. (A thick dark
+    # outline drifted off the text: Hershey glyphs advance wider at thickness 3 than at 1.)
     font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.5
-    cv2.putText(tile, text, origin, font, scale, (0, 0, 0), 3, cv2.LINE_AA)
-    cv2.putText(tile, text, origin, font, scale, (235, 235, 235), 1, cv2.LINE_AA)
+    (width, height), _ = cv2.getTextSize(text, font, scale, 1)
+    top, bottom = tile.shape[0] - height - 18, tile.shape[0] - 4
+    strip = tile[top:bottom, 4 : min(tile.shape[1], width + 12)]
+    strip[:] = (strip * 0.35).astype(np.uint8)
+    cv2.putText(tile, text, (8, tile.shape[0] - 10), font, scale, (235, 235, 235), 1, cv2.LINE_AA)
 
 
 def build(
@@ -148,16 +151,20 @@ def build(
     tiles: Callable[[], np.ndarray],
     *,
     columns: int = 6,
+    marked: frozenset[int] = frozenset(),
 ) -> Path:
     """A labelled grid of the frames ``tiles()`` decodes, cached by ``source`` (a content
-    key of the video) and the layout. Returns the PNG path."""
-    key = cache.key_of("sheet", SHEET_VERSION, source, frames, labels, columns)
+    key of the video) and the layout. Tiles at positions in ``marked`` get a red frame (a
+    lint finding sits there). Returns the PNG path."""
+    key = cache.key_of("sheet", SHEET_VERSION, source, frames, labels, columns, sorted(marked))
     out = cache.entry("sheets", key, ".png")
     if out.is_file():
         return out
     grid_tiles = tiles().copy()  # copy: frombuffer is read-only
-    for tile, text in zip(grid_tiles, labels, strict=True):
+    for i, (tile, text) in enumerate(zip(grid_tiles, labels, strict=True)):
         _label(tile, text)
+        if i in marked:
+            cv2.rectangle(tile, (1, 1), (tile.shape[1] - 2, tile.shape[0] - 2), (40, 40, 230), 3)
     columns = max(1, min(columns, len(frames)))
     rows = -(-len(frames) // columns)
     height, width = grid_tiles.shape[1], grid_tiles.shape[2]

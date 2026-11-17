@@ -26,7 +26,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame, export, lint_edit, captions, faces |
+| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame(s), export, lint_edit, review, captions, faces |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
@@ -34,7 +34,9 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `export` | plan -> render dirty segments -> splice + audio mux -> verify frame count |
 | `proxy` | the proxy pass: all-intra Annex B + offsets + audio + motion thumb; `rgb_blocks`, `gray_video_command`, `cached_proxy` |
 | `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis; spaced top-k |
-| `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid |
+| `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid (red frames for flagged tiles) |
+| `exported` | an export analysed from its parts: per-segment picture stats + tiles (cached by segment key), ears per audio mix; equals analysing the MP4 (tested) |
+| `review` | pure: which moments to look at (findings, drops, cuts, type), changed segment ranges, the edit map image |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
 | `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips; writes the draft edit.html |
 | `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |
@@ -92,7 +94,21 @@ else: page (warm session tab or one-shot Chrome) -> plan() -> segment keys
       (IDR forced at each segment start; output routed by timestamp; a segment uploads as
       soon as the next one's IDR arrives) -> PUT /__sink/segments/<key>.h264
 splice: stream segment bytes into ffmpeg -f h264 -framerate n/d -c copy (+ cached AAC mix)
-verify: ffprobe packet count == the edit's frame count
+verify: ffprobe packet count == the edit's frame count  (both skipped when out.mp4 is the
+        file the last export wrote and nothing re-rendered)
+```
+`export.render` (segments + mix) and `export.finish` (splice + verify) are separate so
+`lint_edit` and `review` read the segments while the MP4 is muxed.
+
+## Review path (lint_edit, review)
+```
+render dirty segments --+--> finish: splice + verify the MP4                 (ffmpeg, thread)
+                        +--> exported.observe: decode only segments without cached stats,
+                        |    assemble eyes over all (boundary pairs from first/last thumbs);
+                        |    ears.listen once per audio mix                          (thread)
+                        +--> type samples: measureType on changed segments' frames (browser)
+taste rules -> score + findings -> review.pick_moments -> tiles from segments (cached)
+            -> sheet.png + map.png + changed_s (segment keys vs the previous review)
 ```
 Every export reports `ms_per_frame` per phase (record, video, dom, draw, capture, wait) and
 `notes` (measured advice from the runtime, e.g. a canvas inside an HTML layer). Speed of
@@ -117,7 +133,11 @@ proxy/<key>.h264 .idx.json .m4a .thumb.mp4 .json    proxy, offsets, audio, motio
 analysis/<key>.json               cuts, motion, shots + flow, impacts, beats, energy, drops, words
 mattes/<key>.mp4 .json            rotoscope alpha (frame k = clip frame start + k)
 depth/<key>.mp4 .json             depth, white = near, per shot
-sheets/<key>.png                  contact sheets / frame grids
+sheets/<key>.png                  contact sheets / frame grids / review maps
+segment-eyes/<segment>-v2.npz     an export segment's picture stats (motion, flow, luma, edge thumbs)
+tiles/<segment>-<offset>-<w>-v2.png   review tiles decoded from a segment
+lint/<key>.json  analysis/<key>.ears.json   type samples per segment; ears per audio mix
+reviews/<key>.json                the segment keys an edit had at its last review
 inspect/<key>.png  frames/<key>.png   source frames; rendered edit frames
 segments/<key>.h264               export segments
 exports/<key>.json  audio/<key>.m4a   last plan per project; cached audio mix
@@ -137,6 +157,7 @@ them is committed.
 | Effects (each `kx_*` pass) at 1080p | ~200 fps | `bench_post.py` |
 | Draft (warm, faces checked under the title) | 1.25 s | MCP (ADR-040) |
 | lint_edit cold / warm (contrast + faces cached by export hash) | 5-8 s / 0.43 s | MCP (ADR-037/040) |
+| review, 5-min edit, warm: one change / unchanged; lint unchanged | 2.30 s median / 0.27 s; 0.23 s | `bench_review.py` (ADR-042) |
 | Faces (YuNet, CPU) | ~30 ms per 720p frame | `face_spike.py` (ADR-040) |
 | 4K60 export (NVENC-bound) / no-GPU 1080p simple edit | 35.5 fps / 17-42 fps | ADR-039 |
 | Killed export -> re-run | renders only missing segments, 0 partial files | `chaos_kill_spike.py` |

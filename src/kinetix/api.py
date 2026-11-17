@@ -26,6 +26,7 @@ from kinetix import (
     depth,
     director,
     ears,
+    exported,
     eyes,
     media,
     paths,
@@ -39,6 +40,9 @@ from kinetix import captions as captions_pass
 from kinetix import export as export_pass
 from kinetix import faces as faces_pass
 from kinetix import proxy as proxy_pass
+from kinetix import (
+    review as review_pass,
+)
 from kinetix.depth import Depth
 from kinetix.errors import KinetixError
 from kinetix.export import Export
@@ -731,6 +735,11 @@ class Lint:
 TYPE_SAMPLES = 240  # type-contrast frames measured per lint, spread over the edit
 
 
+def _type_step(frames: int, fps: float) -> int:
+    """Frames between type samples: ~4 a second, at most TYPE_SAMPLES over the edit."""
+    return max(round(fps / 4), math.ceil(frames / TYPE_SAMPLES))
+
+
 TYPE_GRID = (32, 18)  # runtime measureType's GRID_X x GRID_Y
 
 
@@ -743,31 +752,51 @@ def _face_cover(face: faces_pass.Face, cells: set[int]) -> float:
     return sum(cell in cells for cell in under) / len(under) if under else 0.0
 
 
-def _type_samples(source: Path, made: Export, fps: float) -> list[dict[str, Any]]:
+def _type_samples(source: Path, plan: export_pass.Plan) -> list[dict[str, Any]]:
     """Type samples (~4 per second of type on screen): contrast, where the type is and,
     at 2 Hz, how much of any face under it the type covers (faces found on the plate, the
-    picture WITHOUT the type, which would hide them). Cached by the export's content: an
-    unchanged edit re-lints without opening a browser."""
-    step = max(round(fps / 4), math.ceil(made.frames / TYPE_SAMPLES))
-    key = cache.key_of("type-samples", 2, media.probe(Path(made.path)).sha256, step)
-    out = cache.entry("lint", key, ".json")
-    if out.is_file():
-        return json.loads(out.read_text(encoding="utf-8"))
-    cache.folder("lint-plates")
-    samples = export_pass.measure_type(source, step, TYPE_SAMPLES, f"lint-plates/{key}")
-    for sample in samples:
-        plate = sample.pop("plateFile", "")
-        if not plate:
-            continue
-        image = cv2.imread(str(paths.cache_dir() / plate))
-        if image is None:
-            raise KinetixError(f"lint could not read its own plate image {plate}")
-        found = faces_pass.detect(image)
-        cells = set(sample["cells"])
-        sample["face_cover"] = round(max((_face_cover(f, cells) for f in found), default=0.0), 3)
-        (paths.cache_dir() / plate).unlink()  # measured: the plate has done its job
-    with cache.atomic_output(out) as tmp:
-        tmp.write_text(json.dumps(samples), encoding="utf-8")
+    picture WITHOUT the type, which would hide them). Cached per export segment (its key is
+    the hash of its frames' draw commands): only changed segments are measured again. A
+    whole 5-minute edit re-measured after a one-segment change took 1.7 s."""
+    step = _type_step(plan.frames, float(plan.fps))
+    per = plan.segment_frames
+    wanted: dict[int, list[tuple[int, bool]]] = {}  # segment -> (frame, wants a plate)
+    for k, frame in enumerate(range(0, plan.frames, step)):
+        wanted.setdefault(frame // per, []).append((frame, k % 2 == 0))  # plates at 2 Hz
+    entries = {
+        i: cache.entry(
+            "lint",
+            cache.key_of("type-samples", 3, Path(plan.segments[i]).stem,
+                         [(f - i * per, plate) for f, plate in chosen]),
+            ".json",
+        )
+        for i, chosen in wanted.items()
+    }  # fmt: skip
+    missing = [i for i, entry in entries.items() if not entry.is_file()]
+    if missing:
+        cache.folder("lint-plates")
+        jobs = [job for i in missing for job in wanted[i]]
+        plates = f"lint-plates/{cache.key_of('plates', jobs, time.time_ns())}"
+        measured = export_pass.measure_type(source, jobs, plates)
+        for sample in measured:
+            plate = sample.pop("plateFile", "")
+            if not plate:
+                continue
+            image = cv2.imread(str(paths.cache_dir() / plate))
+            if image is None:
+                raise KinetixError(f"lint could not read its own plate image {plate}")
+            found = faces_pass.detect(image)
+            cells = set(sample["cells"])
+            cover = max((_face_cover(f, cells) for f in found), default=0.0)
+            sample["face_cover"] = round(cover, 3)
+            (paths.cache_dir() / plate).unlink()  # measured: the plate has done its job
+        for i in missing:
+            mine = [m for m in measured if m["frame"] // per == i]
+            with cache.atomic_output(entries[i]) as tmp:
+                tmp.write_text(json.dumps(mine), encoding="utf-8")
+    samples: list[dict[str, Any]] = []
+    for i in sorted(entries):
+        samples += json.loads(entries[i].read_text(encoding="utf-8"))
     return samples
 
 
@@ -783,15 +812,44 @@ def lint_edit(edit: str) -> Lint:
     """
     started = time.perf_counter()
     source = project.locate(Path(edit))
-    made = export(str(source))
-    seen = analyze(made.path)
-    full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
-    audio: dict[str, Any] = full.get("audio") or {}
-    fps = made.fps_num / made.fps_den
-    beats: list[int] = list(audio.get("beat_frames", []))
-    drops: list[int] = list(audio.get("drop_frames", []))
-    notes = list(seen.notes)
-    clarity = taste.pulse(list(audio.get("onset_frames", [])), beats, fps)
+    judged = _judge(source)
+    return replace(judged.lint, seconds=round(time.perf_counter() - started, 3))
+
+
+@dataclass(frozen=True, slots=True)
+class _Judged:
+    lint: Lint
+    seen: exported.Seen
+    plan: export_pass.Plan
+    samples: list[dict[str, Any]]  # type samples (frames with type on screen)
+    beats: list[int]  # the beat grid the rules used ([] when skipped)
+    drops: list[int]
+
+
+def _judge(source: Path) -> _Judged:
+    """Export (dirty segments only), analyse the export piecewise (only changed segments
+    are decoded) and run every taste rule. Shared by lint_edit and review."""
+    done = export_pass.render(source, source.parent / "out.mp4")
+    plan = done.plan
+    # Three independent jobs overlap: the MP4 splice (ffmpeg; nothing here reads the file:
+    # it was 1.5 s of a 5-minute edit's one-change review), the picture analysis (ffmpeg +
+    # numpy) and the type samples (the browser thread).
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kinetix-judge") as pool:
+        muxing = pool.submit(export_pass.finish, done)
+        seeing = pool.submit(exported.observe, plan)
+        samples = _type_samples(source, plan)
+        seen = seeing.result()
+        made = muxing.result()
+    heard = seen.ears
+    fps = float(plan.fps)
+    beats: list[int] = list(heard.beat_frames) if heard else []
+    drops: list[int] = list(heard.drop_frames) if heard else []
+    notes: list[str] = []
+    if not plan.audio:
+        notes.append("no audio track: beats/energy skipped")
+    elif heard is None:
+        notes.append(f"audio tier not installed: beats/energy skipped (fix: {ears.AUDIO_FIX})")
+    clarity = taste.pulse(list(heard.onset_frames) if heard else [], beats, fps)
     if len(beats) < taste.MIN_BEATS:
         notes.append(
             f"fewer than {taste.MIN_BEATS} beats heard in the export: beat and drop rules skipped"
@@ -803,11 +861,11 @@ def lint_edit(edit: str) -> Lint:
         )
         beats, drops = [], []
     library = frozenset(f.family for f in vendor.load_manifest().fonts)
-    samples = _type_samples(source, made, fps)
+    picture = seen.eyes
     findings = (
-        taste.rhythm(list(full["cuts"]), beats, drops, list(full["motion"]), fps)
+        taste.rhythm(picture.cuts, beats, drops, picture.motion, fps)
         + taste.code(source.read_text(encoding="utf-8"), library)
-        + taste.strobe(full.get("luma") or [], fps)
+        + taste.strobe([list(row) for row in picture.luma], fps)
         + taste.contrast(samples, fps)
         + taste.type_over_face(samples, fps)
     )
@@ -815,16 +873,146 @@ def lint_edit(edit: str) -> Lint:
     for f in findings:
         counts[f.rule] = counts.get(f.rule, 0) + 1
     worst = sorted(findings, key=lambda f: (-taste.WEIGHTS[f.rule][0], f.time_s or 0.0))
-    return Lint(
+    lint = Lint(
         score=taste.score(findings),
         counts=counts,
         findings=worst[:LINT_CAP],
-        cuts=len(full["cuts"]),
+        cuts=len(picture.cuts),
         beats=len(beats),
         export=made.path,
         notes=notes,
+        seconds=0.0,
+    )
+    return _Judged(lint, seen, plan, samples, beats, drops)
+
+
+# --- review: one call to judge and look ----------------------------------------------------
+
+REVIEW_FINDINGS = 8  # findings listed in a review; `counts` covers all of them
+REVIEW_TILE = 400  # px: 4 landscape tiles + gaps make a sheet ~1600 px wide
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    score: int  # lint score 0-100 (whole edit)
+    counts: dict[str, int]  # findings per rule (whole edit)
+    findings: list[taste.Finding]  # in the window, worst first, at most 8
+    moments: list[review_pass.Moment]  # the sheet's tiles, in time order: frame + why
+    sheet: str  # PNG: the moments as a labelled grid, findings framed in red
+    map: str  # PNG: the whole edit on one axis: shots, beats, drops, energy, motion, type,
+    # findings, changed segments; ticks mark the sheet's moments
+    changed_s: list[tuple[float, float]]  # [start, end) seconds re-rendered since last review
+    export: str  # the MP4 that was judged
+    notes: list[str]
+    seconds: float
+
+
+def _review_key(source: Path) -> Path:
+    return cache.entry("reviews", cache.key_of("review", str(source.resolve())), ".json")
+
+
+def review(edit: str, start: int = 0, end: int = 0) -> Review:
+    """Judge an edit and look at it in ONE call: exports (only changed 1 s segments render),
+    lints it (see lint_edit), and returns two images to look at: `sheet` (up to 24 frames
+    that matter, in priority order: lint findings framed in red, drops D1.., cuts #1..,
+    type in/out, then even fill; each labelled frame, seconds and why) and `map` (the whole
+    edit on one time axis). `changed_s` lists what re-rendered since the previous review of
+    this edit, so you can check your last fix landed. start/end: edit frames to focus the
+    sheet and findings on (end 0 = to the end); score, counts and map cover the whole edit.
+    Warm cost after a small change: ~2-4 s on a 5-minute edit. Use this instead of
+    export + lint_edit + inspect_frames; read the sheet, fix the worst thing, review again.
+    """
+    started = time.perf_counter()
+    source = project.locate(Path(edit))
+    judged = _judge(source)
+    plan, picture = judged.plan, judged.seen.eyes
+    frames, fps = plan.frames, float(plan.fps)
+    lo, hi = max(0, start), end if 0 < end <= frames else frames
+    if lo >= hi:
+        raise KinetixError(f"empty window {start}..{end}", fix=f"use 0 <= start < end <= {frames}")
+    # Every finding (not only the listed ones), on the frame grid.
+    every = [(round(f.time_s * fps), f.rule) for f in judged.lint.findings if f.time_s is not None]
+    type_frames = [int(sample["frame"]) for sample in judged.samples]
+    type_spans = review_pass.spans(type_frames, _type_step(frames, fps))
+    moments = review_pass.pick_moments(
+        frames=frames,
+        window=(lo, hi),
+        findings=every,
+        drops=judged.drops,
+        cuts=picture.cuts,
+        type_spans=type_spans,
+    )
+    memo = _review_key(source)
+    before: list[str] = []
+    if memo.is_file():
+        before = list(json.loads(memo.read_text(encoding="utf-8")))
+    changed = review_pass.changed_ranges(before, plan.segments, plan.segment_frames, frames)
+    with cache.atomic_output(memo) as tmp:
+        tmp.write_text(json.dumps(plan.segments), encoding="utf-8")
+
+    picture_key = cache.key_of("export-picture", plan.segments)
+    columns = 4 if plan.width >= plan.height else 8
+    chosen = [m.frame for m in moments]
+    labels = [
+        f"{m.frame}  {m.frame / fps:.2f}s  {m.why.removeprefix('finding: ')}" for m in moments
+    ]
+    sheet_path = sheet.build(
+        picture_key,
+        chosen,
+        labels,
+        lambda: exported.tiles(plan, chosen, REVIEW_TILE),
+        columns=columns,
+        marked=frozenset(i for i, m in enumerate(moments) if m.flagged),
+    )
+    heard = judged.seen.ears
+    image = review_pass.draw_map(
+        frames=frames,
+        fps=fps,
+        cuts=picture.cuts,
+        beats=judged.beats,
+        drops=judged.drops,
+        energy=list(heard.energy) if heard else [],
+        motion=picture.motion,
+        type_spans=type_spans,
+        findings=every,
+        changed=changed,
+        moments=moments,
+    )
+    map_path = cache.entry("sheets", cache.key_of("map", picture_key, plan.audio, every,
+                                                  changed, chosen, type_spans), ".png")  # fmt: skip
+    if not map_path.is_file():
+        ok, encoded = cv2.imencode(".png", image)
+        if not ok:
+            raise KinetixError("could not encode the edit map")
+        with cache.atomic_output(map_path) as tmp:
+            tmp.write_bytes(encoded.tobytes())
+    inside = [f for f in judged.lint.findings if f.time_s is None or lo <= f.time_s * fps < hi]
+    notes = list(judged.lint.notes)
+    if not before:
+        notes.append("first review of this edit: `changed_s` starts with the next one")
+    return Review(
+        score=judged.lint.score,
+        counts=judged.lint.counts,
+        findings=inside[:REVIEW_FINDINGS],
+        moments=moments,
+        sheet=str(sheet_path),
+        map=str(map_path),
+        changed_s=[(round(a / fps, 2), round(b / fps, 2)) for a, b in changed[:20]],
+        export=judged.lint.export,
+        notes=notes,
         seconds=round(time.perf_counter() - started, 3),
     )
+
+
+def render_frames(edit: str, frames: str, columns: int = 6) -> FrameSheet:
+    """Look at many frames of an edit WITHOUT exporting: renders them straight from the
+    page (the same render path as export and the player) into one labelled grid image.
+    frames: '12,40-60:5,90' (edit frames, ranges inclusive, optional step, max 48). ~70 ms
+    a frame warm. Use it while writing; use `review` once the edit exports.
+    """
+    source = project.locate(Path(edit))
+    path, chosen = export_pass.render_sheet(source, frames, columns)
+    return FrameSheet(path=str(path), frames=chosen, columns=columns)
 
 
 # --- captions: what was said, as phrases a viewer can read --------------------------------
