@@ -172,7 +172,8 @@ def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
         "height": proxy.height,
         "fps": [proxy.fps_num, proxy.fps_den],
         "size": stream.stat().st_size,
-        "offsets": json.loads(Path(proxy.index).read_text(encoding="utf-8")),
+        # offsets: byte offset of each frame; keys: frames decoding can start at.
+        **json.loads(Path(proxy.index).read_text(encoding="utf-8")),
     }
 
 

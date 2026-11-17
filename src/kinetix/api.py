@@ -264,13 +264,13 @@ def inspect_frame(src: str, frame: int, height: int = 720) -> FrameImage:
     out = cache.entry("inspect", cache.key_of("inspect", proxy.path, frame), ".png")
     if not out.is_file():
         ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-        # Every proxy frame is self-contained, so exactness is free: hand ffmpeg the bytes
-        # of that one frame. No seeking, so no off-by-one from timestamp rounding.
+        # The bytes from the frame's keyframe through the frame, decoded in order; the
+        # frame is the `skip`-th one out. No seeking, so no off-by-one from timestamps.
+        data, skip = proxy_pass.decodable(proxy, frame, frame + 1)
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
+        cmd += ["-vf", f"select=eq(n\\,{skip})", "-fps_mode", "passthrough", "-frames:v", "1"]
         png = run_bytes(
-            [*cmd, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"],
-            stdin=proxy_pass.frame_bytes(proxy, frame),
-            timeout=60.0,
+            [*cmd, "-f", "image2pipe", "-c:v", "png", "pipe:1"], stdin=data, timeout=60.0
         )
         with cache.atomic_output(out) as tmp:
             tmp.write_bytes(png)

@@ -77,14 +77,15 @@ all can always be better, faster.
 | Plan (hash) cost per frame | < 5 µs | 3.4 µs |
 | Encode floor (fill-only 1080p, Chrome HW encoder) | ceiling, not a target | 270-310 fps |
 | Render, simple 1080p edit, one tab | >= 150 fps | 177-245 fps |
-| 20-min 1080p30 export, cold | < 300 s | 259 s |
-| 20-min clip ingest, cold | < 90 s | 75.6 s |
+| 20-min 1080p30 export, cold | < 300 s | 234 s |
+| 20-min clip ingest, cold | < 90 s | 68.6 s |
+| Proxies per 20-min 1080p clip (720p + 1080p) | < 2 GB | 1.86 GB |
 | Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |
 | `review` after one change, 5-min edit, warm (`bench/bench_review.py`) | < 3 s | 2.30 s |
 | `review` / `lint_edit` unchanged, 5-min edit | < 0.5 s | 0.27 / 0.23 s |
 | Rotoscope / depth pass at 720p | >= 8 / >= 20 fps | 10 / 22 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 134-153 s wall (194 tests) |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 135 s wall (195 tests) |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,

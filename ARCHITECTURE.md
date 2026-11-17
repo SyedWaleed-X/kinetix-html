@@ -4,7 +4,7 @@
 ```
  clips/ ──► INGEST / ANALYZE (once, cached by content)       ┌── doors: CLI (--json) · MCP (stdio, HTTP)
             probe ─► proxy pass (one ffmpeg: NVDEC ─► NVENC)  │   generated from one capability registry
-                     ├─ all-intra 720p .h264 + frame index    │
+                     ├─ GOP-8 720p .h264 + frame + key index  │
                      ├─ 160x90 lossless motion thumb ─► eyes: cuts, motion, flow, impacts
                      └─ .m4a                          ears: tempo, beats, energy, drops, words
             AI passes on targeted ranges: rotoscope (SAM2.1 -> MatAnyone2) · depth (VDA-Small)
@@ -32,7 +32,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
 | `project` | hosts an edit folder: `/kinetix.js` (+ GLSL library + font declarations), proxies on request, `/lib`, `/fonts`, media, `/__kinetix/json` (a data file as a script) |
 | `export` | plan -> render dirty segments -> splice + audio mux -> verify frame count |
-| `proxy` | the proxy pass: all-intra Annex B + offsets + audio + motion thumb; `rgb_blocks`, `gray_video_command`, `cached_proxy` |
+| `proxy` | the proxy pass: GOP-8 Annex B + offsets/keyframes + audio + motion thumb; `decodable`, `rgb_blocks`, `gray_video_command`, `cached_proxy` |
 | `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis; spaced top-k |
 | `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid (red frames for flagged tiles) |
 | `exported` | an export analysed from its parts: per-segment picture stats + tiles (cached by segment key), ears per audio mix; equals analysing the MP4 (tested) |
@@ -118,10 +118,11 @@ edits run at 145-245 fps, the rest being the edit's own GPU and DOM cost (ADR-02
 Segments open AUD, SPS, PPS, IDR, so any cached segment can start a file (tested).
 
 ## Proxies and analysis
-- One ffmpeg pass per (source, height): NVDEC -> `split` -> `scale_cuda` -> NVENC all-intra
-  (every frame an IDR with its own SPS/PPS, CFR-conformed) + 160x90 lossless gray thumb +
-  AAC. CPU path does the same with `scale`. 20-min 1080p30 source: 51 s at 720p (4.1 GB),
-  91 s at 1080p (7 GB).
+- One ffmpeg pass per (source, height): NVDEC -> `split` -> `scale_cuda` -> NVENC, a keyframe
+  (IDR + SPS/PPS) every 8 frames, no B-frames, an AUD per frame, CFR-conformed (ADR-044)
+  + 160x90 lossless gray thumb + AAC. CPU path does the same with `scale`. Index: frame
+  offsets + keyframes; frame k decodes from the keyframe at or before it (`decodable`).
+  20-min 1080p30 source: 50 s at 720p (0.69 GB), 75 s at 1080p (1.17 GB).
 - `analyze`: eyes on the thumb (8000 fps) while ears run concurrently with the proxy build;
   results windowed and capped in responses, complete in `analysis/<key>.json`.
 - `inspect_frame(s)`: from a cached proxy when there is one, else by seeking a CFR file a
@@ -130,7 +131,7 @@ Segments open AUD, SPS, PPS, IDR, so any cached segment can start a file (tested
 ## Asset cache (`.kinetix-cache/`, gitignored; a present entry is trusted, writes are atomic)
 ```
 index/sha256.json                 (path, size, mtime) -> content hash memo
-proxy/<key>.h264 .idx.json .m4a .thumb.mp4 .json    proxy, offsets, audio, motion thumb, meta
+proxy/<key>.h264 .idx.json .m4a .thumb.mp4 .json    proxy, offsets + keyframes, audio, thumb, meta
 analysis/<key>.json               cuts, motion, shots + flow, impacts, beats, energy, drops, words
 mattes/<key>.mp4 .json            rotoscope alpha (frame k = clip frame start + k)
 depth/<key>.mp4 .json             depth, white = near, per shot
@@ -153,7 +154,8 @@ them is committed.
 | Capture: canvas -> HW WebCodecs vs CDP screenshot | 271 vs 17 (JPEG) fps | `bench_export.py` (ADR-002) |
 | Render 1080p, one tab, lookahead + one encoder | 177-181 fps | `bench_parallel.py` (ADR-026) |
 | One-change re-export, warm | 0.83 s | `bench_reedit.py` (ADR-023) |
-| 20-min 1080p30 export / ingest | 259 s / 75.6 s | via MCP (ADR-026) |
+| 20-min 1080p30 export / ingest | 234 s / 68.6 s | via MCP (ADR-026, ADR-044) |
+| Proxy per 20 min of 1080p (720p + 1080p) / random seek, 20-min clip | 1.86 GB / 13.9 ms | `bench_proxy_size.py`, `bench_seek.py` (ADR-044) |
 | Rotoscope 720p / depth 720p | 10 / 22 fps | `roto_spike.py`, `depth_spike.py` |
 | Effects (each `kx_*` pass) at 1080p | ~200 fps | `bench_post.py` |
 | Draft (warm, faces checked under the title) | 1.25 s | MCP (ADR-040) |

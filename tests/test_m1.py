@@ -36,8 +36,15 @@ def test_probe_missing_file_has_a_fix() -> None:
     assert excinfo.value.fix
 
 
-def test_proxy_is_all_intra_cfr_and_cached(clip: Path) -> None:
-    first = api.preview_proxy(str(clip), height=180)
+@pytest.mark.parametrize("software", [False, True], ids=["detected-encoder", "cpu-fallback"])
+def test_proxy_keyframes_are_where_the_index_says_and_it_is_cached(
+    clip: Path, software: bool
+) -> None:
+    from kinetix import hardware, media
+    from kinetix.proxy import build_proxy, read_index
+
+    cpu = next(spec for spec in hardware.CANDIDATES if spec.name == "libx264")
+    first = build_proxy(media.probe(clip), height=180, encoder=cpu if software else None)
     assert not first.cache_hit and first.frames == CLIP_FRAMES and first.height == 180
     ffprobe = which("ffprobe")
     assert ffprobe
@@ -45,8 +52,14 @@ def test_proxy_is_all_intra_cfr_and_cached(clip: Path) -> None:
     packets = run([ffprobe, "-v", "error", "-select_streams", "v:0", *shown, first.path])
     flags = [line for line in packets.stdout.split() if line]
     assert len(flags) == CLIP_FRAMES
-    assert all(flag.startswith("K") for flag in flags), "every packet must be a keyframe"
-    again = api.preview_proxy(str(clip), height=180)
+    keys = [i for i, flag in enumerate(flags) if flag.startswith("K")]
+    index = read_index(first)
+    # The index's keyframes are the stream's, never more than PROXY_GOP frames apart (x264
+    # restarts its GOP at a scene cut, so positions shift; the bound on a seek holds).
+    gaps = [b - a for a, b in zip([*keys], [*keys[1:], CLIP_FRAMES], strict=True)]
+    assert index.keys == keys and keys[0] == 0 and max(gaps) <= hardware.PROXY_GOP, keys
+    assert len(index.offsets) == CLIP_FRAMES
+    again = build_proxy(media.probe(clip), height=180, encoder=cpu if software else None)
     assert again.cache_hit and again.path == first.path
 
 

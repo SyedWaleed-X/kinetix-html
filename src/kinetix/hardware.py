@@ -20,16 +20,21 @@ class EncoderSpec:
     kind: str  # nvenc | videotoolbox | qsv | amf | cpu
     label: str
     quality_args: tuple[str, ...]  # delivery encodes (long GOP)
-    intra_args: tuple[str, ...]  # all-intra encodes (scrub proxies): every frame a keyframe
+    proxy_args: tuple[str, ...]  # scrub proxies: short GOP (PROXY_GOP), no B-frames
 
     def ffmpeg_args(self) -> list[str]:
         return ["-c:v", self.name, *self.quality_args, "-pix_fmt", "yuv420p"]
 
-    def intra_ffmpeg_args(self) -> list[str]:
-        return ["-c:v", self.name, *self.intra_args, "-pix_fmt", "yuv420p"]
+    def proxy_ffmpeg_args(self) -> list[str]:
+        return ["-c:v", self.name, *self.proxy_args, "-pix_fmt", "yuv420p"]
 
 
-_INTRA_GOP = ("-g", "1", "-bf", "0")
+# Proxies: a keyframe every 8 frames, no B-frames (decode order = display order, so frame
+# k is the k-th decoded). Measured (bench/bench_proxy_size.py, ADR-044): all-intra QP 20 was
+# 6.9 GB per 20 minutes of 1080p; GOP 8 is 0.8-2.0 GB at >= 46.9 dB PSNR on three sources,
+# and random seeks cost at most 7 extra decodes.
+PROXY_GOP = 8
+_PROXY_GOP = ("-g", str(PROXY_GOP), "-bf", "0")
 
 # Priority order. First candidate that passes a smoke encode wins.
 CANDIDATES: tuple[EncoderSpec, ...] = (
@@ -38,38 +43,38 @@ CANDIDATES: tuple[EncoderSpec, ...] = (
         "nvenc",
         "NVIDIA NVENC",
         ("-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0"),
-        # NVENC rejects `-g 1` under `-tune hq` ("Gop Length should be greater than number of
-        # B frames + 1") even with -bf 0; the low-latency tune has no B-frame/lookahead
-        # machinery, so a GOP of one is accepted. constqp: intra frames need no rate control.
-        (*("-preset", "p4", "-tune", "ll", "-rc", "constqp", "-qp", "20"), *_INTRA_GOP),
+        # The low-latency tune: no B-frame or lookahead machinery (all-intra under `-tune hq`
+        # was rejected). constqp: a proxy needs even quality, not a bitrate. QP 22, not 24:
+        # proxy loss stacks on the export's, so keep ~1 dB of margin over the measured bar.
+        (*("-preset", "p4", "-tune", "ll", "-rc", "constqp", "-qp", "22"), *_PROXY_GOP),
     ),
     EncoderSpec(
         "h264_videotoolbox",
         "videotoolbox",
         "Apple VideoToolbox",
         ("-q:v", "60"),
-        ("-q:v", "60", *_INTRA_GOP),
+        ("-q:v", "60", *_PROXY_GOP),
     ),
     EncoderSpec(
         "h264_qsv",
         "qsv",
         "Intel Quick Sync",
         ("-global_quality", "20"),
-        ("-global_quality", "20", *_INTRA_GOP),
+        ("-global_quality", "20", *_PROXY_GOP),
     ),
     EncoderSpec(
         "h264_amf",
         "amf",
         "AMD AMF",
         ("-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "19"),
-        ("-quality", "speed", "-rc", "cqp", "-qp_i", "20", *_INTRA_GOP),
+        ("-quality", "speed", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22", *_PROXY_GOP),
     ),
     EncoderSpec(
         "libx264",
         "cpu",
         "CPU libx264",
         ("-preset", "veryfast", "-crf", "18"),
-        ("-preset", "veryfast", "-crf", "18", *_INTRA_GOP),
+        ("-preset", "veryfast", "-crf", "18", *_PROXY_GOP),
     ),
 )
 
@@ -117,7 +122,7 @@ def smoke_encode(ffmpeg: str, spec: EncoderSpec) -> tuple[bool, str]:
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", SMOKE_SOURCE]
     # Both argument sets must work: an encoder that can deliver but not build proxies
     # (or the reverse) would fail later, mid-job, instead of here.
-    for args in (spec.ffmpeg_args(), spec.intra_ffmpeg_args()):
+    for args in (spec.ffmpeg_args(), spec.proxy_ffmpeg_args()):
         result = run([*cmd, *args, "-f", "null", "-"], timeout=20.0)
         if not result.ok:
             return False, result.error_line

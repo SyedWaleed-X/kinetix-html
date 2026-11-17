@@ -29,7 +29,8 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | Preview == export, colour-exact round trip | done |
 | A1 review loop: review + render_frames, piecewise export analysis | done |
 | A2 edit data: timeline.json, patch, undo, variants | done |
-| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A3 next)** |
+| A3 proxies: short GOPs, 6x smaller | done |
+| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A6 next)** |
 | Phase B — Kinetix Studio (human GUI over the same data) | after A |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
@@ -68,10 +69,9 @@ of ~20-40 s each, final export running while the agent writes its summary).
       (content-addressed history in `.kinetix/`), `variants` (2-4 values of one path, one
       sheet, nothing written). Free-form code stays first class. Captions/markers/effect
       stacks join the file when the Studio (B) edits them.
-- [ ] **A3 Smaller scrub proxies**: measure first (bench): 20-min 1080p proxy is ~7 GB.
-      Candidates: analysis proxy at 540p + higher CQ, edit-height proxies built only for
-      the source ranges an edit uses (lazily, cached by range). Target 1-2 GB for 20 min,
-      frame-exact seeking and render fps unchanged (tests: seek-exactness, export parity).
+- [x] **A3 Smaller scrub proxies** (ADR-044): GOP-8 proxies with a keyframe index instead
+      of all-intra. 20-min clip: 11.2 -> 1.86 GB (720p + 1080p), >= 46.9 dB PSNR; random
+      seeks 24 -> 14 ms, ingest 68.6 s, 20-min export 234 s; scrub == export still exact.
 - [ ] **A4 Recipes 3**: flow-interpolated slow motion below 0.4x (DIS flow, cached per
       range, warp-blend in GLSL; compare to plain blending by eye and by a ghosting
       metric); automatic camera-move motion blur from a layer's own frame-to-frame

@@ -434,8 +434,9 @@
     const pending = []; // promises that must settle before the edit is ready (asset lookups)
     const audioTracks = [];
 
-    // Video: any frame is one HTTP Range request + one decode (see proxy.py for the format,
-    // bench/bench_video.py for why it is one-frame-at-a-time: 4.5 ms per random frame).
+    // Video: the proxy (proxy.py) is a raw H.264 stream with a keyframe every few frames and
+    // an index of frame offsets and keyframes. Frame k decodes from the keyframe at or before
+    // it: one Range request, a few in-order decodes (ADR-044).
     const BLOCK_FRAMES = 32, MAX_BLOCKS = 6, POOL = 4;
     let loaded = false; // set once the edit is ready: resources declared later never load
     const declareFirst = (call) => {
@@ -453,6 +454,12 @@
         resource.naturalSize = [asset.width, asset.height];
         resource.fps = asset.fps[0] / asset.fps[1];
         resource.frames = asset.offsets.length;
+        const keys = asset.keys, isKey = new Set(keys);
+        const keyBefore = (k) => { // binary search: the last keyframe <= k
+          let lo = 0, hi = keys.length;
+          while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (keys[mid] <= k) lo = mid; else hi = mid; }
+          return keys[lo];
+        };
         const blocks = new Map(); // block number -> Promise<{ bytes, base }>, oldest first
         const end = (k) => (k + 1 < asset.offsets.length ? asset.offsets[k + 1] : asset.size);
         const block = (number) => {
@@ -470,13 +477,15 @@
         // process per frame, which all tabs share: a 1080p export stalled at ~70 fps however
         // many tabs rendered (bench/bench_parallel.py). Frames are mostly asked for in order,
         // so the decoder is kept LOOKAHEAD chunks ahead and frames are taken as they come out.
-        // A backward or far jump resets it. Frame k is always the decode of chunk k: only
-        // timing depends on the pipeline, never pixels.
+        // A backward jump resets it; a forward jump past the next keyframe skips ahead to the
+        // keyframe before the target. Frame k is always the k-th decode output (no B-frames):
+        // only timing depends on the pipeline, never pixels.
         const LOOKAHEAD = 6, KEEP = 2, STALL_MS = 25;
         const ready = new Map(); // frame -> decoded VideoFrame not yet taken
         const waiting = new Map(); // frame -> { resolve, reject }
         const inFlight = new Set(); // fed to the decoder, not yet output
         let fed = 0, floor = 0, failure = null, decoder = null, queue = Promise.resolve();
+        let flushed = false; // after flush() the decoder accepts only a keyframe next
         const open = () => {
           decoder = new VideoDecoder({
             output: (frame) => {
@@ -485,7 +494,8 @@
               // Close what the timeline has already moved past on arrival: a hardware decoder
               // has a small pool of output frames and stops (and flush() never returns) when
               // they are all held. That hung an edit that asked for frame 10 first.
-              if (k < floor) { frame.close(); return; }
+              // A re-decode after a flush can deliver a frame that is already waiting: keep one.
+              if (k < floor || ready.has(k)) { frame.close(); return; }
               const waiter = waiting.get(k);
               if (waiter) { waiting.delete(k); waiter.resolve(frame); } else ready.set(k, frame);
             },
@@ -503,15 +513,20 @@
           if (decoder.state !== 'closed') decoder.close(); // drops in-flight decodes
           for (const frame of ready.values()) frame.close();
           ready.clear(); inFlight.clear();
-          failure = null; fed = k;
+          failure = null; fed = k; flushed = false;
           open();
         };
         const feed = async (until) => {
+          // Chrome refuses a delta chunk after flush(): go back to the keyframe and decode
+          // forward again (frames already taken are below the floor and closed on arrival).
+          if (flushed && fed < until && !isKey.has(fed)) fed = keyBefore(fed);
+          flushed = false;
           for (until = Math.min(until, resource.frames); fed < until; fed++) {
             const { bytes, base } = await block(Math.floor(fed / BLOCK_FRAMES));
             inFlight.add(fed);
             decoder.decode(new EncodedVideoChunk({
-              type: 'key', timestamp: fed, data: bytes.subarray(asset.offsets[fed] - base, end(fed) - base),
+              type: isKey.has(fed) ? 'key' : 'delta', timestamp: fed,
+              data: bytes.subarray(asset.offsets[fed] - base, end(fed) - base),
             }));
           }
         };
@@ -519,10 +534,10 @@
           floor = k - KEEP;
           for (const [j, frame] of ready) if (j < floor) { frame.close(); ready.delete(j); }
           if (ready.has(k)) { const frame = ready.get(k); ready.delete(k); return frame; }
-          if (failure || (k < fed && !inFlight.has(k))) restart(k);
-          // Every proxy frame is an IDR: a forward jump starts feeding at k itself instead of
-          // decoding the frames in between.
-          if (k > fed) fed = k;
+          if (failure || (k < fed && !inFlight.has(k))) restart(keyBefore(k));
+          // A forward jump feeds from the keyframe before k when that is ahead of the feed;
+          // frames before k come out, are below the floor and are closed on arrival.
+          if (k > fed && keyBefore(k) > fed) fed = keyBefore(k);
           const got = new Promise((resolve, reject) => waiting.set(k, { resolve, reject }));
           await feed(k + 1 + LOOKAHEAD);
           // A hardware decoder may hold its last frames until more input or a flush: when
@@ -532,7 +547,7 @@
               got.then(() => false, () => false),
               new Promise((resolve) => setTimeout(() => resolve(true), STALL_MS)),
             ]);
-            if (stalled && waiting.has(k)) await decoder.flush();
+            if (stalled && waiting.has(k)) { await decoder.flush(); flushed = true; }
           }
           return got;
         };

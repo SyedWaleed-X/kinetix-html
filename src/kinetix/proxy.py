@@ -1,17 +1,21 @@
-"""All-intra scrub proxy: a raw H.264 stream where every frame decodes on its own.
+"""Scrub proxy: a raw H.264 stream with a keyframe every PROXY_GOP frames and an index.
 
-Format (measured in `bench/bench_video.py` before it was built):
-  <key>.h264      Annex B elementary stream, every frame an IDR that carries its own SPS/PPS
-  <key>.idx.json  byte offset of each frame
+Format (ADR-019, ADR-044):
+  <key>.h264      Annex B elementary stream; every frame opens with an access unit
+                  delimiter, every keyframe is an IDR carrying its own SPS/PPS, no B-frames
+  <key>.idx.json  {"offsets": byte offset of each frame, "keys": frames that are keyframes}
   <key>.m4a       the source's audio, if it has any
-So "give me frame k" is one HTTP Range request and one decode (4.5 ms in headless Chrome),
-with no container to demux and no GOP to walk. The stream is conformed to constant frame
-rate, making frame index <-> time exact arithmetic (frame k is at k / fps).
+So "give me frame k" is the bytes from the keyframe at or before k through k (one Range
+request), decoded in order: at most PROXY_GOP - 1 extra decodes, no container to demux.
+Until ADR-044 every frame was a keyframe: 5-7x the bytes for the same picture. The stream
+is conformed to constant frame rate: frame index <-> time is exact (frame k is at k / fps).
 """
 
 from __future__ import annotations
 
+import bisect
 import functools
+import itertools
 import json
 import mmap
 import re
@@ -27,7 +31,8 @@ from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX, MediaInfo
 from kinetix.proc import require, run, run_bytes
 
-PROXY_VERSION = 5  # bump when the format or encode settings change: part of the cache key
+PROXY_VERSION = 6  # bump when the format or encode settings change: part of the cache key
+# 6: short GOPs (hardware.PROXY_GOP) with AUD-delimited frames; the index lists keyframes.
 # 5: rotated sources (phones held upright) are decoded in software so ffmpeg applies their
 # display rotation; with CUDA frames it silently could not, and the proxy came out sideways.
 # The motion thumb: every frame at THUMB size, grayscale, written by the same ffmpeg pass that
@@ -38,9 +43,11 @@ PROXY_VERSION = 5  # bump when the format or encode settings change: part of the
 # time to the proxy build (51.5 vs 50.8 s; lossless x264, 137 MB).
 THUMB = (160, 90)
 _ENCODE_TIMEOUT_S = 3600.0
-# An SPS NAL unit: start code, then a header byte whose low 5 bits are 7 (the top bits are
-# nal_ref_idc, which encoders set differently). Every frame begins with one, so SPS
-# positions ARE the frame index.
+# NAL headers after a 3-byte start code: the low 5 bits are the type (the top bits are
+# nal_ref_idc, which encoders set differently). An access unit delimiter (type 9) opens
+# every frame (inserted by the encode), so AUD positions ARE the frame index; an SPS
+# (type 7) inside a frame marks a keyframe that can start decoding.
+_AUD = re.compile(rb"\x00\x00\x01[\x09\x29\x49\x69]")
 _SPS = re.compile(rb"\x00\x00\x01[\x07\x27\x47\x67]")
 
 
@@ -106,15 +113,16 @@ def _command(
             f"[0:v:0]split=2[a][b];[a]scale_cuda={width}:{height}:format=nv12[p];"
             f"[b]scale_cuda={thumb_w}:{thumb_h}:format=nv12,hwdownload,format=nv12,format=gray[t]"
         )
-        encode = ["-c:v", spec.name, *spec.intra_args]  # no -pix_fmt: CUDA nv12 surfaces
+        encode = ["-c:v", spec.name, *spec.proxy_args]  # no -pix_fmt: CUDA nv12 surfaces
     else:
         graph = (
             f"[0:v:0]split=2[a][b];[a]scale={width}:{height}:flags=bicubic[p];"
             f"[b]scale={thumb_w}:{thumb_h}:flags=area,format=gray[t]"
         )
-        encode = spec.intra_ffmpeg_args()
+        encode = spec.proxy_ffmpeg_args()
     head += ["-i", info.path, "-filter_complex", graph]
-    head += ["-map", "[p]", *encode, *cfr, "-f", "h264", str(stream)]
+    aud = ["-bsf:v", "h264_metadata=aud=insert"]
+    head += ["-map", "[p]", *encode, *cfr, *aud, "-f", "h264", str(stream)]
     lossless = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"]
     head += ["-map", "[t]", *lossless, *cfr, str(thumb)]
     if info.audio is not None:
@@ -122,23 +130,59 @@ def _command(
     return head
 
 
-def frame_offsets(stream: Path) -> tuple[list[int], str]:
-    """(byte offset of every frame, WebCodecs codec string) for an all-intra Annex B file."""
+@dataclass(frozen=True, slots=True)
+class FrameIndex:
+    offsets: list[int]  # byte offset of each frame
+    keys: list[int]  # frames that start decoding (IDR + SPS/PPS), ascending, keys[0] == 0
+    size: int  # stream bytes
+
+    def key_before(self, frame: int) -> int:
+        """The keyframe at or before ``frame``: where decoding it must start."""
+        return self.keys[bisect.bisect_right(self.keys, frame) - 1]
+
+    def end(self, frame: int) -> int:
+        """Byte just past ``frame``."""
+        return self.offsets[frame + 1] if frame + 1 < len(self.offsets) else self.size
+
+
+def _start(data: mmap.mmap | bytes, match: re.Match[bytes]) -> int:
+    # A 4-byte start code (00 00 00 01) is the 3-byte one with a leading zero.
+    at = match.start()
+    return at - 1 if at > 0 and data[at - 1] == 0 else at
+
+
+def scan(stream: Path) -> tuple[FrameIndex, str]:
+    """(frame index, WebCodecs codec string) of a proxy stream: frames from AUDs, keyframes
+    from the SPS each one carries."""
     with (
         stream.open("rb") as handle,
         mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data,
     ):
-        matches = list(_SPS.finditer(data))
-        if not matches:
-            raise KinetixError(f"{stream.name}: no SPS found; not an Annex B H.264 stream")
-        # A 4-byte start code (00 00 00 01) is the 3-byte one with a leading zero.
-        offsets = [
-            m.start() - 1 if m.start() > 0 and data[m.start() - 1] == 0 else m.start()
-            for m in matches
-        ]
+        offsets = [_start(data, m) for m in _AUD.finditer(data)]
+        sps = list(_SPS.finditer(data))
+        if not offsets or not sps:
+            raise KinetixError(f"{stream.name}: no AUD/SPS found; not a proxy stream")
         # profile_idc, constraint flags, level_idc: the three bytes after the SPS header.
-        profile = data[matches[0].end() : matches[0].end() + 3].hex().upper()
-    return offsets, f"avc1.{profile}"
+        profile = data[sps[0].end() : sps[0].end() + 3].hex().upper()
+        size = len(data)
+    # The frame an SPS sits in: the last AUD at or before it.
+    keys = sorted({bisect.bisect_right(offsets, m.start()) - 1 for m in sps})
+    return FrameIndex(offsets, keys, size), f"avc1.{profile}"
+
+
+def read_index(proxy: Proxy) -> FrameIndex:
+    saved = json.loads(Path(proxy.index).read_text(encoding="utf-8"))
+    return FrameIndex(saved["offsets"], saved["keys"], Path(proxy.path).stat().st_size)
+
+
+def decodable(proxy: Proxy, first: int, last: int) -> tuple[bytes, int]:
+    """Bytes that decode frames ``first``..``last`` - 1: from the keyframe at or before
+    ``first``. Returns (bytes, frames to drop from the front of the decode)."""
+    index = read_index(proxy)
+    key = index.key_before(first)
+    with Path(proxy.path).open("rb") as handle:
+        handle.seek(index.offsets[key])
+        return handle.read(index.end(last - 1) - index.offsets[key]), first - key
 
 
 def _key(info: MediaInfo, height: int, forced: str) -> str:
@@ -155,9 +199,9 @@ def _damage(stream: Path, index: Path, thumb: Path, meta: Path) -> str:
     leave a truncated stream: served as-is, an export "succeeded" over frames that were no
     longer there. The stream must reach past its last indexed frame start."""
     try:
-        offsets: list[int] = json.loads(index.read_text(encoding="utf-8"))
+        offsets: list[int] = json.loads(index.read_text(encoding="utf-8"))["offsets"]
         json.loads(meta.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         return f"unreadable index or metadata ({type(exc).__name__})"
     size = stream.stat().st_size
     if not offsets or size <= offsets[-1]:
@@ -182,7 +226,7 @@ def cached_proxy(info: MediaInfo, *, height: int = 720) -> Proxy | None:
 def build_proxy(
     info: MediaInfo, *, height: int = 720, encoder: hardware.EncoderSpec | None = None
 ) -> Proxy:
-    """Build (or fetch from cache) the all-intra CFR proxy for ``info``.
+    """Build (or fetch from cache) the short-GOP CFR proxy for ``info``.
 
     ``encoder`` overrides hardware detection; it exists so the CPU fallback can be tested
     on a machine that has a GPU.
@@ -239,19 +283,28 @@ def build_proxy(
             if not result.ok:
                 raise KinetixError(f"proxy encode failed: {result.error_line}")
             seconds = time.perf_counter() - started
-            offsets, codec = frame_offsets(tmp_stream)
+            frame_index, codec = scan(tmp_stream)
+            offsets = frame_index.offsets
             if info.audio is None:
                 tmp_audio.touch()  # atomic_output renames its temp; an empty file marks "no audio"
         if abs(len(offsets) - video.frames) > max(2, video.frames // 100):
-            # Each frame must be self-contained (own SPS). A count far from the source's means
-            # the encoder did not repeat headers per frame and random access would break.
+            # A count far from the source's means frames are not delimited (no AUDs).
             stream.unlink(missing_ok=True)
             raise KinetixError(
                 f"proxy has {len(offsets)} indexable frames, source has {video.frames}",
                 fix="uv run kinetix doctor",
             )
+        if frame_index.keys[0] != 0:
+            stream.unlink(missing_ok=True)
+            raise KinetixError("proxy does not start with a keyframe", fix="uv run kinetix doctor")
+        gaps = [b - a for a, b in itertools.pairwise([*frame_index.keys, len(offsets)])]
+        if max(gaps) > 4 * hardware.PROXY_GOP:
+            # Still correct (decoding starts at the key before a frame); only seeks get slower.
+            sparse = f"keyframes up to {max(gaps)} frames apart (expected {hardware.PROXY_GOP})"
+            note = f"{note}; {sparse}" if note else sparse
         with cache.atomic_output(index) as tmp_index:
-            tmp_index.write_text(json.dumps(offsets, separators=(",", ":")), encoding="utf-8")
+            saved = {"offsets": offsets, "keys": frame_index.keys}
+            tmp_index.write_text(json.dumps(saved, separators=(",", ":")), encoding="utf-8")
         proxy = Proxy(
             path=str(stream),
             index=str(index),
@@ -278,31 +331,19 @@ def build_proxy(
         return proxy
 
 
-def frame_bytes(proxy: Proxy, frame: int) -> bytes:
-    """The self-contained encoded bytes of one frame (what a Range request would return)."""
-    offsets: list[int] = json.loads(Path(proxy.index).read_text(encoding="utf-8"))
-    start = offsets[frame]
-    with Path(proxy.path).open("rb") as handle:
-        handle.seek(start)
-        return handle.read((offsets[frame + 1] - start) if frame + 1 < len(offsets) else -1)
-
-
 def rgb_blocks(proxy: Proxy, start: int, end: int, block: int = 48) -> Iterator[np.ndarray]:
-    """RGB frames start..end-1 as (n, h, w, 3) uint8 arrays, ``block`` at a time. Every proxy
-    frame is self-contained, so a block is one contiguous byte range and one ffmpeg call; 48
-    frames of 1080x720 RGB is ~110 MB, so RAM stays flat however long the range is."""
-    offsets: list[int] = json.loads(Path(proxy.index).read_text(encoding="utf-8"))
-    size = Path(proxy.path).stat().st_size
+    """RGB frames start..end-1 as (n, h, w, 3) uint8 arrays, ``block`` at a time. A block is
+    one contiguous byte range from its keyframe and one ffmpeg call (the frames before
+    ``first`` are dropped); 48 frames of 1080x720 RGB is ~110 MB, so RAM stays flat."""
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
     cmd += ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-    with Path(proxy.path).open("rb") as handle:
-        for first in range(start, end, block):
-            last = min(first + block, end)
-            handle.seek(offsets[first])
-            data = handle.read((offsets[last] if last < len(offsets) else size) - offsets[first])
-            raw = run_bytes(cmd, stdin=data, timeout=600.0)
-            yield np.frombuffer(raw, np.uint8).reshape(-1, proxy.height, proxy.width, 3)
+    for first in range(start, end, block):
+        last = min(first + block, end)
+        data, skip = decodable(proxy, first, last)
+        raw = run_bytes(cmd, stdin=data, timeout=600.0)
+        frames = np.frombuffer(raw, np.uint8).reshape(-1, proxy.height, proxy.width, 3)
+        yield frames[skip:]
 
 
 def gray_video_command(proxy: Proxy, out: Path) -> list[str]:

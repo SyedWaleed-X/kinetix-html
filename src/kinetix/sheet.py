@@ -9,7 +9,6 @@ is seeked frame by frame instead: proxying a 20-minute export just to look at 9 
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +23,7 @@ from kinetix.errors import KinetixError
 from kinetix.eyes import Shot
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
-from kinetix.proxy import Proxy
+from kinetix.proxy import Proxy, decodable
 
 SHEET_VERSION = 2  # 2: labels on a dimmed strip
 TILE_WIDTH = 320
@@ -79,15 +78,17 @@ def overview_frames(shots: list[Shot], frames: int, *, tiles: int = 24) -> list[
 
 
 def proxy_tiles(proxy: Proxy, frames: list[int], width: int = 0) -> np.ndarray:
-    """Decode exactly ``frames`` of the proxy, scaled to ``width``. Shape (n, h, w, 3) BGR."""
-    offsets: list[int] = json.loads(Path(proxy.index).read_text(encoding="utf-8"))
-    size = Path(proxy.path).stat().st_size
-    with Path(proxy.path).open("rb") as handle:
-        parts = []
-        for k in frames:
-            handle.seek(offsets[k])
-            end = offsets[k + 1] if k + 1 < len(offsets) else size
-            parts.append(handle.read(end - offsets[k]))
+    """Decode exactly ``frames`` of the proxy, scaled to ``width``. Shape (n, h, w, 3) BGR.
+    One ffmpeg call: each frame's run (its keyframe through the frame) is concatenated, every
+    run opens with an IDR, and only the last frame of each run is kept."""
+    parts: list[bytes] = []
+    wanted: list[int] = []  # position of each requested frame in the decoded sequence
+    decoded = 0
+    for k in frames:
+        data, skip = decodable(proxy, k, k + 1)
+        parts.append(data)
+        wanted.append(decoded + skip)
+        decoded += skip + 1
     width = width or TILE_WIDTH
     height = round(width * proxy.height / proxy.width / 2) * 2
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
@@ -95,9 +96,10 @@ def proxy_tiles(proxy: Proxy, frames: list[int], width: int = 0) -> np.ndarray:
     cmd += ["-vf", f"scale={width}:{height}:flags=area", "-f", "rawvideo", "-pix_fmt", "bgr24"]
     raw = run_bytes([*cmd, "pipe:1"], stdin=b"".join(parts), timeout=300.0)
     count = len(raw) // (width * height * 3)
-    if count != len(frames):
-        raise KinetixError(f"decoded {count} of {len(frames)} frames from the proxy")
-    return np.frombuffer(raw, dtype=np.uint8).reshape(count, height, width, 3)
+    if count != decoded:
+        raise KinetixError(f"decoded {count} of {decoded} frames from the proxy")
+    every = np.frombuffer(raw, dtype=np.uint8).reshape(count, height, width, 3)
+    return every[wanted]
 
 
 def seek_time(frame: int, fps: Fraction) -> float:

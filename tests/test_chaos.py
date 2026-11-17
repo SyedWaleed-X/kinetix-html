@@ -77,7 +77,7 @@ def test_a_half_written_proxy_is_rebuilt_not_served(tmp_path: Path) -> None:
     again = proxy_pass.build_proxy(info, height=180)
     assert not again.cache_hit and "damaged" in again.note, again.note
     assert stream.stat().st_size == len(whole)
-    offsets = json.loads(Path(again.index).read_text(encoding="utf-8"))
+    offsets = json.loads(Path(again.index).read_text(encoding="utf-8"))["offsets"]
     assert len(offsets) == built.frames
     healthy = proxy_pass.build_proxy(info, height=180)
     assert healthy.cache_hit and "damaged" not in healthy.note, "the warning is said once"

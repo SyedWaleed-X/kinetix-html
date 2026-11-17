@@ -1,53 +1,49 @@
-# HANDOFF (Last Updated: 2026-11-17 22:30)
+# HANDOFF (Last Updated: 2026-11-17 23:40)
 
-- **Phase / Milestone:** PLAN Phase A. A1 review loop DONE (ADR-042). **A2 edit data DONE**
-  (ADR-043): drafts write `timeline.json` + an edit.html that loads it via
-  `/__kinetix/json?src=timeline.json&as=TIMELINE`; `patch` (RFC 6902), `undo`/redo
-  (history in `<edit>/.kinetix/`), `variants` (2-4 values of one path in one sheet).
+- **Phase / Milestone:** PLAN Phase A. Done: A1 review loop (ADR-042), A2 edit data +
+  patch/undo/variants (ADR-043), **A3 proxies (ADR-044)**: GOP-8 proxies with an
+  offsets + keyframes index replace all-intra; 6x smaller, seeks as fast or faster.
 - **Active Goal:** the speed-of-light loop (PLAN): a 5-min edit in ~3-5 min of agent time.
-  The agent loop is now: draft -> review -> patch (or variants -> patch) -> review.
 
 - **Environment Status:** `kinetix doctor` OK (not re-run); whisper on CPU (cublas64_12.dll
   missing). `gh` absent. Media: `../wolf.mp4`, `examples/*/clips/`, `bench/media/`
-  (gitignored; `review5/` 5-min bench edit; `patch-a2/` data-driven draft, title "MOVES",
-  vignette patched to 0.5 while dogfooding). No MCP server left running.
+  (gitignored; `review5/`, `patch-a2/`, `seek/` scratch edit, `long/long20.mp4`).
+  `.kinetix-cache/proxy` still holds ~17 GB of pre-ADR-044 (v5) proxies nothing uses any
+  more: deleting them is safe (derived) but was left for the user to OK. No MCP server
+  left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest **194 passed**, 134 s wall (A1's run was
-    153 s: runs swing ~15 %; the budget is 150 s, so A6/A8 still matter).
-  - `uv run python bench/bench_patch.py examples/montage/clips bench/media/<new>`:
-    draft 1.16 s, patch 6-10 ms, review after title patch 3.74 s (`changed_s` = the
-    title's segments only), undo 10 ms + review 0.62 s (segments from cache), variants
-    3 values x 2 frames 1.5 s. Drafts still lint 100.
-  - Dogfood via MCP: test+replace patch, a typo'd path (error lists the real keys),
-    variants of a cut's speed and of grain; sheets looked at.
+  - Gate: ruff + format + ty clean; pytest **195 passed**, 135 s wall.
+  - `bench/bench_proxy_size.py` (3 sources): GOP 8 QP 24 = 0.77-1.95 GB / 20 min at
+    46.9-50.7 dB; shipped QP 22 for margin.
+  - `bench/bench_seek.py`: random seek 20-min clip 24 -> 13.9 ms, 4K source 10.4 -> 10.4,
+    10 s clip 3.3 -> 4.0; in-order 0.85-1.43 ms.
+  - Via MCP on the 20-min clip: ingest 68.6 s (was 75.6), proxies 0.69 + 1.17 GB (were
+    4.14 + 7.05), cold 20-min export 234 s at 188 fps (was 259 s); inspect_frame of a
+    mid-GOP frame looked at: clean.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/timeline.py` — JSON Patch, history, undo/redo (new)
-  - `src/kinetix/api.py` — patch, undo, variants; draft writes data
-  - `src/kinetix/director.py` — `timeline_json`, `EDIT_HTML` reads TIMELINE
-  - `src/kinetix/project.py` — `/__kinetix/json` route; fingerprint skips .kinetix*
-  - `src/kinetix/export.py` — `_snap`, `render_rows` (variant pages)
-  - `src/kinetix/capabilities.py`, `mcp_server.py` — register + instructions
-  - `tests/test_timeline.py` (new), `tests/test_director.py` (data assertions)
-  - `bench/bench_patch.py` (new); docs: ADR-043, PLAN, ARCHITECTURE, SKILL, AGENTS
+  - `src/kinetix/hardware.py` — PROXY_GOP=8, proxy_args, QP 22
+  - `src/kinetix/proxy.py` — AUD scan, FrameIndex, `decodable`, rgb_blocks
+  - `src/kinetix/runtime/kinetix.js` — decode from keyBefore; post-flush keyframe
+  - `src/kinetix/sheet.py`, `api.py` (inspect_frame), `project.py` (manifest keys)
+  - `tests/test_m1.py` (keyframe contract, NVENC + x264), `tests/test_chaos.py`
+  - `bench/bench_proxy_size.py`, `bench/bench_seek.py` (new); ADR-044, PLAN, ARCH, AGENTS
 - **Locked Invariants / Gotchas Discovered:**
-  - Data that sizes an edit (frames, clips) must load synchronously: the json route, not
-    `k.data` (which resolves only before frame 0).
-  - `.kinetix*` paths never enter the render fingerprint (history, variant pages).
-  - Variant pages are SIBLINGS of edit.html (relative media paths); deleted after use.
-  - Replace keeps JSON type; null <-> number allowed. Ops are all-or-none.
-  - Draft cut length is derived (next cut's `at`); cuts sorted by `at` in the page.
-  - Variant tiles need width (~800 px for 2 frames) to judge texture/grain.
-  - Patch scripts: avoid inline heredoc Python with nested quotes; use Write + run.
+  - Proxy frames are AUD-delimited; keyframes = frames with an SPS; no B-frames, so the
+    k-th decode output is frame k. Every reader goes through `proxy.decodable`.
+  - Chrome's VideoDecoder refuses a delta chunk after `flush()`: restart at the keyframe.
+  - x264 restarts its GOP at scene cuts: assert max key gap, not fixed positions.
+  - In-page `performance.now()` is the runtime's virtual clock: time benches from Python.
+  - `bench/roto_spike.py`, `bench/eyes_parallel_spike.py` read the old index (historical).
 
 - **Exact Next 1–3 Steps:** (PLAN.md Phase A, in order)
-  1. A3 smaller scrub proxies: bench first (20-min 1080p proxy ~7 GB): 540p analysis
-     proxy + higher CQ, edit-height proxies only for used ranges; keep seek-exactness and
-     export parity tests green.
-  2. A6 whisper on GPU (CUDA 12 cuBLAS for ctranslate2; also the suite's slowest test)
-     and A8 suite back under budget.
-  3. A7 BENCHMARKS.md vs HyperFrames/Remotion + stress; then A4/A5.
-- **Open questions for the user:** none blocking.
+  1. A6 whisper on GPU: CUDA 12 cuBLAS for ctranslate2 (pinned, sha256, isolated folder,
+     DLL dir), CPU fallback with a note; measure on the 20-min clip and the speech test
+     (the suite's slowest, 22 s).
+  2. A7 BENCHMARKS.md vs HyperFrames/Remotion (pinned in gitignored `bench/rivals/`) +
+     stress (9:16, offline `/lib` missing, zero zombies after a hard kill).
+  3. A4 recipes 3 / A5 director 4, then A8 suite health.
+- **Open questions for the user:** OK to delete the ~17 GB of stale v5 proxies?
 
-- **Read On Demand:** `PLAN.md` | `DECISIONS.md` ADR-042/043 | `ARCHITECTURE.md` (review
-  path) | `SKILL.md` §0 | `bench/bench_review.py`, `bench/bench_patch.py`
+- **Read On Demand:** `PLAN.md` | `DECISIONS.md` ADR-042/043/044 | `ARCHITECTURE.md` |
+  `bench/bench_seek.py`, `bench/bench_proxy_size.py`
