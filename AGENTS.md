@@ -81,7 +81,7 @@ all can always be better, faster.
 | Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |
 | Rotoscope / depth pass at 720p | >= 8 / >= 20 fps | 10 / 22 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Full test suite | < 2 min | 91 s |
+| Full test suite (one warm browser; `cold` fixture for CLI-path tests) | < 2 min | 106 s |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,

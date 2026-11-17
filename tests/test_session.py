@@ -66,6 +66,7 @@ def test_warm_session_serves_calls_from_any_thread(tmp_path: Path) -> None:
     edit = write(tmp_path / "e", late=0.8)
     exports: list[Export] = []
     frames: list[RenderedFrame] = []
+    outer = session.ACTIVE
     with session.activated() as active:
         first = api.export(str(edit), bitrate_mbps=1.0)
         assert first.segments_rendered == 3 and first.browser == active.browser_name
@@ -83,7 +84,7 @@ def test_warm_session_serves_calls_from_any_thread(tmp_path: Path) -> None:
     assert again.segments_rendered == 1, "only the last 1 s segment changed"
     assert again.seconds < first.seconds
     assert Path(frames[0].path).stat().st_size > 100
-    assert session.ACTIVE is None
+    assert session.ACTIVE is outer, "the outer session is restored"
 
 
 @pytest.mark.slow

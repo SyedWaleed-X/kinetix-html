@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from kinetix import paths
+from kinetix import paths, session
 from kinetix.proc import run, which
 
 FPS = 30
@@ -27,6 +27,26 @@ def isolated_cache(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     (home / paths.MANIFEST_NAME).write_bytes((real_root / paths.MANIFEST_NAME).read_bytes())
     yield home
     patch.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def warm_browser(isolated_cache: Path) -> Iterator[None]:
+    """One warm browser for the whole run, the way the MCP server serves agents: every
+    render paid a cold Chrome start (~1.3 s) before, most of the suite's time. Tests that
+    must cover the one-shot CLI path use the `cold` fixture."""
+    with session.activated():
+        yield
+
+
+@pytest.fixture
+def cold() -> Iterator[None]:
+    """Run this test with no warm session: the one-shot browser a CLI command uses."""
+    outer = session.ACTIVE
+    session.ACTIVE = None
+    try:
+        yield
+    finally:
+        session.ACTIVE = outer
 
 
 @pytest.fixture(scope="session")

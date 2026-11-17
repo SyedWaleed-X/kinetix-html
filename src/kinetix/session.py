@@ -29,6 +29,10 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
+# Tabs kept open, least recently used closed first. Each holds a page and a loopback server:
+# unbounded, a long MCP session (or the test suite, ~100 edits) grew one per edit forever.
+MAX_TABS = 4
+
 # The session long-running entry points install. Capability functions dispatch to it when
 # present and otherwise fall back to a one-shot browser, so the same code serves both.
 ACTIVE: Session | None = None
@@ -76,10 +80,13 @@ class Session:
         return self._browser
 
     def _tab(self, edit: Path) -> _Tab:
-        tab = self._tabs.get(edit)
+        tab = self._tabs.pop(edit, None)
         if tab is not None and not tab.page.is_closed():
+            self._tabs[edit] = tab  # re-inserted: dict order is recency order
             return tab
         browser = self._ensure_browser()
+        while len(self._tabs) >= MAX_TABS:
+            self._drop(next(iter(self._tabs)))
         stack = ExitStack()
         server = stack.enter_context(project.hosted(edit, sink=paths.cache_dir()))
         # The viewport does not affect output (see export.opened).
@@ -117,6 +124,8 @@ class Session:
     def _drop(self, edit: Path) -> None:
         tab = self._tabs.pop(edit, None)
         if tab is not None:
+            if not tab.page.is_closed():
+                tab.page.close()
             tab.stack.close()
 
     def close(self) -> None:
@@ -134,12 +143,13 @@ class Session:
 
 @contextmanager
 def activated() -> Generator[Session]:
-    """Install a session as ACTIVE for the duration of a long-running command."""
+    """Install a session as ACTIVE for the duration of a long-running command. Nested use
+    (a test inside the suite's warm session) restores the outer one afterwards."""
     global ACTIVE
-    session = Session()
+    outer, session = ACTIVE, Session()
     ACTIVE = session
     try:
         yield session
     finally:
-        ACTIVE = None
+        ACTIVE = outer
         session.close()

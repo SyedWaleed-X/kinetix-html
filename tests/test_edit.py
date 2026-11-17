@@ -69,6 +69,7 @@ def _segment_frames(segment: Path) -> int:
     return int(probe.stdout.strip().strip(","))
 
 
+@pytest.mark.usefixtures("cold")  # the one-shot browser a CLI export uses
 def test_export_is_frame_exact_and_cached_by_draw_commands(tmp_path: Path) -> None:
     from kinetix import paths
 
@@ -152,6 +153,7 @@ def test_video_layer_is_frame_exact_and_audio_is_muxed(clip: Path, tmp_path: Pat
     assert "h264,video" in streams and "aac,audio" in streams
 
 
+@pytest.mark.usefixtures("cold")
 def test_render_frame_lets_an_agent_look(tmp_path: Path) -> None:
     edit = make_edit(tmp_path / "e", basic())
     shot = api.render_frame(str(edit), SWITCH)

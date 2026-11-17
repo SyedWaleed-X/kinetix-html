@@ -1,4 +1,4 @@
-# HANDOFF (Last Updated: 2026-11-17 18:20)
+# HANDOFF (Last Updated: 2026-11-17 19:10)
 
 - **Phase / Milestone:** M0-M4, long footage, time ownership, type library, speed-of-light
   profiling, director, `lint_edit` (ADR-031), recipes part 1 (ADR-033), captions (ADR-034)
@@ -15,7 +15,8 @@
   tracked background task + `bench/mcp_call.py <tool> '<json>'`; restart after changes.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff/ty clean, **153 passed in 170 s**: OVER the 2-minute suite budget (was 91 s).
+  - Gate: ruff/ty clean, **153 passed in 106 s** (was 170 s: one warm browser for the suite,
+    recipe cases from one page; session tabs capped at 4, ADR-035).
   - test_captions.py (6): pauses/sentence ends, balanced lines break at punctuation and not
     on weak words, real SAPI speech: words align with the audio energy (+-0.2 s), runtime
     phrase/word states + stable markup + author styles kept, `k.data` load + 404 error.
@@ -43,10 +44,10 @@
   - Run lint (ruff) AFTER the last docs edit: twice a docs patch broke mcp_server line
     length after the gate had already passed.
   - `eyes.gray_frames` returns the 160x90 thumb. pyproject sets `-q`: never add `-q`.
+  - Tests run in one warm session (conftest `warm_browser`); use the `cold` fixture to cover
+    the CLI's one-shot browser. Measure known pixel answers from PNGs, never an MP4.
 
 - **Exact Next 1–3 Steps:** (PLAN.md P1)
-  0. Suite back under 2 min: `uv run pytest --durations=15`; share one browser/page across
-     the new recipe/caption tests (each render_frame opens a page) before adding more.
   1. Director v2 using the recipes: velocity ramps into drops, whips on flow direction,
      captions when a clip has speech; its test asserts `lint_edit` 100 on the render.
   2. lint v2: type contrast vs the plate under it, type over faces, strobe safety.
