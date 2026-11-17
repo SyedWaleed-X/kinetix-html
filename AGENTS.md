@@ -36,8 +36,9 @@ agent experience (AX), without breaking anything.
    MCP SDK, SAM/MatAnyone, torch wheels, GSAP). Never guess a signature.
 2. **Spike and measure** on real footage (`../wolf.mp4`, `bench/media/long/` 20-min clip)
    before building anything performance-critical or new. Write the spike in `bench/`.
-3. **Find the real bottleneck** by switching parts off (no shader, no video, 720 vs 1080,
-   1 vs N workers). Two "obvious" fixes (parallel decode chunks, parallel export tabs) were
+3. **Find the real bottleneck**: read `ms_per_frame` from an export, then switch parts off
+   (no shader, no video, 720 vs 1080, 1 vs N workers). Repeat runs on fresh pages: GPU
+   boost clocks swing results ±20% (`bench/bench_encode.py` repeats by default). Two "obvious" fixes (parallel decode chunks, parallel export tabs) were
    measured and rejected; the real fixes were elsewhere (ADR-026).
 4. **Build the smallest real thing**, behind the existing capability registry.
 5. **Test against known truth**: synthetic clips with known cuts/beats, frame hashes,
@@ -71,7 +72,8 @@ agent experience (AX), without breaking anything.
 |---|---|---|
 | One-change re-export, warm (MCP / watch) | < 1 s | 0.83 s |
 | Plan (hash) cost per frame | < 5 µs | 3.4 µs |
-| Render, simple 1080p edit, one tab | >= 150 fps | 177-181 fps |
+| Encode floor (fill-only 1080p, Chrome HW encoder) | ceiling, not a target | 270-310 fps |
+| Render, simple 1080p edit, one tab | >= 150 fps | 177-245 fps |
 | 20-min 1080p30 export, cold | < 300 s | 259 s |
 | 20-min clip ingest, cold | < 90 s | 75.6 s |
 | Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |

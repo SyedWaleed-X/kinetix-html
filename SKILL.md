@@ -135,6 +135,17 @@ axes you can animate. All load before frame 0, so late or JS-set text is never a
   `fontWeight`, or `fontVariationSettings: '"SOFT" 100, "WONK" 1'` (Fraunces). Width/weight
   moves read as the type breathing, not as a fade.
 
+**Speed: read the export, it tells you.** Every export returns `ms_per_frame` (record, video,
+dom, draw, capture, wait) and `notes` with measured advice. At 1080p on this machine the
+encode floor is ~3.5 ms/frame (~270-310 fps); everything above it is your edit's cost.
+- A `<canvas>`/`<video>` inside a `k.html()` layer re-snapshots the whole layer every frame
+  (10.5 ms/frame measured). Draw it as its own `k.canvas(el)` / `k.video(src)` layer
+  instead: 88 -> ~170 fps. Keep `k.html()` for markup.
+- `wait` high = GPU-bound: per-pixel cost of your shaders (`kx_focus` is 32 taps x 2 textures,
+  `kx_halation`, many full-frame passes). Spend it where it shows; drop passes nobody sees.
+- `dom` = HTML snapshots on frames where markup/animation changed (GSAP letters ~1-2.5 ms).
+- `video` stays < 1 ms when frames are read in order; random jumps cost a decoder reset.
+
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
 - BAN opacity 0→1 as the only entrance. Enter with position/scale/blur/mask *plus* opacity.

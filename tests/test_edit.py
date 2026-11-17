@@ -76,6 +76,9 @@ def test_export_is_frame_exact_and_cached_by_draw_commands(tmp_path: Path) -> No
     folder = paths.cache_dir() / "segments"
     before = set(folder.glob("*.h264"))
     first = api.export(str(edit), bitrate_mbps=2.0)
+    assert first.notes == [], "markup-only edit: nothing to advise"
+    phases = first.ms_per_frame
+    assert phases.dom > 0 and phases.record > 0, "render time is broken down per phase"
     assert (first.frames, first.segments, first.segments_rendered) == (FRAMES, SEGMENTS, SEGMENTS)
     # One encoder renders the whole run; each segment must still be a self-contained stream
     # (own SPS, exactly its frames) so any cached segment can start a file.

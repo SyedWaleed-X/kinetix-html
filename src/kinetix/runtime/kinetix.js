@@ -594,8 +594,19 @@
     // Everything that decides an HTML layer's pixels: markup + inline styles (GSAP and style
     // writes land there), animation progress, and, for a layer holding a <canvas> or <video>
     // (whose pixels no markup describes), the frame itself, like k.canvas without a key.
-    const htmlState = (el, f) => el.outerHTML + animationState(el)
-      + (el.querySelector('canvas, video') ? `@${fingerprint}.${f}` : '');
+    const htmlState = (el, f) => {
+      const live = el.querySelector('canvas, video');
+      if (live) {
+        // Measured: a 1080p layer holding a canvas snapshotted every frame cost 10.5 ms/frame;
+        // the same canvas as its own k.canvas() layer, 3.6 (88 -> 170 fps).
+        const name = el.id ? `#${el.id}` : el.tagName.toLowerCase();
+        hints.add(`html layer ${name} contains a <${live.tagName.toLowerCase()}>, so the whole layer is `
+          + 're-snapshotted every frame; draw that element as its own layer (k.canvas(el) / k.video(src)) '
+          + 'and keep k.html() for markup: measured ~1.9x faster export at 1080p');
+      }
+      return el.outerHTML + animationState(el) + (live ? `@${fingerprint}.${f}` : '');
+    };
+    const hints = new Set(); // performance advice the exporter hands back to the author
 
     const stylesKey = () => hash53([...document.styleSheets].map((sheet) => {
       try { return [...sheet.cssRules].map((rule) => rule.cssText).join(''); } catch { return sheet.href || ''; }
@@ -641,6 +652,10 @@
       return image;
     }
 
+    // Where export time goes, per phase (ms), so a slow export says why. A few real.now()
+    // calls per frame: negligible next to any phase measured.
+    const PHASES = ['record', 'video', 'dom', 'draw', 'capture', 'wait'];
+    let prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
     async function prepare(commands) {
       const stale = [];
       // Every texture a frame needs: each draw's source plus every extra sampler.
@@ -658,10 +673,12 @@
             // same clip at once. The least recently used slot is recycled.
             slot = r.pool.length < POOL ? { texture: newTexture(), frame: -1, used: 0 } : r.pool.reduce((a, b) => (a.used <= b.used ? a : b));
             if (!r.pool.includes(slot)) r.pool.push(slot);
+            const t0 = real.now();
             const frame = await r.decode(u.sourceFrame);
             gl.bindTexture(gl.TEXTURE_2D, slot.texture);
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
             frame.close();
+            prof.video += real.now() - t0;
             slot.frame = u.sourceFrame;
           }
           slot.used = real.now();
@@ -677,6 +694,7 @@
         }
       }
       if (stale.length) {
+        const t0 = real.now();
         if (HTML_IN_CANVAS) await painted(); // one rendering update snapshots every element
         for (const r of stale) {
           // Layout sizes are fractional (a 215.19 px tall line box is normal) and the
@@ -698,6 +716,7 @@
           if (problem !== gl.NO_ERROR) throw new Error(`html layer upload failed (GL error 0x${problem.toString(16)})`);
           r.uploaded = r.next;
         }
+        prof.dom += real.now() - t0;
       }
       for (const u of uses) if (u.resource.kind === 'html') u.texture = u.resource.texture;
     }
@@ -766,9 +785,13 @@
     }
 
     async function renderFrame(f) {
+      let t = real.now();
       const commands = record(f);
+      prof.record += real.now() - t;
       await prepare(commands);
+      t = real.now();
       execute(commands, f);
+      prof.draw += real.now() - t;
     }
 
     // ---- host interface (export, planning, inspection) ------------------------------------
@@ -819,6 +842,7 @@ R${fingerprint}.${f}`;
           }
         }
         const started = real.now();
+        prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
         // One encoder for the whole run, an IDR forced at each segment's first frame. A fresh
         // encoder per segment (configure + flush + close) cost ~120 ms per 1 s segment: 88 fps
         // vs 138 at 3 s segments (bench/bench_parallel.py). An IDR resets every reference, so
@@ -850,24 +874,31 @@ R${fingerprint}.${f}`;
           },
           error: (e) => { failure = e; },
         });
-        encoder.configure({ ...config, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'annexb' } });
+        encoder.configure({ ...config, hardwareAcceleration, latencyMode: options.latencyMode || 'quality', avc: { format: 'annexb' } });
+        const segmentMs = [];
         for (const { start, end } of ordered) {
+          const segmentStarted = real.now();
           for (let f = start; f < end; f++) {
             if (failure) throw failure;
             await renderFrame(f);
+            let t = real.now();
             const frame = new VideoFrame(canvas, { timestamp: stamp(f) });
             encoder.encode(frame, { keyFrame: f === start });
             frame.close();
+            prof.capture += real.now() - t;
             if (encoder.encodeQueueSize > 8) { // backpressure: queued frames are held in VRAM
+              t = real.now();
               await new Promise((resolve) => encoder.addEventListener('dequeue', resolve, { once: true }));
+              prof.wait += real.now() - t;
             }
           }
+          segmentMs.push(Math.round(real.now() - segmentStarted));
         }
         await encoder.flush(); encoder.close();
         if (failure) throw failure;
         while (open < ordered.length) upload(open++);
         await Promise.all(uploads);
-        return { hardwareAcceleration, ms: real.now() - started };
+        return { hardwareAcceleration, ms: real.now() - started, phases: prof, segmentMs, hints: [...hints] };
       },
       async frameHash() {
         const pixels = new Uint8Array(WIDTH * HEIGHT * 4);

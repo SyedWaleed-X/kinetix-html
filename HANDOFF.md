@@ -1,4 +1,4 @@
-# HANDOFF (Last Updated: 2026-11-17 08:10)
+# HANDOFF (Last Updated: 2026-11-17 10:20)
 
 - **Phase / Milestone:** M0-M4 + long footage + runtime owns time done. PLAN P1 started:
   type library done (ADR-028); next P1 items: director pass, `lint-edit`, recipes.
@@ -14,23 +14,19 @@
   `bench/mcp_call.py <tool> '<json>'` (restart the server after code changes).
 
 - **Last Verified Command & Result:**
-  - Full gate: ruff/ty clean, **124 passed** (~90 s; new test_fonts.py).
-  - `test_library_face_is_used_for_text_that_appears_late` fails with ZERO ink when the
-    preload line is disabled (verified), passes with it.
-  - Via MCP: re-typed exports opener 162 fps, wolf 222 fps, montage 262 fps; frames looked
-    at (opener width axis 62%->118%, `the WOLF` poster frame, `the PACK`, scaffold).
-  - `new_edit` via MCP returns the 13-family type menu with axes (0.11 s); setup-vendor
-    fetched 19 font files (5.8 MB) in 8 s; page ready with all faces ~100 ms.
+  - Full gate: ruff/ty clean, **124 passed** (~90 s).
+  - `bench/bench_encode.py` (fresh pages, repeated): 1080p encode floor 270-310 fps;
+    opener 145-157 (GPU-bound on its shaders), motion spike 88 -> ~170 fps with its canvas
+    as a k.canvas layer (dom 10.5 -> 3.6 ms/frame).
+  - `kinetix export bench/media/motion --json`: `ms_per_frame` + a `notes` entry naming the
+    canvas-in-HTML layer and the fix; notes persist on a cached re-export.
+  - Rejected on numbers: concurrent per-frame video decode, getError-on-resize only.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `vendor.toml` — [fonts] 19 pinned OFL files + axes
-  - `src/kinetix/vendor.py` — FontSpec, ensure_assets, present_fonts
-  - `src/kinetix/project.py` — /fonts mount, font_faces in runtime
-  - `src/kinetix/runtime/kinetix.js` — declareFonts, preload before frame 0
-  - `src/kinetix/api.py` — new_edit returns the type menu
-  - `src/kinetix/cli.py`, `doctor.py` — fetch fonts; fonts check
-  - `examples/{opener,wolf,montage}`, `runtime/template.html` — re-typed with the library
-  - `tests/test_fonts.py` — late text, variable axis, menu
-  - docs: SKILL type guide + bans, ADR-028, ARCHITECTURE, PLAN, README
+  - `src/kinetix/runtime/kinetix.js` — phase timers, segment times, hints
+  - `src/kinetix/export.py` — RenderPhases, ms_per_frame, notes persisted
+  - `bench/bench_encode.py` — encode floor / phase spike
+  - `tests/test_edit.py`, `tests/test_motion.py` — phases + canvas note asserted
+  - docs: ADR-029, SKILL speed section, AGENTS budgets/loop, ARCHITECTURE
 - **Locked Invariants / Gotchas Discovered:**
   - kinetix.js must load BEFORE any library (it installs the clock); GSAP's root keeps its
     children (`autoRemoveChildren = false`) or a plan-then-render export cannot rewind.
@@ -39,6 +35,7 @@
   - HTML layer identity = outerHTML + animation progress (+ frame if it holds canvas/video).
   - Responses bounded for long footage (window + cap 400); segments open AUD/SPS/PPS/IDR;
     decode is lookahead (close stale frames on arrival, never per-frame flush).
+  - Benchmarks: GPU boost clocks swing ±20%: always repeat on fresh pages (bench_encode).
   - Taste: dark ink on bright plates; rotoscope from the title's first frame; use the type
     library (never system display fonts); keep words out from behind the subject.
 

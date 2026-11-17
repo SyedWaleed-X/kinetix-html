@@ -89,6 +89,10 @@ else: page (warm session tab or one-shot Chrome) -> plan() -> segment keys
 splice: stream segment bytes into ffmpeg -f h264 -framerate n/d -c copy (+ cached AAC mix)
 verify: ffprobe packet count == the edit's frame count
 ```
+Every export reports `ms_per_frame` per phase (record, video, dom, draw, capture, wait) and
+`notes` (measured advice from the runtime, e.g. a canvas inside an HTML layer). Speed of
+light here: Chrome's hardware encode path is ~270-310 fps at 1080p (fill-only floor); real
+edits run at 145-245 fps, the rest being the edit's own GPU and DOM cost (ADR-029).
 Segments open AUD, SPS, PPS, IDR, so any cached segment can start a file (tested).
 
 ## Proxies and analysis

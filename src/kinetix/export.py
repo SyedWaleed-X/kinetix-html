@@ -42,6 +42,21 @@ _READY = """async () => {
 
 
 @dataclass(frozen=True, slots=True)
+class RenderPhases:
+    """Milliseconds per rendered frame in each phase (all 0 when nothing was rendered)."""
+
+    record: float  # running scene callbacks, the clock, animation seeking
+    video: float  # waiting for video frames to decode + uploading them
+    dom: float  # snapshotting changed HTML layers
+    draw: float  # issuing the WebGL draws
+    capture: float  # canvas -> VideoFrame -> encoder.encode
+    wait: float  # blocked on the encoder (backpressure)
+
+
+NO_PHASES = RenderPhases(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+@dataclass(frozen=True, slots=True)
 class Export:
     path: str
     frames: int
@@ -56,6 +71,8 @@ class Export:
     browser: str  # "none" when no browser had to be launched
     audio_tracks: int
     seconds: float
+    ms_per_frame: RenderPhases  # where render time went: the first place to look when slow
+    notes: list[str]  # measured performance advice for this edit ([] when nothing to say)
 
 
 def _page_call(page: Page, script: str, argument: object = None) -> Any:  # noqa: ANN401
@@ -105,7 +122,9 @@ def _file_states(edit: Path, sources: list[str]) -> list[list[object]]:
     return states
 
 
-def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str, float]:
+def _plan(
+    edit: Path, out: Path, bitrate: int
+) -> tuple[dict[str, Any], str, str, float, RenderPhases]:
     """Decide which segment files make up the export, rendering the missing ones.
 
     Returns (plan, encoder, browser, render_fps). plan = {info, segments: [paths], audio,
@@ -114,11 +133,13 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str
     runtime = project.runtime_hash()
     stamp = project.fingerprint(edit, exclude=out)
     memo = cache.entry("exports", cache.key_of("export", stamp, runtime, bitrate), ".json")
+    earlier_notes: list[str] = []
     if memo.is_file():
         saved: dict[str, Any] = json.loads(memo.read_text(encoding="utf-8"))
+        earlier_notes = list(saved.get("notes", []))
         unchanged = saved["media"] == _file_states(edit, saved["sources"])
         if unchanged and all(Path(p).is_file() for p in saved["segments"]):
-            return {**saved, "rendered": 0}, "cached", "none", 0.0
+            return {**saved, "rendered": 0}, "cached", "none", 0.0, NO_PHASES
 
     cache.folder("segments")  # the page uploads into it by name
     with opened(edit) as (page, browser, info):
@@ -136,7 +157,7 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str
             if not path.is_file():
                 name = f"segments/{path.name}"
                 jobs.append({"start": segment["start"], "end": segment["end"], "name": name})
-        encoder, render_fps = "cached", 0.0
+        encoder, render_fps, phases, hints = "cached", 0.0, NO_PHASES, []
         if jobs:
             report = _page_call(
                 page,
@@ -146,6 +167,9 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str
             frames = sum(job["end"] - job["start"] for job in jobs)
             encoder = str(report["hardwareAcceleration"])
             render_fps = frames / (float(report["ms"]) / 1000)
+            per = {k: round(float(v) / frames, 3) for k, v in report["phases"].items()}
+            phases = RenderPhases(**per)
+            hints = [str(hint) for hint in report["hints"]]
         assets = _page_call(page, "() => window.__kinetix.mediaSources()")
     absent = [Path(p).name for p in paths if not Path(p).is_file()]
     if absent:
@@ -156,10 +180,12 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], str, str
         "audio": described["audio"],
         "sources": assets,
         "media": _file_states(edit, assets),
+        # Advice comes from rendering; an all-cached export keeps what the last render said.
+        "notes": hints if jobs else earlier_notes,
     }
     with cache.atomic_output(memo) as tmp:
         tmp.write_text(json.dumps(plan), encoding="utf-8")
-    return {**plan, "rendered": len(jobs)}, encoder, browser, render_fps
+    return {**plan, "rendered": len(jobs)}, encoder, browser, render_fps, phases
 
 
 def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any]) -> Path:
@@ -251,7 +277,7 @@ def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
     if active is not None and not active.on_thread():
         return active.run(export, edit, out, bitrate=bitrate)
     started = time.perf_counter()
-    plan, encoder, browser, render_fps = _plan(edit, out, bitrate)
+    plan, encoder, browser, render_fps, phases = _plan(edit, out, bitrate)
     _splice(edit, plan, out)
     info = plan["info"]
     written = _count_frames(out)
@@ -271,6 +297,8 @@ def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
         browser=browser,
         audio_tracks=len(plan["audio"]),
         seconds=round(time.perf_counter() - started, 3),
+        ms_per_frame=phases,
+        notes=list(plan.get("notes", [])),
     )
 
 

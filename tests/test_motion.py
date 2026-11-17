@@ -101,7 +101,10 @@ def test_raf_code_is_exact_in_any_render_order(tmp_path: Path) -> None:
         markup='<canvas id="c" width="320" height="180"></canvas>',
         script=RAF_COUNTER,
     )
-    exported = [g.mean() for g in frames_of(api.export(str(folder), bitrate_mbps=4.0).path)]
+    result = api.export(str(folder), bitrate_mbps=4.0)
+    # A canvas inside an HTML layer forces a full snapshot every frame: the export says so.
+    assert any("k.canvas" in note for note in result.notes), result.notes
+    exported = [g.mean() for g in frames_of(result.path)]
     steps = np.diff(exported[:20])
     assert np.all(np.abs(steps - 4) < 2), f"one rAF tick per frame: {steps}"
     # A single frame rendered on a fresh page replays the ticks before it.
