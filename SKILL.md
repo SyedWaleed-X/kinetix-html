@@ -9,6 +9,12 @@ An edit is **code you write for this one video**: an `edit.html` with ordinary H
 for type and layout, JS for timing, and GLSL for looks. There are no presets. The runtime
 makes it deterministic, fast to render, and cheap to re-render after changes.
 
+**Nothing here is a ceiling.** The toolkit, type library and `/lib` libraries are a fast,
+offline head start, not a menu. Write any GLSL shader, any HTML/CSS/SVG, any JS; load any
+font (`@font-face` with a file in the edit folder) or any library (a file in the edit folder,
+or a CDN when online) — the runtime owns time for all of it. If something you need does not
+work frame-exact and fast, that is a runtime bug to fix, not a limit to work around.
+
 ## 1. The loop
 | Step | CLI (`--json` for machine output) | MCP tool |
 |---|---|---|
