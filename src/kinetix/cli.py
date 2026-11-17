@@ -111,7 +111,8 @@ def models(
     ] = None,
     download: Annotated[bool, typer.Option(help="Download anything not found locally.")] = False,
 ) -> None:
-    """Place sha256-verified model weights in models/ without re-downloading what you have."""
+    """Place sha256-verified model weights (and native runtimes, e.g. CUDA 12 cuBLAS for GPU
+    whisper on Windows) in models/ without re-downloading what you have."""
     failed = False
     for model in vendor.load_manifest().models:
         try:
@@ -121,6 +122,14 @@ def models(
             console.print(f"[red]FAIL[/] {model.file}: {exc}", highlight=False)
         else:
             console.print(f"[green]OK[/]   {model.file} ({outcome})", highlight=False)
+    for runtime in vendor.load_manifest().runtimes:
+        try:
+            outcome = vendor.fetch_runtime(runtime, download=download)
+        except (vendor.VendorError, OSError) as exc:
+            failed = True
+            console.print(f"[red]FAIL[/] {runtime.name}: {exc}", highlight=False)
+        else:
+            console.print(f"[green]OK[/]   {runtime.name} ({outcome})", highlight=False)
     raise typer.Exit(1 if failed else 0)
 
 

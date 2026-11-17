@@ -144,8 +144,8 @@ inspect/<key>.png  frames/<key>.png   source frames; rendered edit frames
 segments/<key>.h264               export segments
 exports/<key>.json  audio/<key>.m4a   last plan per project; cached audio mix
 ```
-`models/` holds weights, `models/libs/` the web libraries and `models/fonts/` the typefaces
-(all pinned by sha256 in `vendor.toml`); `vendor/` holds pinned research repos. None of
+`models/` holds weights, `models/libs/` the web libraries, `models/fonts/` the typefaces
+and `models/cuda12/` native runtime DLLs (all pinned by sha256 in `vendor.toml`); `vendor/` holds pinned research repos. None of
 them is committed.
 
 ## Measured numbers (RTX 3060 12 GB, i5-13400F; benches in `bench/`)
@@ -172,7 +172,7 @@ them is committed.
 | Render + export | Chrome/Edge, ANGLE D3D11, HW WebCodecs | Chrome, ANGLE Metal | SwiftShader + SW WebCodecs (slow, warned) |
 | DOM layers | HTML-in-Canvas (Chrome 157+) | same | foreignObject fallback |
 | Torch (roto, depth) | CUDA cu130 | MPS | CPU (warned) |
-| Whisper | CTranslate2 CUDA (needs CUDA 12 cuBLAS) | CPU int8 | CPU int8 |
+| Whisper | CTranslate2 CUDA float16, batched (cuBLAS 12 from `models/cuda12`, ADR-045) | CPU int8 | CPU int8 |
 
 `kinetix doctor` reports which column a machine actually lands in.
 

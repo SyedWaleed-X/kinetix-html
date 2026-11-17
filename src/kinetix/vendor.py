@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
 import tomllib
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,11 +58,26 @@ class FontSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class RuntimeSpec:
+    """Native libraries a dependency loads, taken from a pinned wheel: only ``files`` are
+    kept (in load order), each checked against its own sha256; the wheel is deleted."""
+
+    name: str
+    url: str
+    sha256: str  # of the wheel
+    size: int
+    folder: str  # under models/
+    platform: str  # the sys.platform it applies to
+    files: tuple[tuple[str, str], ...]  # (path inside the wheel, sha256 of that file)
+
+
+@dataclass(frozen=True, slots=True)
 class Manifest:
     repos: tuple[RepoSpec, ...]
     models: tuple[ModelSpec, ...]
     libs: tuple[ModelSpec, ...]  # web libraries served to edits at /lib/<file>
     fonts: tuple[FontSpec, ...]  # typefaces served at /fonts/<file>, declared by the runtime
+    runtimes: tuple[RuntimeSpec, ...]  # native libraries from pinned wheels
 
 
 def load_manifest(path: Path | None = None) -> Manifest:
@@ -71,10 +88,26 @@ def load_manifest(path: Path | None = None) -> Manifest:
     models = tuple(ModelSpec(name=name, **spec) for name, spec in data.get("models", {}).items())
     libs = tuple(ModelSpec(name=name, **spec) for name, spec in data.get("libs", {}).items())
     fonts = tuple(_font(name, spec) for name, spec in data.get("fonts", {}).items())
+    runtimes = tuple(_runtime(name, spec) for name, spec in data.get("runtimes", {}).items())
     for repo in repos:
         if len(repo.sha) != _SHA_LEN or not repo.url.startswith("https://"):
             raise VendorError(f"{repo.name}: needs an https url and a full 40-char commit sha")
-    return Manifest(repos, models, libs, fonts)
+    return Manifest(repos, models, libs, fonts, runtimes)
+
+
+def _runtime(name: str, spec: dict[str, object]) -> RuntimeSpec:
+    files = spec["files"]
+    if not isinstance(files, list):
+        raise VendorError(f"runtimes.{name}.files must be a list of [member, sha256]")
+    return RuntimeSpec(
+        name=name,
+        url=str(spec["url"]),
+        sha256=str(spec["sha256"]),
+        size=int(str(spec["size"])),
+        folder=str(spec["folder"]),
+        platform=str(spec["platform"]),
+        files=tuple((str(member), str(digest)) for member, digest in files),
+    )
 
 
 def _font(name: str, spec: dict[str, str | int]) -> FontSpec:
@@ -229,6 +262,59 @@ def fetch_file(model: ModelSpec, target: Path, *, source_dir: Path | None, downl
         _download(model, target)
         return "downloaded"
     raise VendorError(f"{model.file}: not found locally; re-run with --download")
+
+
+def runtime_files(spec: RuntimeSpec) -> list[Path]:
+    folder = paths.models_dir() / spec.folder
+    return [folder / Path(member).name for member, _ in spec.files]
+
+
+def fetch_runtime(spec: RuntimeSpec, *, download: bool) -> str:
+    """Ensure the spec's files are in models/<folder>, sha256-verified. Returns how."""
+    if sys.platform != spec.platform:
+        return f"not needed on {sys.platform}"
+    targets = runtime_files(spec)
+    wanted = dict(zip(targets, (digest for _, digest in spec.files), strict=True))
+    if all(t.is_file() and sha256_of(t) == d for t, d in wanted.items()):
+        return "already verified"
+    if not download:
+        raise VendorError("not found locally; re-run with --download")
+    folder = targets[0].parent
+    folder.mkdir(parents=True, exist_ok=True)
+    wheel = ModelSpec(spec.name, f"{spec.name}.whl", spec.url, spec.sha256, spec.size)
+    archive = folder / wheel.file
+    _download(wheel, archive)  # sha256-verified, or deleted and raised
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            for (member, digest), target in zip(spec.files, targets, strict=True):
+                partial = target.with_suffix(target.suffix + ".part")
+                with bundle.open(member) as source, partial.open("wb") as out:
+                    shutil.copyfileobj(source, out, _HASH_CHUNK)
+                if sha256_of(partial) != digest:
+                    partial.unlink()
+                    raise VendorError(f"{spec.name}: {member} failed sha256 verification")
+                partial.replace(target)
+    finally:
+        archive.unlink(missing_ok=True)  # ~550 MB, of which two files were needed
+    return "downloaded"
+
+
+def load_runtime(name: str) -> str:
+    """Load a runtime's libraries into this process by full path, so a dependency that
+    loads them by bare name (ctranslate2 does, and the default DLL search ignores
+    os.add_dll_directory) finds them. Returns "" when loaded or not needed on this
+    platform, else why not, with the fix."""
+    spec = next(r for r in load_manifest().runtimes if r.name == name)
+    if sys.platform != spec.platform:
+        return ""
+    missing = [p.name for p in runtime_files(spec) if not p.is_file()]
+    if missing:
+        return f"{', '.join(missing)} not installed (fix: uv run kinetix models --download)"
+    import ctypes
+
+    for file in runtime_files(spec):
+        ctypes.WinDLL(str(file))
+    return ""
 
 
 def require_tier(repos: tuple[str, ...], models: tuple[str, ...], fix: str) -> None:

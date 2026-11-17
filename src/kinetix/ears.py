@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from kinetix import vendor
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
 from kinetix.peaks import spaced_top
@@ -35,9 +36,11 @@ DROP_SPACING_S = 1.0
 # per 42 ms video frame would otherwise disagree about its drops.
 DROP_GRID = Fraction(20)
 MAX_DROPS = 16
-# Tried in order. CTranslate2 needs its own CUDA runtime DLLs, which a torch install does
-# not guarantee, so GPU failure is an expected, reported fallback rather than an error.
+# Tried in order. CTranslate2 needs CUDA 12 cuBLAS, which torch (cu130 here) does not
+# provide: on Windows it comes from the pinned runtime `cuda12_cublas` (ADR-045). A GPU
+# failure is an expected, reported fallback rather than an error.
 WHISPER_DEVICES: tuple[tuple[str, str], ...] = (("cuda", "float16"), ("cpu", "int8"))
+WHISPER_BATCH = 8  # 16 measured no faster
 
 Samples = npt.NDArray[np.float32]
 
@@ -145,9 +148,19 @@ def transcribe(src: Path, fps: Fraction, *, model_name: str = "small") -> Transc
     samples = decode_mono(src, WHISPER_RATE)
     failures: list[str] = []
     for device, compute_type in WHISPER_DEVICES:
+        missing = vendor.load_runtime("cuda12_cublas") if device == "cuda" else ""
+        if missing:
+            failures.append(f"{device}: {missing}")
+            continue
         try:
             model = whisper.WhisperModel(model_name, device=device, compute_type=compute_type)
-            segments, info = model.transcribe(samples, word_timestamps=True, vad_filter=True)
+            # On CUDA, batch the VAD chunks: 10 min of speech 141 -> 6.7 s, same words (the
+            # sequential run misheard more), word starts p95 94 vs 65 ms (ADR-045).
+            runner = whisper.BatchedInferencePipeline(model=model) if device == "cuda" else model
+            extra = {"batch_size": WHISPER_BATCH} if device == "cuda" else {}
+            segments, info = runner.transcribe(
+                samples, word_timestamps=True, vad_filter=True, **extra
+            )
             words = [
                 Word(round(word.start * fps), round(word.end * fps), str(word.word).strip())
                 for segment in segments  # a lazy generator: decoding happens in this loop

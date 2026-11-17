@@ -30,7 +30,8 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A1 review loop: review + render_frames, piecewise export analysis | done |
 | A2 edit data: timeline.json, patch, undo, variants | done |
 | A3 proxies: short GOPs, 6x smaller | done |
-| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A6 next)** |
+| A6 whisper on the GPU (batched), pinned cuBLAS 12 runtime | done |
+| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A7 next)** |
 | Phase B — Kinetix Studio (human GUI over the same data) | after A |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
@@ -78,13 +79,16 @@ of ~20-40 s each, final export running while the agent writes its summary).
       transform (`motionBlur: amount`); match cuts on flow direction.
 - [ ] **A5 Director 4**: captions when a clip's own speech is the audio (ducked music),
       more than one look (palette from footage), match cuts; drafts still lint 100.
-- [ ] **A6 Whisper on GPU** (CUDA 12 cuBLAS for ctranslate2, DLL dir, CPU fallback with a
-      note); measured on the 20-min clip and the speech test.
+- [x] **A6 Whisper on GPU** (ADR-045): pinned CUDA 12 cuBLAS runtime (2 DLLs from the
+      NVIDIA wheel, sha256), preloaded; batched on CUDA. 10 min of speech: CPU 857 s ->
+      CUDA 6.7 s; the speech test 22 -> 8.7 s; CPU fallback with the fix in its note.
 - [ ] **A7 Proof**: `BENCHMARKS.md`, honest head-to-head vs HyperFrames and Remotion on
       this machine (same composition, clip, output; pinned versions in gitignored
       `bench/rivals/`; cold + warm + one-change re-render). Stress: 9:16 and odd sizes end
       to end, offline with `/lib` missing, zero zombie Chrome/ffmpeg after a hard kill.
 - [ ] **A8 Suite health**: back under 2 min (whisper GPU, more tests through `in_page`).
+      Now 123 s: whisper on GPU (speech test 22 -> 6 s) and precompiled bytecode (agent
+      shells disable .pyc writes: ~25 s of recompiling torch/librosa per run).
 
 ## Phase B — Kinetix Studio (human GUI, same data as the agent)
 Served by the same 127.0.0.1 server; vanilla HTML/CSS/JS + Canvas2D timeline; zero

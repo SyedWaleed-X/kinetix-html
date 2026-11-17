@@ -59,6 +59,23 @@ url = "https://github.com/opencv/opencv_zoo/raw/f12e12798e8314f7c074a6656816c048
 sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 size = 232589
 
+# Native runtime libraries taken from a pinned wheel: only the listed files are kept (each
+# sha256-checked), the wheel itself is deleted. Fetched by `kinetix models --download`.
+[runtimes.cuda12_cublas]
+# NVIDIA cuBLAS 12.9.1.4 (PyPI nvidia-cublas-cu12; NVIDIA CUDA EULA, runtime redistributable,
+# never committed). ctranslate2 4.9's Windows wheel loads cublas64_12.dll by name for
+# faster-whisper on CUDA; both DLLs need only the NVIDIA driver (ADR-045).
+url = "https://files.pythonhosted.org/packages/py3/n/nvidia-cublas-cu12/nvidia_cublas_cu12-12.9.1.4-py3-none-win_amd64.whl"
+sha256 = "1e5fee10662e6e52bd71dec533fbbd4971bb70a5f24f3bc3793e5c2e9dc640bf"
+size = 553153899
+folder = "cuda12"
+platform = "win32"
+# Load order matters: cublas64_12 imports cublasLt64_12.
+files = [
+  ["nvidia/cublas/bin/cublasLt64_12.dll", "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a"],
+  ["nvidia/cublas/bin/cublas64_12.dll", "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb"],
+]
+
 # Web animation libraries an edit can load offline from /lib/<file> (ADR-027). Agents
 # already write GSAP / three.js / Lottie / anime.js fluently; the runtime drives their time.
 # Fetched by `kinetix setup-vendor` and by `new_edit`; never committed.

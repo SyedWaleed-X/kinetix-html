@@ -218,7 +218,22 @@ def check_audio() -> list[Check]:
             checks.append(Check("audio", label, "ok", "installed"))
         else:
             checks.append(Check("audio", label, "off", "not installed (optional tier)", fix))
+    if _installed("ctranslate2"):
+        checks.append(_whisper_device())
     return checks
+
+
+def _whisper_device() -> Check:
+    """Where whisper will run: CUDA needs a device and (Windows) CUDA 12 cuBLAS (ADR-045)."""
+    import ctranslate2
+
+    if ctranslate2.get_cuda_device_count() == 0:
+        return Check("audio", "whisper device", "warn", "CPU (no CUDA device seen)")
+    missing = vendor.load_runtime("cuda12_cublas")
+    if missing:
+        detail = f"CPU, ~7x slower: {missing.split(' (fix')[0]}"
+        return Check("audio", "whisper device", "warn", detail, "uv run kinetix models --download")
+    return Check("audio", "whisper device", "ok", "CUDA float16")
 
 
 # --- runner ---------------------------------------------------------------------------

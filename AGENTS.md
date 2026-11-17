@@ -22,7 +22,8 @@ agent experience (AX), without breaking anything.
 | `resources.md` | before any network fetch (stock, SFX) | a provider, rule or licence fact changes |
 
 ## Commands
-- Install: `uv sync` (core, seconds) · AI tiers: `uv sync --extra roto|audio|all`
+- Install: `uv sync` (core, seconds) · AI tiers: `uv sync --extra roto|audio|all` · GPU
+  whisper on Windows: `uv run kinetix models --download` (pinned CUDA 12 cuBLAS)
 - Health: `uv run kinetix doctor` (`--quick`, `--json`) · Capabilities: `uv run kinetix --help`
 - Vendor: `uv run kinetix setup-vendor` (pinned repos + web libs) · Weights:
   `uv run kinetix models --from <dir>` or `--download`
@@ -85,7 +86,7 @@ all can always be better, faster.
 | `review` / `lint_edit` unchanged, 5-min edit | < 0.5 s | 0.27 / 0.23 s |
 | Rotoscope / depth pass at 720p | >= 8 / >= 20 fps | 10 / 22 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 135 s wall (195 tests) |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 123 s wall (195 tests) |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
@@ -163,6 +164,11 @@ all can always be better, faster.
 - Complex shell heredocs with nested quotes break: write the script to the scratchpad.
 - Many working-tree files are CRLF (git stores LF): a patch script must match after
   `.replace("\r\n", "\n")` and write LF back.
+- Agent shells set `PYTHONDONTWRITEBYTECODE=1`: no .pyc is ever written, and every process
+  recompiles torch/librosa (~10-15 s; suite 159 -> 123 s once fixed). After `uv sync`, run
+  `uv run python -m compileall -q -j 0 .venv/Lib/site-packages src` once.
+- ctranslate2 loads cuBLAS by bare name: `vendor.load_runtime` preloads it (PATH and
+  `add_dll_directory` are not enough). The system CUDA here is 13.3; torch is cu130.
 - Never put backticks in comments inside the runtime's GLSL template strings (`node --check`
   runs in the tests). SAM2 and MatAnyone2 share Hydra: `roto` resets it before each model.
 
