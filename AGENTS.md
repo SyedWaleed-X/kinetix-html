@@ -19,6 +19,7 @@ agent experience (AX), without breaking anything.
 | `ARCHITECTURE.md` | before touching a module you don't know | data flow, module, format changes |
 | `PLAN.md` | choosing what to build next | a roadmap item starts, lands or moves |
 | `DECISIONS.md` | before relitigating anything | a decision, dependency or pin changes (ADR) |
+| `resources.md` | before any network fetch (stock, SFX) | a provider, rule or licence fact changes |
 
 ## Commands
 - Install: `uv sync` (core, seconds) · AI tiers: `uv sync --extra roto|audio|all`

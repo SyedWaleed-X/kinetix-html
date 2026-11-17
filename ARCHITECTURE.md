@@ -135,6 +135,11 @@ them is committed.
 | 20-min 1080p30 export / ingest | 259 s / 75.6 s | via MCP (ADR-026) |
 | Rotoscope 720p / depth 720p | 10 / 22 fps | `roto_spike.py`, `depth_spike.py` |
 | Effects (each `kx_*` pass) at 1080p | ~200 fps | `bench_post.py` |
+| Draft (warm, faces checked under the title) | 1.25 s | MCP (ADR-040) |
+| lint_edit cold / warm (contrast + faces cached by export hash) | 5-8 s / 0.43 s | MCP (ADR-037/040) |
+| Faces (YuNet, CPU) | ~30 ms per 720p frame | `face_spike.py` (ADR-040) |
+| 4K60 export (NVENC-bound) / no-GPU 1080p simple edit | 35.5 fps / 17-42 fps | ADR-039 |
+| Killed export -> re-run | renders only missing segments, 0 partial files | `chaos_kill_spike.py` |
 
 ## Cross-platform fallback matrix
 | Capability | Windows/Linux + NVIDIA | macOS (Apple Silicon) | CPU-only |
@@ -146,3 +151,41 @@ them is committed.
 | Whisper | CTranslate2 CUDA (needs CUDA 12 cuBLAS) | CPU int8 | CPU int8 |
 
 `kinetix doctor` reports which column a machine actually lands in.
+
+## Where it is going (Phases A-D in PLAN.md)
+The engine stays as it is: one render path, content-addressed cache, pure capability
+functions. What is added sits around it, and every piece is a capability first (CLI + MCP),
+a Studio panel second.
+
+```
+            ┌──────────── agent (MCP) ────────────┐   ┌──── person (Studio, 127.0.0.1) ────┐
+            │ review · patch · variants · lint     │   │ timeline · markers · directives    │
+            └──────────────┬───────────────────────┘   └──────────────┬─────────────────────┘
+                           │      the same patch ops (JSON pointer)  │
+                           ▼                                         ▼
+          project/  timeline.json  (cuts, speeds, transitions, effect stacks, titles, captions,
+                    │               markers)            directives.json (intent + frame refs)
+                    │  patches.jsonl: the undo log (content-addressed snapshots)
+                    ▼
+          edit.html  reads timeline.json via k.data; free-form code stays first class
+                    ▼
+          runtime ─► render_frames (review PNGs, one page) / export (dirty segments)
+                    ▼
+          review: lint + sheet.png (auto-picked moments, finding overlays) + map.png
+                  (beats, cuts, drops, speed, motion, type spans) + changed segments
+```
+- **Why timeline.json**: bidirectional GUI <-> agent sync on free-form code is unsolvable
+  in general (parse/print round trips lose intent). Keeping edit *data* in one JSON file
+  that code reads makes both sides edit the same thing with the same ops; the server
+  pushes reloads (SSE) and the player keeps its playhead. Undo is the patch log.
+- **review** never exports to look: it renders only the chosen frames as small PNGs from
+  one warm page (the same path the player and the exporter use: parity is tested), and
+  runs lint on the cached export when one exists.
+- **Interactive roto** (Phase C): SAM2 image encoder runs once per frame clicked (cached
+  embedding); each click runs only the prompt decoder (fast); MatAnyone2 bakes the range
+  into the existing matte cache. One CUDA model resident at a time.
+- **sfx** is pure numpy synthesis (seeded, deterministic), cached like any derived asset.
+- **fetch** adapters (Pexels, Pixabay, Freesound, Openverse; see `resources.md`) download
+  into the edit's `assets/`, cache by URL + licence, and append `CREDITS.txt`. Keys come
+  from environment variables only.
+

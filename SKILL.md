@@ -16,6 +16,20 @@ library's; a missing file fails with its family and path) or any library (a file
 folder, or a CDN when online) — the runtime owns time for all of it. If something you need does not
 work frame-exact and fast, that is a runtime bug to fix, not a limit to work around.
 
+## 0. Work fast (your round trips are the bottleneck, not the GPU)
+Machine time for a 5-minute edit is ~3-5 min; what is slow is calling tools one at a time
+and rewriting files. Today:
+1. `draft` the folder first (< 2 s, lints 100): you refine a working edit, never a blank page.
+2. Change the draft's data, not its engine: its cut list (`DRAFT` JSON at the top of
+   edit.html: times, clips, speed stops, whips) is what to edit; one small Edit per idea.
+3. Look in batches: one `inspect_frames` call on `out.mp4` with every moment that matters
+   ("cut-2..cut+6:2" per cut, the drops, title in/out) beats ten `render_frame` calls.
+4. Let `lint_edit` judge the measurable (0.4 s warm); look with your eyes only for taste.
+5. Re-export after each batch of changes: only the changed 1 s segments render (< 1 s).
+Coming in Phase A (PLAN.md): `review` (one call: lint + one annotated sheet of every moment
+that matters + a map of the whole edit + what changed), `patch` (JSON ops on timeline.json,
+shared with the Studio) and `variants` (alternatives side by side). Use them when present.
+
 ## 1. The loop
 | Step | CLI (`--json` for machine output) | MCP tool |
 |---|---|---|

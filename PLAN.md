@@ -1,105 +1,139 @@
 # PLAN
 
-**Vision.** Drop clips in a folder; an AI agent sees everything (shots, beats, drops, faces,
-depth), writes a bespoke edit in the web code it already knows, looks at its own frames,
-and exports an After-Effects-grade video in seconds to minutes, at any length. The editor
-is never the bottleneck: speed, determinism and caching are the runtime's job; taste and
-ideas are the agent's.
+**Vision.** KinetixHTML is one engine with two equal front doors: a keyboard-first Studio
+for people and CLI + MCP for agents, over the same pure capability functions. CapCut's
+speed, After Effects' creative ceiling (none: an edit is web code), and full agent autonomy.
+Drop clips in a folder; an agent (or you) sees everything (shots, beats, drops, motion,
+faces, speech, depth), makes a bespoke edit, looks at it, fixes it, and exports, at any
+length. Zero bloat: vanilla HTML/CSS/JS in the browser, small pure Python functions behind
+it, no React, no Electron, no cloud. The editor is never the bottleneck.
 
-Every item ends with: tests green, real evidence (ffprobe / frame hashes / frames looked
-at), a measured number against the budgets in `AGENTS.md`, docs + ADR, `HANDOFF.md`.
+**Rules for every item.** One pure typed function in `kinetix.api`, registered once (CLI
+`--json` + MCP generated); tests with known answers; real evidence (ffprobe, frame hashes,
+frames looked at); a measured number against the budgets in `AGENTS.md`; docs + ADR;
+`HANDOFF.md`. Spike and measure before building anything performance-critical.
 
-## Where we are (2026-11-17)
+## Where we are (2026-11-18)
 | Area | State |
 |---|---|
 | Install, doctor, vendor pins, three doors (CLI / MCP stdio + HTTP / SKILL) | done |
-| Eyes & ears analysis, ingest with contact sheets, bounded responses | done |
-| Open HTML/CSS/JS/GLSL contract, live player, GLSL toolkit (20 `kx_*` functions) | done |
-| Runtime owns time: GSAP / CSS / WAAPI / rAF / Lottie frame-exact, `/lib` offline | done |
-| GPU export: dirty 1 s segments, warm 0.83 s re-edits, 20-min in 259 s | done |
-| Roto (SAM2.1 + MatAnyone2), depth (Video-Depth-Anything), focus/fog toolkit | done |
-| Examples: wolf (hits, roto, rack focus), montage (3 clips + music), opener (GSAP/CSS) | done |
-| Type library (13 OFL families, variable axes, offline) | done |
-| Director pass: clips in -> first-draft edit (beat cuts, drops, title, look) | done |
-| Taste linter: `lint_edit` scores any edit from its export, with fixes | done |
-| Recipes part 1: speed ramps, frame blending, beat phase, transitions | done |
-| Captions: word-timed phrases, runtime helpers, lint aware of speech | done |
-| Director v2: velocity, motivated whips, drafts lint 100 | done |
-| Lint v2: measured type contrast, flash safety (WCAG) | done |
-| Faces: `faces`, lint v3 (type over faces), director v3 (title placement) | done |
+| Analysis: cuts, motion, flow samples, impacts, beats, drops, words, faces; bounded replies | done |
+| Open HTML/CSS/JS/GLSL contract; runtime owns time (GSAP/CSS/WAAPI/rAF/Lottie) | done |
+| GPU export: dirty 1 s segments, warm < 1 s re-edits, 20-min in 259 s, 4K60 | done |
+| AI passes: roto (SAM2.1 + MatAnyone2), depth (VDA-Small), faces (YuNet) | done |
+| Type library (13 OFL families), GLSL toolkit (~24 `kx_*`), recipes 1 (ramps, blends, beat, transitions) | done |
+| Captions from speech (`captions`, `K.caption`) | done |
+| Director v3: beat cuts, velocity ramps, motivated whips, titles off faces; drafts lint 100 | done |
+| Lint v3: rhythm, dead drops, code habits, contrast (measured), WCAG flashes, type over faces | done |
+| Chaos 1-2: rotation, VFR, odd/10-bit/WebM, corrupt cache, killed export, no GPU, 4K | done |
 | Preview == export, colour-exact round trip | done |
-| Proof: benchmark vs HyperFrames/Remotion; whisper on GPU | **next** |
-| Chaos part 1: rotation, VFR, odd/10-bit/WebM, corrupt cache (4 real bugs fixed) | done |
-| Proof: benchmark vs HyperFrames/Remotion, chaos part 2, preview==export check | after |
-| Showcase: 1-minute beat-synced anime edit | after |
+| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **next** |
+| Phase B — Kinetix Studio (human GUI over the same data) | after A |
+| Phase C — interactive roto, procedural SFX, stock fetch | after B |
+| Phase D — power features + flagship showcase | after C |
+
+## The speed-of-light loop (why Phase A starts where it does)
+Machine time for a 5-minute edit is already ~3-5 min (analysis ~25 s, draft ~2 s, final
+1080p60 export ~1.5-2 min, any one-change re-export < 1 s). What costs 15-40 min is the
+LOOP: an agent writes code, calls tools one at a time, looks at frames one at a time, and
+rewrites whole files. Each round trip costs model latency, not GPU time. So the levers are
+fewer round trips, smaller edits and better pictures per look:
+1. **One call to look**: `review(edit)` = dirty-segment render + lint + ONE annotated sheet
+   of exactly the moments that matter (cuts, drops, transitions, title in/out, every
+   finding) + a one-image map of the whole edit (beats, cuts, drops, speed curves, motion,
+   type spans) + what changed since the last review. 10-20 calls become 1.
+2. **Look without exporting**: review frames render straight from the page as small PNGs
+   (only the chosen frames, at review resolution): ~0.2 s, not an encode of the edit.
+3. **Edit data, not files**: cuts, effects, speeds, titles live in `timeline.json`; `patch`
+   applies small ops (`{"op":"set","path":"cuts/7/speed","value":...}`). Tiny tokens,
+   instant re-render of only what changed, and the Studio edits the very same data.
+4. **Decide once**: `variants` renders 2-4 alternatives of a moment side by side in one
+   sheet: pick, do not iterate serially.
+5. **Let machines judge the measurable** (lint), so looking is only for taste.
+Target: a 5-minute edit, agent wall time **~3-5 min** (draft 30 s, 3-5 review/patch passes
+of ~20-40 s each, final export running while the agent writes its summary).
+
+## Phase A — engine polish, the fast loop, proof (EXECUTE NEXT)
+- [ ] **A1 Review loop** (the lever above). `review(edit, focus="")` -> {score, findings,
+      sheet.png (auto-picked moments, finding overlays, frame/beat labels), map.png (edit
+      structure), changed (segments since last review)}; `render_frames(edit, "spec")`
+      batch PNGs from one page; `variants(edit, path, values)`. Done when: one call < 3 s
+      warm on a 5-min edit, response < 4K chars, sheet readable at 1600 px wide.
+- [ ] **A2 Timeline data + patch**: `timeline.json` (cuts, speed stops, transitions, effect
+      stacks, titles, captions, markers) read by edit.html via `k.data`; `patch(edit, ops)`
+      with JSON-pointer ops + validation + undo snapshots (content-addressed). The director
+      writes timeline.json + a thin edit.html. Free-form code stays first class.
+- [ ] **A3 Smaller scrub proxies**: measure first (bench): 20-min 1080p proxy is ~7 GB.
+      Candidates: analysis proxy at 540p + higher CQ, edit-height proxies built only for
+      the source ranges an edit uses (lazily, cached by range). Target 1-2 GB for 20 min,
+      frame-exact seeking and render fps unchanged (tests: seek-exactness, export parity).
+- [ ] **A4 Recipes 3**: flow-interpolated slow motion below 0.4x (DIS flow, cached per
+      range, warp-blend in GLSL; compare to plain blending by eye and by a ghosting
+      metric); automatic camera-move motion blur from a layer's own frame-to-frame
+      transform (`motionBlur: amount`); match cuts on flow direction.
+- [ ] **A5 Director 4**: captions when a clip's own speech is the audio (ducked music),
+      more than one look (palette from footage), match cuts; drafts still lint 100.
+- [ ] **A6 Whisper on GPU** (CUDA 12 cuBLAS for ctranslate2, DLL dir, CPU fallback with a
+      note); measured on the 20-min clip and the speech test.
+- [ ] **A7 Proof**: `BENCHMARKS.md`, honest head-to-head vs HyperFrames and Remotion on
+      this machine (same composition, clip, output; pinned versions in gitignored
+      `bench/rivals/`; cold + warm + one-change re-render). Stress: 9:16 and odd sizes end
+      to end, offline with `/lib` missing, zero zombie Chrome/ffmpeg after a hard kill.
+- [ ] **A8 Suite health**: back under 2 min (whisper GPU, more tests through `in_page`).
+
+## Phase B — Kinetix Studio (human GUI, same data as the agent)
+Served by the same 127.0.0.1 server; vanilla HTML/CSS/JS + Canvas2D timeline; zero
+dependencies. **Architecture decision: the GUI never edits code. It edits `timeline.json`
+through the same `patch` ops an agent uses**, and edit.html renders from it. Bidirectional
+sync is then trivial: both sides change one file, the server pushes a reload (SSE) and the
+player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
+- [ ] **B1 Timeline**: tracks, cuts, waveform, beat grid, drops, thumbnails from the proxy
+      thumb; numbered cuts and drops (#1, #2 ... D1, D2); keys: M marker, B snap to beat,
+      S split, X ripple delete, J/K/L shuttle, arrows step.
+- [ ] **B2 Multi-apply grammar**: select an effect/transition/SFX, type `1,2,4,6`, `2-5`,
+      `drops`, `all`, `beats:4` -> one patch.
+- [ ] **B3 Directives**: click a cut, a time, or draw `[x,y,w,h]` on the frame and write
+      intent in words; stored in `directives.json` with frame snapshots and nearest beat;
+      MCP `directives` / `resolve_directive`; the agent patches, the Studio hot-reloads at
+      your playhead.
+- [ ] **B4 Effect stack + curve editor**: per-clip ordered, toggleable shader stack in
+      timeline.json; drag cubic-bezier ease and speed curves (E).
+- [ ] **B5 Review in the Studio**: the A1 sheet and lint findings as clickable markers.
+
+## Phase C — interactive roto, procedural SFX, stock fetch
+- [ ] **C1 Click roto**: positive/negative clicks (or a text prompt via SAM 3) on a Studio
+      frame -> mask preview in < 150 ms (SAM2 image embeddings cached per frame; only the
+      prompt decoder runs per click) -> bake with MatAnyone2 over a range, cached; one CUDA
+      model resident at a time, freed after.
+- [ ] **C2 `sfx`**: offline numpy synthesis of BPM-synced sub drops, risers, whooshes,
+      impacts, glitches in < 100 ms each, deterministic by seed; no network, no licences.
+- [ ] **C3 `fetch`**: adapters for Pexels, Pixabay, Freesound (CC0 by default), Openverse
+      (see `resources.md`): search -> download into the edit's `assets/`, content-cached,
+      `CREDITS.txt` written automatically; keys from env vars, never stored in the repo.
+
+## Phase D — power features + flagship
+- [ ] **D1** 16:9 <-> 9:16 auto-reframe (faces + motion saliency, smoothed crop path);
+      speech ducking (word timestamps -> gain envelope) and 10 ms audio crossfades at
+      cuts; multi-take A/B/C rough cuts; "steal this look" style DNA (palette, contrast,
+      grain, cut-length distribution, type) from a reference clip -> timeline defaults.
+- [ ] **D2 Flagship**: an agent drives everything through MCP on a real 1-minute music
+      edit (wolf + clips + music): roto behind type, depth, SFX, ramps, captions; lint 100;
+      the whole session's timings logged into BENCHMARKS.md.
 
 ## Done (details in DECISIONS.md)
-- M0 doctor, uv tiers, vendor pins (ADR-001/009/010/013) · M1 analysis + all-intra proxy
-  (ADR-016/019) · M2 open contract, HTML-in-Canvas, toolkit, ingest (ADR-020/021/022) ·
-  M3 exporter, dirty segments, warm session (ADR-008/017/023) · M4 roto + depth
-  (ADR-024/025) · long footage (ADR-026) · runtime owns time + `/lib` (ADR-027).
-
-## Next, in order
-
-### P1 — Great edits on tap (the agent's taste and speed)
-- [x] **Type library** (ADR-028): 13 OFL families / 19 files, variable axes declared from
-      `fvar`, preloaded before frame 0, listed by `new_edit`; examples re-typed.
-- [x] **Director pass** `draft(folder)` (ADR-030): beat-cut draft with pacing sections,
-      impacts on drops, mono-to-colour, GSAP title; clips in -> exported MP4 in 10.5 s.
-- [x] **Director v2** (ADR-036): velocity per section (runs hang and accelerate, drops
-      hang 14 frames, ramps into drops) with exact source budgeting, whips only from real
-      window flow in its direction; drafts lint 100 (test asserts it).
-- [ ] Director v3: faces/subjects for title placement, more than one look, captions when
-      a clip's own speech is the audio, match cuts on similar framing.
-- [x] **`lint-edit`** (ADR-031): judges the exported MP4 + edit.html: off-beat cuts, dead
-      drops, metronome runs, frozen picture, UI fonts, one easing, fade-only entrances.
-      0.3 s warm; found a dead drop in examples/opener (fixed with a punch-in).
-- [x] **lint v2** (ADR-037): type contrast measured per sampled frame (with/without HTML
-      layers, WCAG ratio), WCAG 2.3.1 flash safety per frame and quarter; cached by export.
-- [x] **Faces** (ADR-040): YuNet pinned (MIT); `faces` capability; lint v3 `type_over_face`
-      (faces found on the plate under the type); director v3 puts the title in the third
-      without faces.
-- [ ] lint v4: palettes,
-      flash/strobe safety (needs per-layer renders or a face pass).
-- [x] **Recipes, part 1** (ADR-033): `k.ramp` speed curves, fractional source frames
-      that blend, `K.beat`, transitions `kx_whip`/`kx_zoomthrough`/`kx_lumawipe` with the
-      outgoing shot fitted by its own aspect; `examples/velocity` (lint 100, 172-192 fps).
-- [x] **Captions** (ADR-034): `captions` capability (phrases to a file), `k.data`,
-      `K.caption`/`K.captionInto`; `examples/captions`. Fixed whisper word times (1.378x
-      late since M1) and lint's false beat findings on speech (pulse gate).
-- [ ] Recipes, part 3: optical-flow frame interpolation for slow motion below 0.4x,
-      camera moves with motion blur from their own velocity, match cut on flow direction
-      chosen from analysis; face-aware caption placement.
-- [ ] three.js example (3D type in the footage via depth) + Lottie example.
-
-### P2 — Prove it
-- [ ] Benchmark vs HyperFrames and Remotion on the same composition + clip + machine,
-      published as a table (ADR-002 must be proven or rewritten).
-- [x] **Chaos, part 1** (ADR-038, `bench/chaos_spike.py`, tests/test_chaos.py): phones held
-      upright (rotation), VFR on the capture-rate grid, odd sizes, 10-bit HEVC, VP9 WebM,
-      3-frame clips, no audio, a half-written proxy (detected, rebuilt), late `k.video`.
-- [x] **Chaos, part 2** (ADR-039): killed exports resume from finished segments (3 kill
-      timings, 1800/1800 frames); no GPU renders the same picture and says why it is slow;
-      4K60 sources (analysis 2.3x realtime) and 4K60 exports (H.264 level by size: was 4.2).
-- [ ] Chaos, part 3: sources on a slow network drive, missing `/lib` while offline.
-- [x] **Preview == export** (ADR-041): scrub order == export order hash for hash; the MP4
-      holds each frame at its own index; rAF state replays on scrub-back. Found + fixed:
-      SD colours (BT.601 decoded as 709) and untagged exports (now BT.709).
-
-### P3 — Showcase
-- [ ] 1-minute beat-synced anime edit using every flagship effect, made through MCP, with
-      the agent's own look-and-fix loop recorded.
-
-### P4 — Scale and quality
-- [ ] Ingest many clips: overlap passes across clips (spike 1 vs 2 workers first).
-- [ ] Matte quality: re-seed for objects entering later (SAM2 video predictor or re-clicks);
-      parallax by moving matte-cut layers; SAM2Matting bake-off on anime (ADR-004).
-- [ ] Whisper on GPU (CUDA 12 cuBLAS), 4K sources, HEVC/AV1 export targets.
-- [ ] Proxy disk budget: 20-min 1080p proxy is 7 GB; range-limited or lower-bitrate proxies.
+M0 doctor, tiers, pins (ADR-001/009/010/013) · M1 analysis + all-intra proxy (016/019) ·
+M2 open contract, HTML-in-Canvas, toolkit, ingest (020/021/022) · M3 exporter, dirty
+segments, warm session (008/017/023) · M4 roto + depth (024/025) · long footage (026) ·
+runtime owns time (027) · type library (028) · speed of light (029) · director (030/036/040)
+· lint (031/037/040) · recipes (033) · captions (034) · suite (035/041) · chaos (038/039)
+· faces (040) · preview == export + colour (041).
 
 ## Creative backlog (pull in when it is the best next visual win)
-- Optical-flow motion-vector blur and flow-warped frame blending for speed ramps
-- Manga pack: halftone, speed lines, ink threshold, panel wipes, impact-frame flash
-- Kinetic typography driven by word timestamps, occluded by the roto matte
-- Audio-reactive visuals from the energy/onset curves; generated SFX hits on cuts
-- Light leaks, film burn, gate weave, anamorphic streaks as GLSL toolkit entries
+Manga pack (halftone, speed lines, panel wipes, impact flash) · kinetic type occluded by
+the roto matte · audio-reactive visuals from energy/onsets · light leaks, film burn, gate
+weave, anamorphic streaks · three.js 3D type in the footage via depth · Lottie example.
+
+## Not doing (and why)
+React/Electron/any UI framework (bloat; the Studio is one page) · cloud rendering (local
+is faster for this loop) · preset templates (an edit is code; recipes are functions) ·
+a second render path for preview (parity is tested, ADR-041).
