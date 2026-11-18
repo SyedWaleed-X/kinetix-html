@@ -196,20 +196,26 @@ def present_fonts() -> list[FontSpec]:
 
 def ensure_assets(*, download: bool = True) -> list[str]:
     """Make every pinned web library and typeface available to edits (/lib, /fonts).
-    Returns one note per file that could not be fetched (offline, say); [] = all present."""
+    Returns one note naming what could not be fetched (offline, say); [] = all present.
+    One note, not one per file: offline, 23 notes made new_edit's reply 3.5K characters."""
     manifest = load_manifest()
     wanted = [(lib, libs_dir(), "lib") for lib in manifest.libs]
     wanted += [(font.asset, fonts_dir(), "fonts") for font in manifest.fonts]
-    notes: list[str] = []
+    missing: list[str] = []
+    reason = ""
     for spec, folder, mount in wanted:
         if present(spec, folder):
             continue
         try:
             fetch_file(spec, folder / spec.file, source_dir=None, download=download)
         except (VendorError, OSError) as exc:
-            fix = "uv run kinetix setup-vendor"
-            notes.append(f"/{mount}/{spec.file} unavailable ({exc}); fix: {fix}")
-    return notes
+            missing.append(f"/{mount}/{spec.file}")
+            reason = reason or str(exc)[:120]
+    if not missing:
+        return []
+    shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
+    return [f"{len(missing)} pinned files unavailable ({reason}): {shown}; "
+            "fix: uv run kinetix setup-vendor"]  # fmt: skip
 
 
 def model_present(model: ModelSpec) -> bool:

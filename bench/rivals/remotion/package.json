@@ -1,0 +1,11 @@
+{
+  "name": "kinetix-bench-remotion",
+  "private": true,
+  "dependencies": {
+    "@remotion/cli": "4.0.540",
+    "@remotion/renderer": "4.0.540",
+    "remotion": "4.0.540",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

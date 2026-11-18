@@ -227,3 +227,12 @@ def test_asset_proxy_is_never_taller_than_the_source(clip: Path) -> None:
     from kinetix import project
 
     assert project.asset_manifest(clip, 1080)["height"] == 360, "the test clip is 640x360"
+
+
+def test_an_odd_size_names_the_even_sizes_to_use(tmp_path: Path) -> None:
+    # H.264 4:2:0 cannot encode odd sizes; the error must hand back the exact fix.
+    folder = make_edit(tmp_path / "odd", basic())
+    page = (folder / "edit.html").read_text(encoding="utf-8")
+    (folder / "edit.html").write_text(page.replace("size: [320, 180]", "size: [321, 181]"), "utf-8")
+    with pytest.raises(KinetixError, match=r"use size: \[320,180\] or \[322,182\]"):
+        api.render_frame(str(folder), 0)

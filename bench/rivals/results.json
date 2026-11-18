@@ -1,0 +1,89 @@
+{
+ "machine": "RTX 3060 12 GB, i5-13400F, Windows 11",
+ "lengths": [
+  {
+   "seconds": 10,
+   "frames": 300,
+   "tools": {
+    "kinetix": {
+     "cold_s": 9.8,
+     "warm_s": 0.9,
+     "frames": 300,
+     "frames_ok": true,
+     "exact": 1.0,
+     "first_wrong": [],
+     "mbit_s": 12.99,
+     "vs_kinetix_mad": 0.0,
+     "change_s": 2.9,
+     "change_exact": 1.0
+    },
+    "hyperframes": {
+     "cold_s": 24.7,
+     "warm_s": 22.0,
+     "frames": 300,
+     "frames_ok": true,
+     "exact": 1.0,
+     "first_wrong": [],
+     "mbit_s": 12.7,
+     "vs_kinetix_mad": 0.57,
+     "change_s": 27.9,
+     "change_exact": 1.0
+    },
+    "remotion": {
+     "cold_s": 55.5,
+     "warm_s": 44.2,
+     "frames": 300,
+     "frames_ok": true,
+     "exact": 1.0,
+     "first_wrong": [],
+     "mbit_s": 14.23,
+     "vs_kinetix_mad": 0.7,
+     "change_s": 43.9,
+     "change_exact": 1.0
+    }
+   }
+  },
+  {
+   "seconds": 60,
+   "frames": 1800,
+   "tools": {
+    "kinetix": {
+     "cold_s": 19.2,
+     "warm_s": 1.0,
+     "frames": 1800,
+     "frames_ok": true,
+     "exact": 1.0,
+     "first_wrong": [],
+     "mbit_s": 11.65,
+     "vs_kinetix_mad": 0.0,
+     "change_s": 3.1,
+     "change_exact": 1.0
+    },
+    "hyperframes": {
+     "cold_s": 134.2,
+     "warm_s": 122.4,
+     "frames": 1800,
+     "frames_ok": true,
+     "exact": 1.0,
+     "first_wrong": [],
+     "mbit_s": 11.7,
+     "vs_kinetix_mad": 0.56,
+     "change_s": 123.3,
+     "change_exact": 1.0
+    },
+    "remotion": {
+     "cold_s": 261.7,
+     "warm_s": 244.3,
+     "frames": 1800,
+     "frames_ok": true,
+     "exact": 1.0,
+     "first_wrong": [],
+     "mbit_s": 11.18,
+     "vs_kinetix_mad": 0.74,
+     "change_s": 240.6,
+     "change_exact": 1.0
+    }
+   }
+  }
+ ]
+}

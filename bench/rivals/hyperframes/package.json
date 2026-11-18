@@ -1,0 +1,5 @@
+{
+  "name": "kinetix-bench-hyperframes",
+  "private": true,
+  "dependencies": { "hyperframes": "0.9.9" }
+}

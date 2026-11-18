@@ -247,7 +247,11 @@
     const FPS = Array.isArray(config.fps) ? config.fps : [config.fps, 1];
     const RATE = FPS[0] / FPS[1];
     const FRAMES = config.frames;
-    if (!(WIDTH % 2 === 0 && HEIGHT % 2 === 0)) throw new Error('size must be even (H.264 4:2:0)');
+    if (!(WIDTH % 2 === 0 && HEIGHT % 2 === 0)) {
+      // H.264 4:2:0 halves chroma both ways: odd sizes cannot be encoded. Name the fix exactly.
+      const down = [WIDTH - (WIDTH % 2), HEIGHT - (HEIGHT % 2)], up = [WIDTH + (WIDTH % 2), HEIGHT + (HEIGHT % 2)];
+      throw new Error(`size [${WIDTH}, ${HEIGHT}] must be even (H.264 4:2:0): use size: [${down}] or [${up}] in Kinetix.edit`);
+    }
     if (!Number.isInteger(FRAMES) || FRAMES <= 0) throw new Error('frames must be a positive integer');
 
     // ---- page scaffolding: the author writes content, never the stage or the player ---

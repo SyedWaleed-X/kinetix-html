@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "BenchFont"; src: url("Archivo.ttf"); font-weight: 100 900; font-stretch: 62% 125%; }
+  #title { position: absolute; left: 120px; top: 760px; font: 900 120px/1 "BenchFont";
+    color: #fff; letter-spacing: -0.02em; white-space: nowrap; }
+  #bar { position: absolute; left: 0; bottom: 0; height: 12px; background: #ffcc00; }
+
+  #stage { width: 1920px; height: 1080px; position: relative; }
+</style>
+<div id="stage"><div id="title">KINETIX BENCH</div><div id="bar"></div></div>
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const FRAMES = 300;
+  const k = K.edit({ size: [1920, 1080], fps: 30, frames: FRAMES });
+  const clip = k.video('../media/clip60.mp4');
+  const stage = k.html('#stage');
+  const title = document.querySelector('#title'), bar = document.querySelector('#bar');
+  // CSS saturate(1.25) then contrast(1.1), exactly as the filter spec defines them (sRGB).
+  const grade = k.shader(`
+    vec4 pixel(vec2 uv) {
+      vec3 c = tex(uv).rgb;
+      float s = 1.25;
+      mat3 sat = mat3(0.213 + 0.787 * s, 0.213 - 0.213 * s, 0.213 - 0.213 * s,
+                      0.715 - 0.715 * s, 0.715 + 0.285 * s, 0.715 - 0.715 * s,
+                      0.072 - 0.072 * s, 0.072 - 0.072 * s, 0.072 + 0.928 * s);
+      c = clamp(sat * c, 0.0, 1.0);
+      c = clamp((c - 0.5) * 1.1 + 0.5, 0.0, 1.0);
+      return vec4(c, 1.0);
+    }`);
+  k.scene('all', 0, FRAMES, (s) => {
+    const f = s.frame;
+    s.draw(clip, { start: 0, shader: grade });
+    const enter = K.key(f, [[0, 0], [30, 1, 'outCubic']]);
+    const leave = K.key(f, [[FRAMES - 30, 1], [FRAMES - 1, 0]]);
+    title.style.opacity = String(Math.min(enter, leave));
+    title.style.transform = `translateY(${80 * (1 - enter)}px)`;
+    bar.style.width = `${(f / (FRAMES - 1)) * 100}%`;
+    s.draw(stage);
+  });
+</script>

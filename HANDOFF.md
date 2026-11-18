@@ -1,48 +1,51 @@
-# HANDOFF (Last Updated: 2026-11-18 01:10)
+# HANDOFF (Last Updated: 2026-11-18 03:30)
 
-- **Phase / Milestone:** PLAN Phase A. Done: A1 review loop (ADR-042), A2 edit data +
-  patch/undo/variants (ADR-043), A3 GOP-8 proxies (ADR-044), **A6 whisper on the GPU
-  (ADR-045)**: pinned CUDA 12 cuBLAS runtime (2 DLLs, sha256) preloaded; batched on CUDA.
+- **Phase / Milestone:** PLAN Phase A. Done: A1 review (ADR-042), A2 data + patch
+  (ADR-043), A3 GOP-8 proxies (ADR-044), A6 GPU whisper (ADR-045), **A7 proof
+  (ADR-046)**: `BENCHMARKS.md` head-to-head vs HyperFrames 0.9.9 and Remotion 4.0.540 +
+  `bench/stress_spike.py`. Left in Phase A: A4 recipes 3, A5 director 4, A8 suite health.
 - **Active Goal:** the speed-of-light loop (PLAN): a 5-min edit in ~3-5 min of agent time.
 
-- **Environment Status:** `kinetix doctor` all OK incl. `whisper device: CUDA float16`.
-  `models/cuda12/` holds cublas64_12 + cublasLt64_12 (fetched by `kinetix models
-  --download`, wheel deleted). System CUDA 13.3, torch cu130. Agent shells set
-  PYTHONDONTWRITEBYTECODE=1: the venv was compileall'd once (redo after `uv sync`).
-  Media: `../wolf.mp4`, `examples/*/clips/`, `bench/media/` (gitignored). No MCP server
-  left running.
+- **Environment Status:** doctor OK incl. whisper on CUDA. Rivals installed in
+  `bench/rivals/{remotion,hyperframes}/node_modules` (gitignored; Remotion's headless
+  shell fetched by `npx remotion browser ensure`; HyperFrames reuses the user's cached
+  chrome-headless-shell). `bench/rivals/media/clip60.mp4` = test clip with a burned-in
+  12-bit frame counter (recipe in `bench/rivals/README.md`). Agent shells disable .pyc
+  writes: venv was compileall'd. No MCP server left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest **195 passed, 123 s wall**.
-  - `kinetix models` (no download) -> FAIL with fix; `--download` -> fetched, verified,
-    2 DLLs kept, wheel deleted (481 s, mostly the 553 MB download).
-  - `bench/whisper_gpu_spike.py`: 12 s clip CPU 7.0 s -> CUDA 1.0 s, same words.
-  - `bench/whisper_batch_spike.py talk.mp4 50`: 10 min of speech: CPU 857 s, CUDA
-    sequential 141 s (94.6 % words, start p95 65 ms), CUDA batched 6.7 s (89.4 %,
-    p95 94 ms; misses are neighbour-word timing slips, sequential misheard a word 11x).
+  - Gate: ruff + format + ty clean; pytest **196 passed, 138 s** wall (123-138 s range).
+  - `uv run python bench/rivals/run.py 10 60` (~25 min) -> `bench/rivals/results.json`:
+    one change 2.9/3.1 s vs HyperFrames 27.9/123.3 s, Remotion 43.9/240.6 s; cold
+    9.8/19.2 vs 24.7/134.2 vs 55.5/261.7 s; forced full re-render (Kinetix, proxy
+    cached) 3.9/13.4 s; all outputs frame-exact on every frame; pictures agree within
+    0.6-0.7 of 255.
+  - `bench/stress_spike.py`: 9:16 + 640x360 OK; odd size -> exact fix; offline -> one note
+    + "/lib/gsap.min.js is not on this machine"; 4 hard-kill variants -> 0 orphans.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `vendor.toml` — `[runtimes.cuda12_cublas]` pinned wheel + files
-  - `src/kinetix/vendor.py` — RuntimeSpec, fetch_runtime, load_runtime
-  - `src/kinetix/ears.py` — preload runtime; batched on CUDA
-  - `src/kinetix/doctor.py` — whisper device check
-  - `src/kinetix/cli.py` — `models` also fetches runtimes
-  - `bench/whisper_gpu_spike.py`, `bench/whisper_batch_spike.py` (new); ADR-045, PLAN,
-    ARCHITECTURE (fallback matrix), AGENTS (install line, two gotchas)
+  - `BENCHMARKS.md` (new) — the claims, with caveats
+  - `bench/rivals/{make,run}.py`, `README.md`, pins + lockfiles, `results.json` (new)
+  - `bench/stress_spike.py` (new) — sizes, offline, kill
+  - `src/kinetix/runtime/kinetix.js` — odd-size error names sizes
+  - `src/kinetix/vendor.py` — one grouped offline note
+  - `src/kinetix/errors.py` — missing /lib file detected
+  - `tests/test_edit.py` — odd-size fix test
+  - `pyproject.toml` (E501 off for make.py templates), `.gitignore`, ADR-046, PLAN, AGENTS
 - **Locked Invariants / Gotchas Discovered:**
-  - ctranslate2 loads cuBLAS by bare name: preload by full path (`vendor.load_runtime`);
-    PATH / add_dll_directory are not enough. cuDNN sub-libraries were not needed.
-  - Scoring transcripts of a looped clip: by position or difflib is nonsense (autojunk,
-    loop k vs k+n); score against the clip's own transcript at time mod the loop.
-  - A slow test may be bytecode, not code: profile before blaming the change.
+  - Frame-exactness across tools is checked with the burned-in counter, never by eye.
+  - Kinetix "warm" with no change is a cache hit, not a render: quote full re-render too.
+  - Rival caches/temps live in `bench/rivals/*/.cache` (TEMP/TMP pointed there): cold
+    runs never touch anything outside the project.
+  - Hard kills leave no orphans here (Chrome/Node/ffmpeg all exit with the parent).
 
 - **Exact Next 1–3 Steps:** (PLAN.md Phase A, in order)
-  1. A7 Proof: BENCHMARKS.md, head-to-head vs HyperFrames and Remotion on this machine
-     (same composition, clip, output; pinned versions in gitignored `bench/rivals/`;
-     cold + warm + one-change re-render) + stress: 9:16 and odd sizes end to end,
-     offline with `/lib` missing, zero zombie Chrome/ffmpeg after a hard kill.
-  2. A4 recipes 3 (flow-interpolated slow motion, auto motion blur, match cuts).
-  3. A5 director 4; A8 suite health (123 s now; target < 120 s).
+  1. A4 Recipes 3: flow-interpolated slow motion below 0.4x (DIS flow cached per range,
+     warp-blend in GLSL; compare to plain blending by eye and a ghosting metric);
+     automatic camera-move motion blur (`motionBlur: amount`); match cuts on flow.
+  2. A5 Director 4: captions when a clip's own speech is the audio (ducked music), more
+     than one look (palette from footage), match cuts; drafts still lint 100.
+  3. A8 suite < 120 s; then Phase B (Studio) per PLAN.
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `PLAN.md` | `DECISIONS.md` ADR-042..045 | `ARCHITECTURE.md` |
-  `bench/whisper_batch_spike.py`
+- **Read On Demand:** `BENCHMARKS.md` | `PLAN.md` | `DECISIONS.md` ADR-042..046 |
+  `bench/rivals/README.md`

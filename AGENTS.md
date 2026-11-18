@@ -20,6 +20,7 @@ agent experience (AX), without breaking anything.
 | `PLAN.md` | choosing what to build next | a roadmap item starts, lands or moves |
 | `DECISIONS.md` | before relitigating anything | a decision, dependency or pin changes (ADR) |
 | `resources.md` | before any network fetch (stock, SFX) | a provider, rule or licence fact changes |
+| `BENCHMARKS.md` | before claiming speed vs other tools | a render-path change: rerun `bench/rivals/run.py` |
 
 ## Commands
 - Install: `uv sync` (core, seconds) · AI tiers: `uv sync --extra roto|audio|all` · GPU

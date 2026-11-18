@@ -34,3 +34,16 @@ Thumbs.db
 
 # Long benchmark footage and edits (regenerate: see bench/README or HANDOFF)
 bench/media/
+
+# Rival renderers for BENCHMARKS.md: pins + sources committed, installs and renders not
+bench/rivals/*/node_modules/
+bench/rivals/*/out/
+bench/rivals/*/.cache/
+bench/rivals/kinetix-home/
+bench/rivals/*/.cache/
+bench/rivals/**/Archivo.ttf
+bench/rivals/hyperframes/proj/assets/
+bench/rivals/hyperframes/proj/.hyperframes/
+bench/rivals/hyperframes/proj/AGENTS.md
+bench/rivals/hyperframes/proj/CLAUDE.md
+bench/rivals/remotion/public/
