@@ -1,53 +1,45 @@
-# HANDOFF (Last Updated: 2026-11-19 01:10)
+# HANDOFF (Last Updated: 2026-11-19 04:30)
 
 - **Phase / Milestone:** PLAN Phase A. Done: A1, A2, A3, A4 (ADR-047/048/049), A6, A7.
-  **A5 in progress**: part 1 landed (ADR-050: drafts use flow, motion blur, match cuts;
-  two planner bugs fixed); drop hysteresis (ADR-051). Left in A5: captions over a clip's
-  own speech, palette looks.
+  **A5 nearly done**: flow/blur/match cuts in drafts (ADR-050), drop hysteresis (ADR-051),
+  voice moments + audio in-points/lengths/gain curves (ADR-052). Left in A5: palette looks.
 - **Active Goal:** the speed-of-light loop (PLAN): a 5-min edit in ~3-5 min of agent time.
 
-- **Environment Status:** doctor OK. Truth footage `bench/media/truth50/` (Xiph 720p50,
-  first 200 frames). Dogfood folders: `bench/media/matchdog/clips` (7 real clips, 10 s
-  music = wolf), `bench/media/match60/clips` (same + 60 s music cut from long20 at 120 s),
-  `bench/media/slowmo`, `bench/media/mblur*`. Scratch drafts live in `$TEMP/dr` (r5src =
-  review5's out.mp4 as a one-clip folder). No MCP server left running.
+- **Environment Status:** doctor OK (whisper CUDA). Dogfood folders (gitignored):
+  `bench/media/truth50/` (Xiph 50 fps truth), `matchdog/clips`, `match60/clips` (60 s
+  music), `voice60/clips` (talk.mp4 + montage + 60 s music). Scratch drafts in `$TEMP/dr`
+  (v60 = voice draft; xold = the crash repro). A git worktree of 23ecaa1 (pre-A4) may sit
+  at `$TEMP/kx_pre_a4`: remove with `git worktree remove --force "$TEMP/kx_pre_a4"`.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest **211 passed, 123 s** wall (budget 150).
-  - `BENCH_TOOLS=kinetix uv run python bench/rivals/run.py 10 60`: 10 s 9.7/0.8/2.8 s,
-    60 s 20.4/1.1/3.1 s (cold/warm/one change), frame-exact: no regression (BENCHMARKS).
-  - 5-min one-clip draft: 142 s -> **40 s cold flow / 3.2 s warm** (plan was 112 s of it:
-    O(n^2) overlap in `_pick`; flow per span -> one per clip, FAST, gray from ffmpeg).
-  - Montage draft: 6.7 s cold, 1.3 s warm, lint 100; export 179-186 fps (238-241 without
-    flow + blur, cache-busted repeats).
-  - match60 draft: one match cut (bunny -> park_joy 0.82x); lint 89 -> **100** after the
-    drop hysteresis (same export).
+  - Gate: ruff + format + ty clean; pytest **217 passed, 140 s** wall (budget 150: A8!).
+  - voice60 draft: voice "Nobody tells you this. The first edit is never the edit." at
+    17.0-21.3 s; export audio (decoded seek-free): music x0.242 in window / 0.996 outside,
+    voice at file level (RMS 0.0996 vs 0.0998), lag 0.3 ms; lint 100 (first 40 s).
+  - Benchmarks (KinetixHTML side, after A4/A5 runtime): unchanged, frame-exact.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/flow.py` — ranges, pieces, threads, FAST option
-  - `src/kinetix/proxy.py` — `half_gray`: ffmpeg-side luma + resize
-  - `src/kinetix/director.py` — slow_spans, match cuts, grid + overlap fixes
-  - `src/kinetix/api.py` — draft writes flows per clip
-  - `src/kinetix/runtime/kinetix.js` — `flow: [video, ranges]` lookup
-  - `tests/test_director.py` — spans, grid, match known answers
-  - `src/kinetix/ears.py`, `taste.py`, `exported.py` — drop hysteresis (firm/soft)
-  - `bench/rivals/run.py` — BENCH_TOOLS filter; results.kinetix.json
-  - SKILL, DECISIONS ADR-050, PLAN, mcp_server INSTRUCTIONS
+  - `src/kinetix/runtime/kinetix.js` — k.audio from/length/gain curves; bounded export waits
+  - `src/kinetix/export.py` — `gain_filter`, atrim/adelay mix chain
+  - `src/kinetix/director.py` — Voice, voice_run, voice_window, engine voice
+  - `src/kinetix/api.py` — `_voice`, words as a layer, captions.json
+  - `src/kinetix/ears.py`, `doctor.py` — `whisper_off_gpu` shared check
+  - `tests/test_audio_mix.py` (new), `tests/test_director.py` — known answers
+  - SKILL, DECISIONS ADR-052, PLAN
 - **Locked Invariants / Gotchas Discovered:**
-  - Per-call overhead dominates many small passes: batch into one video per clip.
-  - OpenCV DIS already uses all cores; Python threads add ~2x at most (MEDIUM 35-46 pairs/s
-    on 720p proxies, FAST 114-210). Decode via ffmpeg gray at half size, -threads 1.
-  - Match cuts inside one clip are usually the same scene (jump cuts): drafts forbid them.
-  - Borderline drops flip between a song and its re-encode (rises differ <= 0.002): lint
-    judges firm drops (>= 0.21) and exempts soft ones (>= 0.19) (ADR-051).
-  - Float sums of speeds: epsilon before ceil/floor when mapping seconds to frames.
-  - `rm -rf "$VAR"` is blocked by a safety check: write `"${VAR:?}"`.
+  - `ffmpeg -ss` on AAC/M4A is not sample-accurate (46 ms steps): decode, then slice.
+  - A duck starting < 0.7 s after a drop erases the drop in the export: VOICE_CLEAR_S 1 s.
+  - A voice moment over 1/3 of an edit turns it into speech: lint skips beat rules.
+  - Exports must never wait unbounded: every await in exportSegments has a 60 s stall guard.
+  - Transcript = layer over the cached analysis (`analyze(words=True)` no longer redoes eyes).
+  - OPEN, pre-existing: renderer stall/"Target crashed" at frame 2993 of the voice60 /
+    match60 drafts (first frame of a whip into example_dance.mp4 @3.36 s). Not the whip
+    alone, not flow/blur; same on the pre-A4 runtime. Repro in ADR-052.
 
 - **Exact Next 1–3 Steps:**
-  1. A5 rest: captions when a clip's own speech is the audio (runtime/export audio needs
-     source in-points, lengths, gain envelopes for ducking; `captions` + `K.caption`
-     exist); more than one look (palette from footage into timeline.json `look`).
-  2. A8 suite < 120 s (now 123 s; the draft test pays a flow pass).
-  3. Then Phase B (Studio) per PLAN.
+  1. Root-cause the frame-2993 renderer stall (ADR-052 Open): replay the full page state
+     (all decoders alive) and bisect resources; check VideoDecoder count/surface limits.
+  2. A5 last item: more than one look (palette from footage into timeline.json `look`).
+  3. A8 suite < 120 s (now 140 s: draft tests pay flow + whisper); then Phase B per PLAN.
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-047..051 | `SKILL.md` draft + Time | `PLAN.md`
+- **Read On Demand:** `DECISIONS.md` ADR-047..052 | `SKILL.md` draft, k.audio | `PLAN.md`

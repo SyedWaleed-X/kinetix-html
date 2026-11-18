@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-from kinetix import hardware, vendor
+from kinetix import ears, hardware, vendor
 from kinetix.browser import probe_browser
 from kinetix.proc import run, which
 
@@ -225,13 +225,11 @@ def check_audio() -> list[Check]:
 
 def _whisper_device() -> Check:
     """Where whisper will run: CUDA needs a device and (Windows) CUDA 12 cuBLAS (ADR-045)."""
-    import ctranslate2
-
-    if ctranslate2.get_cuda_device_count() == 0:
+    why = ears.whisper_off_gpu()
+    if why == "no CUDA device seen":
         return Check("audio", "whisper device", "warn", "CPU (no CUDA device seen)")
-    missing = vendor.load_runtime("cuda12_cublas")
-    if missing:
-        detail = f"CPU, ~7x slower: {missing.split(' (fix')[0]}"
+    if why:
+        detail = f"CPU, ~7x slower: {why.split(' (fix')[0]}"
         return Check("audio", "whisper device", "warn", detail, "uv run kinetix models --download")
     return Check("audio", "whisper device", "ok", "CUDA float16")
 

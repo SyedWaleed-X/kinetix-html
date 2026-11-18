@@ -121,6 +121,14 @@ class Cut:
     speed: tuple[tuple[int, float, str], ...] = ((0, 1.0, "linear"),)  # k.ramp stops, local
     whip_deg: float | None = None  # whip INTO this shot, content travelling this way
     match: float | None = None  # a match cut INTO this shot: direction agreement (cos)
+    voice: bool = False  # the clip's own speech plays over this shot (music ducked)
+
+
+@dataclass(frozen=True, slots=True)
+class Voice:
+    clip: str  # whose own sound plays
+    src_s: float  # clip seconds: the shot (and its sound) starts here
+    length_s: float  # how long the words need, reading time included
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +137,7 @@ class Plan:
     cuts: tuple[Cut, ...]
     drops_s: tuple[float, ...]
     big_drop_s: float  # colour floods in and the title lands here (0 = no contrast plan)
+    voice: tuple[float, float] | None = None  # edit seconds [start, end) of the voice shot
 
 
 def _grid(music: Music, length: float) -> list[float]:
@@ -186,6 +195,67 @@ def cut_times(music: Music, length: float) -> list[tuple[float, str]]:
     if len(starts) > 1 and length - starts[-1][0] < 2 * MIN_SHOT_S:
         starts.pop()
     return starts
+
+
+VOICE_S = (2.5, 7.0)  # a voice moment: long enough to say something, short enough to cut
+VOICE_LEAD_S = 0.15  # the shot (and its sound) opens just before the first word
+DUCK = 0.25  # music gain under the voice (-12 dB): present, never competing with words
+# A drop needs this long clear before the voice shot: the duck starts 0.2 s early and a drop
+# is heard as the energy of the 0.5 s after it. A drop 0.43 s before a voice moment lost its
+# rise in the export and lint called its cut off-beat (measured).
+VOICE_CLEAR_S = 1.0
+# A voice moment is a moment: at most this share of the edit. A 3.3 s line in a 4.5 s edit
+# turned the export into speech, and lint (rightly) found no beat left to judge.
+VOICE_SHARE = 1 / 3
+SENTENCE_END = (".", "!", "?", "…")
+
+
+def voice_run(
+    phrases: list[tuple[float, float, str]], shots: list[tuple[float, float]]
+) -> tuple[float, float] | None:
+    """(clip start s, length s) for a voice moment: consecutive whole phrases ((start_s,
+    until_s, text), clip seconds) lasting VOICE_S, inside ONE source shot (the clip's own cut
+    would land mid-shot, off the beat). The first run that ends a sentence wins; else the
+    longest that fits."""
+    best: tuple[float, float] | None = None
+    for i, (first, _, _) in enumerate(phrases):
+        start = max(0.0, first - VOICE_LEAD_S)
+        shot = next(((a, b) for a, b in shots if a <= start < b), None)
+        if shot is None:
+            continue
+        for _, until, text in phrases[i:]:
+            span = until - start
+            if span > VOICE_S[1] or until > shot[1]:
+                break
+            if span >= VOICE_S[0]:
+                if text.rstrip().endswith(SENTENCE_END):
+                    return round(start, 3), round(span, 3)
+                if best is None or span > best[1]:
+                    best = (round(start, 3), round(span, 3))
+    return best
+
+
+def voice_window(
+    starts: list[tuple[float, str]],
+    grid: list[float],
+    avoid: list[tuple[float, float]],
+    length: float,
+    need_s: float,
+) -> tuple[float, float] | None:
+    """Edit seconds [t0, t1) for the voice shot: t0 an existing cut, t1 the first beat at
+    least ``need_s`` later, nothing in ``avoid`` (drops, the title) inside; calm sections
+    (build, breath) first, where words have room."""
+    for calm in (True, False):
+        for t0, section in starts:
+            if calm and section not in ("build", "breath"):
+                continue
+            later = bisect.bisect_left(grid, t0 + need_s - 1e-6)
+            if later >= len(grid) or grid[later] > length - MIN_SHOT_S:
+                continue
+            t1 = grid[later]
+            if not any(a < t1 + 0.25 and t0 - VOICE_CLEAR_S < b for a, b in avoid):
+                return t0, t1
+    return None
 
 
 def key(f: float, stops: tuple[tuple[int, float, str], ...]) -> float:
@@ -380,11 +450,28 @@ def _match_in(
     return None if best is None else (best[1], best[0], best[2])
 
 
-def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
-    """The draft: cut times from the music, footage for each from the analysis."""
+def plan(
+    footage: list[Footage], music: Music, seconds: float = 0.0, voice: Voice | None = None
+) -> Plan:
+    """The draft: cut times from the music, footage for each from the analysis. ``voice``:
+    a moment of a clip's own speech, given one real-time shot clear of drops and the title
+    (its cuts inside are dropped; the music ducks under it in the edit)."""
     length = min(music.duration_s, seconds) if seconds > 0 else music.duration_s
     starts = cut_times(music, length)
     drops = [d for d in music.drops_s if d < length]
+    big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
+    window: tuple[float, float] | None = None
+    if voice is not None and voice.length_s <= VOICE_SHARE * length:
+        avoid = [(d, d) for d in drops]
+        if big:
+            avoid.append((big, big + TITLE_DELAY_S + TITLE_S))
+        window = voice_window(starts, _grid(music, length), avoid, length, voice.length_s)
+    if window is not None:
+        t0, t1 = window
+        after = next(s for t, s in reversed(starts) if t <= t1)  # the section at t1
+        starts = [(t, s) for t, s in starts if t <= t0 or t >= t1]
+        if all(abs(t - t1) > 1e-9 for t, _ in starts):
+            bisect.insort(starts, (t1, after))
     curves = {c.name: _normalised_motion(c) for c in footage}
     sums = {name: np.concatenate(([0.0], np.cumsum(curve))) for name, curve in curves.items()}
     used: dict[str, list[tuple[int, int]]] = {c.name: [] for c in footage}
@@ -396,6 +483,11 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
     fps_of = {c.name: c.fps for c in footage}
     shots_of = {c.name: c.shots or ((0, c.frames),) for c in footage}
     last_match = -math.inf
+    if window is not None and voice is not None:
+        # Reserved before any shot is picked: earlier shots must not show these frames too.
+        rate = fps_of[voice.clip]
+        first = round(voice.src_s * rate)
+        used[voice.clip].append((first, first + math.ceil((window[1] - window[0]) * rate)))
     out_v = (0.0, 0.0)  # the previous shot's last move ON SCREEN, frame-widths per second
     out_shot = ("", -1)
     for i, (at, section) in enumerate(starts):
@@ -407,6 +499,23 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
         stops = speed_stops(kind, frames)
         source_s = consumed_s(stops, frames)
         want = WANTED_MOTION["drop" if on_drop else section]
+        if window is not None and voice is not None and abs(at - window[0]) < 1e-9:
+            real = ((0, 1.0, "linear"),)
+            cuts.append(
+                Cut(
+                    round(at, 4),
+                    round(end - at, 4),
+                    voice.clip,
+                    voice.src_s,
+                    section,
+                    False,
+                    real,
+                    voice=True,
+                )
+            )
+            outgoing, out_v, out_shot = (0.0, 0.0), (0.0, 0.0), (voice.clip, -1)
+            previous = voice.clip
+            continue
         found = None
         if i and not on_drop and section != "breath" and at - last_match >= MATCH_EVERY_S:
             found = _match_in(moves, out_v, frames, fps_of, used, shots_of, out_shot)
@@ -437,8 +546,9 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
         out_shot = (clip, next(
             (n for n, (a, b) in enumerate(shots_of[clip]) if a <= start < b), -1))  # fmt: skip
         previous = clip
-    big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
-    return Plan(round(length, 4), tuple(cuts), tuple(round(d, 4) for d in drops), round(big, 4))
+    return Plan(
+        round(length, 4), tuple(cuts), tuple(round(d, 4) for d in drops), round(big, 4), window
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -583,6 +693,7 @@ def timeline_json(
     title: str,
     band: str = "low",
     flows: dict[str, tuple[str, list[tuple[int, int, int]]]] | None = None,
+    captions: str = "",
 ) -> str:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
@@ -614,11 +725,29 @@ def timeline_json(
             name: [src, fps.numerator, fps.denominator] for name, (src, fps) in clips.items()
         },
         "music": music_src,
+        "voice": _voice_json(plan, captions),
         "flows": {
             clip: [src, [list(r) for r in ranges]] for clip, (src, ranges) in (flows or {}).items()
         },
     }
     return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
+
+
+def _voice_json(plan: Plan, captions: str) -> dict[str, object] | None:
+    """The voice moment for the edit: its shot's clip and clip seconds, its edit seconds,
+    the caption file (phrases in clip seconds) and the music's gain under it."""
+    cut = next((c for c in plan.cuts if c.voice), None)
+    if cut is None or plan.voice is None:
+        return None
+    at, end = plan.voice
+    return {
+        "clip": cut.clip,
+        "src": cut.src_s,
+        "at": at,
+        "end": end,
+        "captions": captions,
+        "duck": DUCK,
+    }
 
 
 EDIT_HTML = """<!doctype html>
@@ -640,9 +769,20 @@ EDIT_HTML = """<!doctype html>
   #title { width: 1700px; font: 900 132px/1 "Archivo", sans-serif; font-stretch: 112%;
     letter-spacing: -0.01em; color: #f4f0e8; white-space: nowrap; }
   #title span { display: inline-block; }
+  /* The voice moment's captions: words arrive with the voice (never before), the one being
+     spoken rises into place, said words step back. Same width in every state. */
+  #voice { width: 1920px; height: 1080px; position: relative; }
+  #cap { position: absolute; left: 160px; bottom: 140px; width: 1600px;
+    font: 760 84px/1.05 "Archivo", sans-serif; letter-spacing: -0.02em; color: #fffaf2;
+    opacity: clamp(0, calc(var(--out, 1) / 0.3), 1); }
+  #cap .w { display: inline-block; }
+  #cap .w[data-state="future"] { opacity: 0; }
+  #cap .w[data-state="active"] { translate: 0 calc(pow(1 - var(--p), 3) * 0.28em); }
+  #cap .w[data-state="past"] { color: #d8d1c6; }
   #title .gap { width: 0.3em; }
 </style>
 <div id="title"></div>
+<div id="voice"><div id="cap"></div></div>
 <script src="/kinetix.js"></script>
 <script src="/lib/gsap.min.js"></script>
 <script src="/__kinetix/json?src=timeline.json&as=TIMELINE"></script>
@@ -657,7 +797,18 @@ EDIT_HTML = """<!doctype html>
   const clips = Object.fromEntries(
     Object.entries(DRAFT.clips).map(([name, [src]]) => [name, k.video(src)]));
   const clipFps = (name) => DRAFT.clips[name][1] / DRAFT.clips[name][2];
-  k.audio(DRAFT.music);
+  // A voice moment (DRAFT.voice): one clip's own words play over its real-time shot, the
+  // music ducks under them (gain stops, 0.2 s ramps) and the words are captioned.
+  const VOICE = DRAFT.voice || null;
+  const duckFrom = VOICE ? at(VOICE.at) : 0, duckTo = VOICE ? at(VOICE.end) : 0;
+  const duck = VOICE ? [[duckFrom - 12, 1], [duckFrom, VOICE.duck], [duckTo, VOICE.duck],
+    [duckTo + 12, 1]].filter(([f]) => f >= 0) : 1;
+  k.audio(DRAFT.music, { gain: duck });
+  if (VOICE) {
+    const length = duckTo - duckFrom;
+    k.audio(DRAFT.clips[VOICE.clip][0], { at: duckFrom, from: VOICE.src, length });
+  }
+  const LINES = VOICE && VOICE.captions ? k.data(VOICE.captions) : null;
   const DROPS = DRAFT.drops.map(at);
   // Optical flow for the slow parts (kinetix flow): in-betweens warp instead of ghosting.
   const FLOWS = Object.fromEntries(Object.entries(DRAFT.flows || {})
@@ -715,6 +866,12 @@ EDIT_HTML = """<!doctype html>
   const floorAt = (f) => K.key(f, [[TITLE_IN - 6, 0], [TITLE_IN + 10, 1, 'outCubic'],
     [TITLE_OUT - 20, 1], [TITLE_OUT, 0, 'inOutCubic']]);
 
+  // Captions sit low: while they are up, the floor under them falls off instead.
+  const voiceFloor = (f) => (VOICE ? K.key(f, [[duckFrom - 6, 0], [duckFrom + 10, 1, 'outCubic'],
+    [duckTo - 10, 1], [duckTo, 0, 'inOutCubic']]) : 0);
+  const floorOf = (f) => Math.max(floorAt(f), voiceFloor(f));
+  const topOf = (f) => (voiceFloor(f) > 0 ? 0 : TOP);
+
   k.scene('picture', 0, DRAFT.frames, (s) => {
     const f = s.frame;
     const i = shotAt(f), cut = CUTS[i];
@@ -733,7 +890,7 @@ EDIT_HTML = """<!doctype html>
       const fromFrame = Math.round(clips[from.clip].frameOf(sourceTime(from, f)));
       s.draw(clips[to.clip], {
         time: sourceTime(to, Math.max(f, to.start)), x: 960 + dx, y: 540 + dy, scale,
-        shader: whip, uniforms: { p, deg: to.whip, sat, floor_: floorAt(f), top_: TOP },
+        shader: whip, uniforms: { p, deg: to.whip, sat, floor_: floorOf(f), top_: topOf(f) },
         textures: { from: [clips[from.clip], fromFrame] },
       });
       return;
@@ -747,8 +904,8 @@ EDIT_HTML = """<!doctype html>
     s.draw(clips[cut.clip], {
       ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage, motionBlur: local > 0,
       flow: FLOWS[cut.clip],
-      uniforms: { sat, punch: K.pulse(f, DROPS, 20), reach: LOOK.punch, floor_: floorAt(f),
-        top_: TOP },
+      uniforms: { sat, punch: K.pulse(f, DROPS, 20), reach: LOOK.punch, floor_: floorOf(f),
+        top_: topOf(f) },
     });
   });
 
@@ -769,6 +926,14 @@ EDIT_HTML = """<!doctype html>
       stagger: { each: 0.025, from: 'edges' } }, 2.4);
   // Lower third unless faces own it (the draft checked the shots under the title).
   k.scene('title', TITLE_IN, TITLE_OUT, (s) => s.draw(title, { y: TOP ? 220 : 860 }));
+
+  if (VOICE && LINES) {
+    const stage = k.html('#voice'), cap = document.getElementById('cap');
+    k.scene('voice', duckFrom, duckTo, (s) => {
+      K.captionInto(cap, K.caption(VOICE.src + s.frame / FPS, LINES.value));
+      s.draw(stage);
+    });
+  }
 
   // Finish over everything: ink frames on the big drop, one negative frame on the others,
   // warm halation, contrast, vignette, grain.

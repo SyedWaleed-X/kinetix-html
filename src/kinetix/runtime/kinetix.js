@@ -30,6 +30,8 @@
   const real = {
     now: performance.now.bind(performance),
     raf: window.requestAnimationFrame.bind(window),
+    timeout: window.setTimeout.bind(window),
+    clear: window.clearTimeout.bind(window),
   };
   const EPOCH_MS = Date.UTC(2026, 0, 1);
   const clock = { ms: 0, frame: 0, planning: false };
@@ -663,11 +665,34 @@
       return { kind: 'shader', source: full, key: hash53(full).toString(36) };
     }
 
-    // Audio is mixed into the export by ffmpeg and played in preview; `at` is an edit frame.
-    function audio(src, { at = 0, gain = 1 } = {}) {
+    // Audio is mixed into the export by ffmpeg and played in preview. at: the edit frame it
+    // starts on; from: seconds into the file to start from; length: edit frames it plays
+    // (default: to its end); gain: a number, or [[editFrame, gain], ...] joined linearly
+    // (hold before the first and after the last): ducking music under speech, fades.
+    function audio(src, { at = 0, gain = 1, from = 0, length } = {}) {
       declareFirst(`k.audio('${src}')`);
-      audioTracks.push({ src, at, gain });
+      const bad = (what) => { throw new Error(`k.audio('${src}'): ${what}`); };
+      if (!Number.isInteger(at) || at < 0) bad('at must be an edit frame (an integer >= 0)');
+      if (!(typeof from === 'number' && from >= 0)) bad('from must be seconds into the file (>= 0)');
+      if (length !== undefined && !(Number.isInteger(length) && length > 0)) bad('length must be edit frames (an integer > 0)');
+      const stops = typeof gain === 'number' ? null : gain;
+      if (stops !== null && !(Array.isArray(stops) && stops.length && stops.every((s, i) => Array.isArray(s)
+        && Number.isFinite(s[0]) && Number.isFinite(s[1]) && s[1] >= 0 && (i === 0 || s[0] > stops[i - 1][0])))) {
+        bad('gain must be a number or [[editFrame, gain >= 0], ...] with rising frames');
+      }
+      audioTracks.push({ src, at, gain, from, length: length ?? null });
     }
+    // A track's gain at edit frame f: the same piecewise-linear curve the export mixes.
+    function gainAt(track, f) {
+      const g = track.gain;
+      if (typeof g === 'number') return g;
+      if (f <= g[0][0]) return g[0][1];
+      for (let i = 1; i < g.length; i++) {
+        if (f < g[i][0]) return g[i - 1][1] + (g[i][1] - g[i - 1][1]) * (f - g[i - 1][0]) / (g[i][0] - g[i - 1][0]);
+      }
+      return g[g.length - 1][1];
+    }
+    const audible = (track, f) => f >= track.at && (track.length === null || f < track.at + track.length);
 
     // ---- scenes and the per-frame recorder ---------------------------------------------
     const scenes = [];
@@ -1135,6 +1160,19 @@ R${fingerprint}.${f}`;
         // Each IDR carries its own SPS/PPS (checked in tests), so segments still splice by
         // byte concat and any cached segment can start a file.
         const stamp = (f) => Math.round((f * 1e6) / RATE);
+        // No wait in an export may be open-ended. A draft's export hung for > 10 minutes:
+        // a GPU-side failure at one frame left a decode or the encoder's 'dequeue' (which
+        // never fires once the encoder has failed) pending forever. Now each wait ends in
+        // STALL_MS with the frame named, or at once when the encoder reports its error.
+        const STALL_MS = 60000;
+        let wake = null; // resolves a pending wait when the encoder fails
+        const bounded = (promise, what) => new Promise((resolve, reject) => {
+          const timer = real.timeout(() => reject(new Error(`${what} stalled for ${STALL_MS / 1000} s `
+            + '(a video decode or the GPU stopped answering): render that frame alone with '
+            + 'kinetix render-frame to see its error')), STALL_MS);
+          promise.then((value) => { real.clear(timer); resolve(value); },
+            (error) => { real.clear(timer); reject(error); });
+        });
         const ordered = [...jobs].sort((a, b) => a.start - b.start);
         const owner = (timestamp) => {
           for (let i = ordered.length - 1; i >= 0; i--) if (timestamp >= stamp(ordered[i].start)) return i;
@@ -1156,7 +1194,7 @@ R${fingerprint}.${f}`;
             while (open < i) upload(open++);
             const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); parts[i].push(bytes);
           },
-          error: (e) => { failure = e; },
+          error: (e) => { failure = e; if (wake) wake(); },
         });
         encoder.configure({ ...config, hardwareAcceleration, latencyMode: options.latencyMode || 'quality', avc: { format: 'annexb' } });
         const segmentMs = [];
@@ -1164,7 +1202,7 @@ R${fingerprint}.${f}`;
           const segmentStarted = real.now();
           for (let f = start; f < end; f++) {
             if (failure) throw failure;
-            await renderFrame(f);
+            await bounded(renderFrame(f), `frame ${f}`);
             let t = real.now();
             const frame = new VideoFrame(canvas, { timestamp: stamp(f) });
             encoder.encode(frame, { keyFrame: f === start });
@@ -1172,13 +1210,18 @@ R${fingerprint}.${f}`;
             prof.capture += real.now() - t;
             if (encoder.encodeQueueSize > 8) { // backpressure: queued frames are held in VRAM
               t = real.now();
-              await new Promise((resolve) => encoder.addEventListener('dequeue', resolve, { once: true }));
+              await bounded(new Promise((resolve) => {
+                wake = resolve;
+                encoder.addEventListener('dequeue', resolve, { once: true });
+              }), `the encoder after frame ${f}`);
+              wake = null;
+              if (failure) throw failure;
               prof.wait += real.now() - t;
             }
           }
           segmentMs.push(Math.round(real.now() - segmentStarted));
         }
-        await encoder.flush(); encoder.close();
+        await bounded(encoder.flush(), 'the encoder flush'); encoder.close();
         if (failure) throw failure;
         while (open < ordered.length) upload(open++);
         await Promise.all(uploads);
@@ -1341,9 +1384,10 @@ R${fingerprint}.${f}`;
       playing = on ? { startedAt: real.now(), from } : null;
       toggle.textContent = on ? 'pause' : 'play';
       for (const { element, track } of players) {
-        if (!on) { element.pause(); continue; }
-        const offset = (from - track.at) / RATE;
-        if (offset >= 0) { element.currentTime = offset; element.play().catch(() => {}); }
+        if (!on || !audible(track, from)) { element.pause(); continue; }
+        element.currentTime = track.from + (from - track.at) / RATE;
+        element.volume = clamp(gainAt(track, from));
+        element.play().catch(() => {});
       }
       if (on) real.raf(tick);
     }
@@ -1351,8 +1395,16 @@ R${fingerprint}.${f}`;
       if (!playing) return;
       const f = playing.from + Math.floor(((now - playing.startedAt) / 1000) * RATE);
       if (f >= FRAMES) { setPlaying(false); return; }
-      // Tracks that start later in the edit begin when the playhead reaches them.
-      for (const { element, track } of players) if (element.paused && f >= track.at && f < track.at + 2) element.play().catch(() => {});
+      // Tracks that start later begin when the playhead reaches them, stop after their
+      // length, and follow their gain curve (preview clamps gain to 1; the export does not).
+      for (const { element, track } of players) {
+        if (!audible(track, f)) { if (!element.paused) element.pause(); continue; }
+        element.volume = clamp(gainAt(track, f));
+        if (element.paused && f < track.at + 2) {
+          element.currentTime = track.from + (f - track.at) / RATE;
+          element.play().catch(() => {});
+        }
+      }
       show(f);
       real.raf(tick);
     }
@@ -1389,7 +1441,7 @@ R${fingerprint}.${f}`;
           if (!scenes.length) throw new Error('the edit declares no scenes: call k.scene(name, start, end, draw)');
           for (const track of audioTracks) {
             const element = new Audio(`/__kinetix/media?src=${encodeURIComponent(track.src)}`);
-            element.volume = clamp(track.gain); element.preload = 'auto';
+            element.volume = clamp(gainAt(track, track.at)); element.preload = 'auto';
             players.push({ element, track });
           }
           loaded = true;

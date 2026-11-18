@@ -160,6 +160,18 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
     )
 
 
+def whisper_off_gpu() -> str:
+    """Why whisper would run on the CPU here ("" = it runs on CUDA). CUDA needs a device
+    and, on Windows, the pinned CUDA 12 cuBLAS (ADR-045). Cheap: no model is loaded."""
+    if importlib.util.find_spec("ctranslate2") is None:
+        return "the audio tier is not installed"
+    import ctranslate2
+
+    if ctranslate2.get_cuda_device_count() == 0:
+        return "no CUDA device seen"
+    return vendor.load_runtime("cuda12_cublas")
+
+
 def transcribe(src: Path, fps: Fraction, *, model_name: str = "small") -> Transcript:
     """Word-level transcript on the frame grid. The model is unloaded before returning."""
     if importlib.util.find_spec("faster_whisper") is None:

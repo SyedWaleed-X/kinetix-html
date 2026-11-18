@@ -80,12 +80,11 @@ of ~20-40 s each, final export running while the agent writes its summary).
       blending on real 50 fps footage), `motionBlur` (ADR-048: the layer's own move, any
       shader, 0.8 levels from the exact answer, ~6 % worst case), `match_cuts` (ADR-049:
       flow-sample moves ranked by direction x speed, one per clip pair, 0.46 s for 20 clips).
-- [ ] **A5 Director 4** (in progress). Done (ADR-050): drafts warp slow motion with flow
-      (one pass per clip, FAST, 5-min draft 40 s cold / 3.2 s warm), motion blur on punches,
-      match cuts (another clip, on-screen speed, <= 1 per 20 s); planner O(n^2) overlap and
-      off-grid-after-drop bugs fixed. Left: captions when a clip's own speech is the audio
-      (ducked music: needs audio in-points + gain envelopes), more than one look (palette
-      from footage). Drop-detector flips fixed with hysteresis (ADR-051).
+- [ ] **A5 Director 4** (in progress). Done: flow/blur/match cuts in drafts (ADR-050),
+      drop hysteresis (ADR-051), voice moments over a clip's own speech with ducked music
+      and word-timed captions, audio in-points/lengths/gain curves (ADR-052). Left: more
+      than one look (palette from footage); the pre-existing renderer stall on one whip
+      (ADR-052, Open).
 - [x] **A6 Whisper on GPU** (ADR-045): pinned CUDA 12 cuBLAS runtime (2 DLLs from the
       NVIDIA wheel, sha256), preloaded; batched on CUDA. 10 min of speech: CPU 857 s ->
       CUDA 6.7 s; the speech test 22 -> 8.7 s; CPU fallback with the fix in its note.

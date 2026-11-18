@@ -12,6 +12,7 @@ since the last export, the browser is not launched at all. Inside a long-running
 
 from __future__ import annotations
 
+import itertools
 import json
 import time
 from collections.abc import Generator, Iterator
@@ -267,6 +268,21 @@ def _plan(
     return {**plan, "rendered": len(jobs)}, encoder, browser, render_fps, phases
 
 
+def gain_filter(gain: float | list[list[float]], rate: float) -> str:
+    """ffmpeg volume filter for a track's gain: a constant, or [[edit frame, gain], ...]
+    joined linearly (held before the first stop and after the last), evaluated per audio
+    frame on the edit's clock (``t`` after adelay is edit seconds). Same curve as the
+    runtime's gainAt, which the preview plays."""
+    if isinstance(gain, int | float):
+        return f"volume={float(gain)}"
+    stops = [(float(f) / rate, float(g)) for f, g in gain]
+    expr = f"{stops[-1][1]}"
+    for (t0, g0), (t1, g1) in reversed(list(itertools.pairwise(stops))):
+        expr = f"if(lt(t,{t1:.6f}),{g0}+({g1 - g0})*(t-{t0:.6f})/{t1 - t0:.6f},{expr})"
+    expr = f"if(lt(t,{stops[0][0]:.6f}),{stops[0][1]},{expr})"
+    return f"volume='{expr}':eval=frame"
+
+
 def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any]) -> Path:
     """The edit's audio mixed to one AAC file, cached by everything that determines it.
 
@@ -290,7 +306,13 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     for index, (track, source) in enumerate(zip(tracks, sources, strict=True)):
         inputs += ["-i", str(source)]
         delay_ms = round(track["at"] / rate * 1000)
-        chains.append(f"[{index}:a]adelay={delay_ms}:all=1,volume={track['gain']}[a{index}]")
+        trim = f"atrim=start={float(track.get('from', 0)):.6f}"
+        if track.get("length"):
+            trim += f":duration={track['length'] / rate:.6f}"
+        chains.append(
+            f"[{index}:a]{trim},asetpts=PTS-STARTPTS,adelay={delay_ms}:all=1,"
+            f"{gain_filter(track['gain'], rate)}[a{index}]"
+        )
     labels = "".join(f"[a{i}]" for i in range(len(tracks)))
     # normalize=0: amix otherwise divides every track's level by the number of inputs.
     graph = ";".join([*chains, f"{labels}amix=inputs={len(tracks)}:normalize=0[mix]"])

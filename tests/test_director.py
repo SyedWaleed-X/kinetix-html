@@ -1,15 +1,20 @@
 """Director: the draft's pacing rules hold as numbers, and clips in -> an exportable edit."""
 
+import importlib.util
 import json
 import shutil
+import sys
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import Page
 
+from conftest import in_page
 from kinetix import api, director, taste
 from kinetix.errors import KinetixError
+from kinetix.proc import run
 
 BEAT = 0.5  # 120 BPM
 MUSIC = director.Music(
@@ -123,6 +128,26 @@ def test_title_looks_are_the_shots_under_the_title() -> None:
         assert any(a - 1e-3 <= at_s <= b + 1e-3 for a, b in plays), (clip, at_s, plays)
 
 
+def _spoken_clip(out: Path, sentence: str) -> bool:
+    """A gray clip saying ``sentence`` (Windows SAPI voice); False where that cannot run."""
+    if sys.platform != "win32" or importlib.util.find_spec("faster_whisper") is None:
+        return False
+    wav = out.with_suffix(".wav")
+    script = (
+        "Add-Type -AssemblyName System.Speech;"
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+        f"$s.SetOutputToWaveFile('{wav}'); $s.Speak('{sentence}'); $s.Dispose()"
+    )
+    assert run(["powershell", "-NoProfile", "-Command", script], timeout=60.0).ok
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg is not None
+    gray = "color=c=gray:s=640x360:r=30"
+    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", gray, "-i", str(wav), "-shortest"]
+    assert run([*cmd, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", str(out)]).ok
+    wav.unlink()
+    return True
+
+
 @pytest.mark.slow
 def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_path: Path) -> None:
     folder = tmp_path / "trip" / "clips"
@@ -185,3 +210,89 @@ def test_a_match_cut_continues_the_move_at_its_on_screen_speed() -> None:
         assert director.MATCH_SPEEDS[0] <= expected <= director.MATCH_SPEEDS[1]
     gap = [b.at_s - a.at_s for (_, a), (_, b) in pairwise(matched)]
     assert all(g >= director.MATCH_EVERY_S for g in gap), "one or two a minute, not every cut"
+
+
+def test_a_voice_run_is_whole_phrases_inside_one_shot_ending_a_sentence() -> None:
+    said = [
+        (0.0, 1.2, "Nobody tells you this."),
+        (1.6, 2.4, "The first edit"),
+        (2.5, 4.0, "is never the edit."),
+        (4.6, 6.0, "You cut it,"),
+        (6.1, 9.9, "you watch it and cut it again"),
+    ]
+    whole = [(0.0, 60.0)]
+    # The first run reaching 2.5 s that ends a sentence: lead-in 0.15 s before the word
+    # (clamped at 0), through "is never the edit." at 4.0 s.
+    assert director.voice_run(said, whole) == (0.0, 4.0)
+    # A shot cut at 3.0 s splits that run: the next run must start after it and fit.
+    assert director.voice_run(said, [(0.0, 3.0), (3.0, 60.0)]) == (4.45, 5.45)
+    assert director.voice_run(said[:2], whole) is None, "under 2.5 s: nothing to say yet"
+
+
+def test_the_voice_window_starts_on_a_cut_ends_on_a_beat_and_clears_drops() -> None:
+    starts = [(t, "build" if t < 8 else "run") for t in (0.0, 2.0, 4.0, 6.0, 8.0, 10.0)]
+    grid = [i * BEAT for i in range(32)]
+    # A drop at 8.0: the window must end 0.25 s before it and start 1 s after any drop.
+    assert director.voice_window(starts, grid, [(8.0, 8.0)], 16.0, 2.6) == (0.0, 3.0)
+    # A drop at 2.0 rules out the shots at 0 and 2; then 4.0 is free (1 s after it).
+    assert director.voice_window(starts, grid, [(2.0, 2.0), (8.0, 8.0)], 16.0, 2.6) == (4.0, 7.0)
+    # A drop at 3.5 is too close before 4.0, and 6.0 would run into the drop at 8: the
+    # calm sections are full, so the first clear run shot (10.0) takes it.
+    drops = [(2.0, 2.0), (3.5, 3.5), (8.0, 8.0)]
+    assert director.voice_window(starts, grid, drops, 16.0, 2.6) == (10.0, 13.0)
+
+
+def test_a_voice_moment_is_one_real_time_shot_and_its_frames_stay_its_own() -> None:
+    clips = [_clip("talk.mp4", 0.05), _clip("b.mp4", 0.05), _clip("c.mp4", 0.05)]
+    voice = director.Voice("talk.mp4", 2.0, 3.2)
+    plan = director.plan(clips, MUSIC, voice=voice)
+    spoken = [c for c in plan.cuts if c.voice]
+    assert len(spoken) == 1 and plan.voice is not None
+    cut = spoken[0]
+    t0, t1 = plan.voice
+    assert cut.at_s == t0 and abs(cut.length_s - (t1 - t0)) < 1e-3 and t1 - t0 >= 3.2
+    assert cut.clip == "talk.mp4" and cut.src_s == 2.0 and cut.speed == ((0, 1.0, "linear"),)
+    assert not any(t0 < c.at_s < t1 for c in plan.cuts), "the voice shot is never cut"
+    assert abs(t1 / BEAT - round(t1 / BEAT)) < 1e-6, "it ends on the beat"
+    assert all(abs(d - t0) >= director.VOICE_CLEAR_S or d > t1 for d in MUSIC.drops_s)
+    # No other shot shows the frames the voice plays (2.0 .. 2.0 + its length).
+    for c in plan.cuts:
+        if c.clip == "talk.mp4" and not c.voice:
+            assert c.src_s >= 2.0 + (t1 - t0) or c.src_s + c.length_s * 3 <= 2.0, c
+
+
+@pytest.mark.slow
+def test_a_talking_clip_gets_a_voice_moment_with_the_music_ducked(
+    clip: Path, tmp_path: Path
+) -> None:
+    folder = tmp_path / "talk" / "clips"
+    folder.mkdir(parents=True)
+    shutil.copyfile(clip, folder / "a.mp4")
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg is not None
+    # 22.5 s of the click track as music: a 3 s line is a moment in it, not the whole edit.
+    music = [ffmpeg, "-v", "error", "-stream_loop", "4", "-i", str(clip), "-vn", "-c:a", "copy"]
+    assert run([*music, "-y", str(folder / "music.m4a")], timeout=60.0).ok
+    if not _spoken_clip(folder / "talk.mp4", "Cut it. Then cut it again, faster."):
+        pytest.skip("real speech comes from Windows SAPI; needs the audio tier")
+    made = api.draft(str(folder), title="Talk")
+    edit = Path(made.path).parent
+    voice = json.loads((edit / "timeline.json").read_text(encoding="utf-8"))["voice"]
+    assert voice is not None and voice["clip"] == "talk.mp4", made.notes
+    said = json.loads((edit / "captions.json").read_text(encoding="utf-8"))
+    assert said[0]["text"] == "Cut it.", said
+    a, b = round(voice["at"] * 60), round(voice["end"] * 60)
+    mid = round((a + b) / 2)
+
+    def look(page: Page) -> tuple[list[dict], str]:
+        tracks = page.evaluate("() => window.__kinetix.plan(60).audio")
+        page.evaluate("f => window.__kinetix.seekFrame(f)", mid)
+        return tracks, page.evaluate("() => document.getElementById('cap').textContent")
+
+    tracks, caption = in_page(edit, look)
+    music_track, talk = tracks
+    # Ramps of 12 frames either side; a stop before frame 0 is dropped (the voice may open).
+    duck = [[a - 12, 1], [a, 0.25], [b, 0.25], [b + 12, 1]]
+    assert music_track["gain"] == [s for s in duck if s[0] >= 0], music_track
+    assert talk["at"] == a and talk["from"] == voice["src"] and talk["length"] == b - a, talk
+    assert "cut" in caption.lower(), caption  # the words are on screen mid-moment

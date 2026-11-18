@@ -181,6 +181,22 @@ def analyze(
         return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=True)
 
     fps = info.video.fps
+    if words:
+        # Words are a layer on the plain analysis: asking for them later reuses the cached
+        # picture and audio analysis (a 20-minute clip's eyes pass alone is ~1 minute)
+        # instead of redoing everything under a different key.
+        base = json.loads(Path(analyze(src, False, height).path).read_text(encoding="utf-8"))
+        hear = info.audio is not None and ears.available()
+        transcript = ears.transcribe(Path(src), fps) if hear else None
+        base["words"] = [asdict(w) for w in transcript.words] if transcript else None
+        if transcript is not None and transcript.note:
+            base["notes"] = [
+                *base["notes"],
+                f"whisper ran on {transcript.device} ({transcript.note})",
+            ]
+        with cache.atomic_output(out) as tmp:
+            tmp.write_text(json.dumps(base, separators=(",", ":")), encoding="utf-8")
+        return _summary(base, out, time.perf_counter() - started, (start, end), cache_hit=False)
     notes: list[str] = []
     hear = info.audio is not None and ears.available()
     # The audio passes (CPU) run while the proxy builds (GPU): on a 20-minute clip this hid
@@ -188,11 +204,9 @@ def analyze(
     # count; the proxy's CFR count can differ for VFR sources, and then ears runs again.
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kinetix-ears") as pool:
         hearing = pool.submit(ears.listen, Path(src), fps, info.video.frames) if hear else None
-        reading = pool.submit(ears.transcribe, Path(src), fps) if hear and words else None
         proxy = proxy_pass.build_proxy(info, height=height)
         seen = eyes.observe(Path(proxy.thumb), fps)
         heard = hearing.result() if hearing else None
-        transcript = reading.result() if reading else None
     if heard is not None and len(heard.energy) != seen.frames:
         heard = ears.listen(Path(src), fps, seen.frames)
     if proxy.note:
@@ -201,8 +215,6 @@ def analyze(
         notes.append("no audio stream: beats/energy skipped")
     elif not ears.available():
         notes.append(f"audio tier not installed: beats/energy skipped (fix: {ears.AUDIO_FIX})")
-    if transcript is not None and transcript.note:
-        notes.append(f"whisper ran on {transcript.device} ({transcript.note})")
     full = {
         "version": ANALYZER_VERSION,
         "source": asdict(info),
@@ -217,7 +229,7 @@ def analyze(
         "flow": seen.flow,
         "luma": seen.luma,
         "audio": asdict(heard) if heard else None,
-        "words": [asdict(word) for word in transcript.words] if transcript else None,
+        "words": None,
         "notes": notes,
     }
     with cache.atomic_output(out) as tmp:
@@ -694,6 +706,42 @@ def match_cuts(folder: str, top: int = 12) -> MatchCuts:
     return MatchCuts(ingested.folder, found, len(videos), round(time.perf_counter() - started, 3))
 
 
+MIN_VOICE_WORDS = 6  # fewer is a shout or a stray word, not something said
+
+
+def _voice(
+    root: Path, videos: list[ClipSummary], music: str
+) -> tuple[director.Voice | None, list[captions_pass.Phrase], str]:
+    """The clip with the most speech (not the one carrying the music), the run of phrases a
+    draft gives a voice moment, and those phrases (clip seconds); or a note saying why not.
+    Whisper runs only on the GPU here: on the CPU (~1x real time) a draft would wait minutes
+    on every clip, so it says so instead."""
+    talking = [c for c in videos if c.name != music and media.probe(root / c.name).audio]
+    if not talking:
+        return None, [], ""
+    why = ears.whisper_off_gpu() if ears.available() else "the audio tier is not installed"
+    if why:
+        return None, [], f"no voice moment: whisper would run on the CPU ({why.split(' (fix')[0]})"
+    best: tuple[int, ClipSummary, Analysis] | None = None
+    for clip in talking:
+        heard = analyze(str(root / clip.name), words=True)
+        if best is None or heard.word_count > best[0]:
+            best = (heard.word_count, clip, heard)
+    if best is None or best[0] < MIN_VOICE_WORDS:
+        return None, [], ""
+    _, clip, heard = best
+    full = json.loads(Path(heard.path).read_text(encoding="utf-8"))
+    fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
+    said = captions_pass.phrases([ears.Word(**w) for w in full["words"]], fps)
+    shots = [(s["start"] / float(fps), s["end"] / float(fps)) for s in full["shots"]]
+    run = director.voice_run([(p.start_s, p.until_s, p.text) for p in said], shots)
+    if run is None:
+        return None, [], f"no voice moment: {clip.name} has no 2.5-7 s run of whole phrases"
+    start, length = run
+    inside = [p for p in said if start <= p.start_s and p.until_s <= start + length + 1e-6]
+    return director.Voice(clip.name, start, length), inside, ""
+
+
 def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> Draft:
     """Clips in, first-draft edit out. Ingests the folder (cached), cuts the footage to the
     music: cuts on beats, every drop a cut, a calm build, fast runs, a breath before later
@@ -721,7 +769,10 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     if page.exists():
         raise KinetixError(f"{page} already exists", fix="pass out= a new folder, or delete it")
     footage = [_footage(c) for c in videos]
-    made = director.plan(footage, music, seconds)
+    voice, voice_phrases, voice_note = _voice(root, videos, music.name)
+    if voice_note:
+        notes.append(voice_note)
+    made = director.plan(footage, music, seconds, voice)
     edit_dir = page.parent
 
     def rel(name: str) -> str:
@@ -755,7 +806,14 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
         flow_out.parent.mkdir(exist_ok=True)
         _copied(made_flow.path, str(flow_out))
         flows[clip] = (flow_out.relative_to(edit_dir).as_posix(), made_flow.ranges)
-    data = director.timeline_json(made, clips, rel(music.name), title or named, band, flows)
+    captions_file = ""
+    if made.voice is not None and voice is not None:
+        captions_file = "captions.json"
+        chosen = [asdict(p) for p in voice_phrases if p.start_s < voice.src_s + voice.length_s]
+        (edit_dir / captions_file).write_bytes(json.dumps(chosen, separators=(",", ":")).encode())
+    data = director.timeline_json(
+        made, clips, rel(music.name), title or named, band, flows, captions_file
+    )
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.
     (edit_dir / DATA_FILE).write_bytes(data.encode("utf-8"))

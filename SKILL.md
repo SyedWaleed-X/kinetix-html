@@ -69,7 +69,10 @@ exists before `K.edit`, so it can size the edit).
    drops that hang in slow motion on each cut (warped along optical flow, `flow/`) and
    accelerate out, a ramp into each drop, breath before them, impacts on drops with motion
    blur on the punch, whips only where the footage really moves (its own flow direction),
-   a match cut where one clip's move continues in another (`match` in timeline.json, at
+   a voice moment when a clip talks (its own line, 2.5-7 s of whole phrases, real time,
+   music ducked to 0.25, word-timed captions from `captions.json`; `voice` in timeline.json;
+   whisper on the GPU only, else a note says why not), a match cut where one clip's move
+   continues in another (`match` in timeline.json, at
    most one per 20 s), mono-to-colour at the big drop, a GSAP title. It lints 100.
    Export it (~10 s from clips to MP4), look, then rewrite what is generic: the idea, the
    title, the footage choices, the look. A draft is a floor.
@@ -117,7 +120,10 @@ exists before `K.edit`, so it can size the edit).
 </script>
 ```
 - `k.video(src)`, `k.html(selectorOrElement)`, `k.canvas(anyCanvas)` (three.js, 2D, Pixi),
-  `k.shader(glsl)`, `k.audio(src, {at, gain})`, `k.scene(name, start, end, fn)`.
+  `k.shader(glsl)`, `k.audio(src, {at, gain, from, length})` (at: edit frame; from: seconds
+  into the file; length: edit frames; gain: a number or `[[editFrame, gain], ...]` joined
+  linearly: duck music under a voice, fade out; the export mixes the same curve),
+  `k.scene(name, start, end, fn)`.
 - In a scene: `s.frame` (scene-local), `s.globalFrame`, `s.t` (seconds), `s.progress` 0..1,
   `s.duration`, `s.width`, `s.height`, `s.planning`.
   - `s.draw(resource, opts)` — opts: `x, y` (centre, px), `w, h`, `scale` (number or [x,y]),
