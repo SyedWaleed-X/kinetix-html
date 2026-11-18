@@ -39,9 +39,16 @@
   - Hard kills leave no orphans here (Chrome/Node/ffmpeg all exit with the parent).
 
 - **Exact Next 1–3 Steps:** (PLAN.md Phase A, in order)
-  1. A4 Recipes 3: flow-interpolated slow motion below 0.4x (DIS flow cached per range,
-     warp-blend in GLSL; compare to plain blending by eye and a ghosting metric);
-     automatic camera-move motion blur (`motionBlur: amount`); match cuts on flow.
+  1. A4 Recipes 3, flow slow motion first. Started (read only, no code yet):
+     - Today: runtime `between()` (kinetix.js ~652) turns a fractional source frame into
+       `srcNext` + `srcMix`; HEAD's `tex()` mixes them (plain blend = ghosting).
+     - Spike first, known truth: 60 fps source (bench/media/4k/uhd60.mp4 scaled to 1080),
+       keep every other frame, synthesise the dropped one by blend vs DIS-flow warp
+       (cv2 remap), score PSNR/SSIM vs the real frame; pick flow res/preset by cost.
+     - Likely design: a cached `flow` pass per range (like roto/depth) storing dx|dy side
+       by side in ONE gray all-intra MP4 (luma only, no 4:2:0 chroma loss; reuse
+       proxy.gray_video_command), read via k.video; the warp in GLSL where `tex()` mixes
+       (or a `kx_flowmix` + draw option). Then auto motion blur, then match cuts.
   2. A5 Director 4: captions when a clip's own speech is the audio (ducked music), more
      than one look (palette from footage), match cuts; drafts still lint 100.
   3. A8 suite < 120 s; then Phase B (Studio) per PLAN.
