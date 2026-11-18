@@ -328,14 +328,40 @@
       in vec2 uv; in vec2 screen;
       uniform sampler2D src; uniform bool srcFlip; uniform vec2 srcScale;
       uniform sampler2D srcNext; uniform float srcMix; // fractional source frame: the next one
+      // The flow pass's frame for this pair (kinetix flow): four quadrants, F01.x F01.y over
+      // F10.x F10.y, sqrt-companded codes 0..254 around 127, |flow| <= 256 quadrant px.
+      // srcFlowPx = one quadrant's size in px; x = 0 means no flow (plain blend).
+      uniform sampler2D srcFlow; uniform vec2 srcFlowPx;
       uniform float frame; uniform float time; uniform float opacity; uniform vec2 resolution;
       out vec4 outColor;
+      vec2 srcFlowAt(vec2 q, float row) { // flow at q in source uv units; row 0 = F01, 0.5 = F10
+        vec2 edge = 0.25 / srcFlowPx; // half a texel of the whole flow frame: no quadrant bleed
+        vec2 p = clamp(q * 0.5, edge, 0.5 - edge) + vec2(0.0, row);
+        vec2 v = vec2(texture(srcFlow, p).r, texture(srcFlow, p + vec2(0.5, 0.0)).r) * (255.0 / 127.0) - 1.0;
+        return sign(v) * v * v * (256.0 / srcFlowPx);
+      }
       vec4 tex(vec2 p) {
         vec2 q = 0.5 + (p - 0.5) * srcScale;
         if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) return vec4(0.0);
         if (srcFlip) q.y = 1.0 - q.y;
+        // Uniform branches: free when the draw is on a whole frame (srcMix = 0).
+        if (srcMix > 0.0 && srcFlowPx.x > 0.0) {
+          // Warp both neighbours to time t with both flows read at the target pixel (Super
+          // SloMo's linear approximation; a fragment shader cannot splat forward). Measured on
+          // real 50 fps footage vs plain blending: +2.8 to +5.6 dB (bench/flow_spike.py).
+          float t = srcMix;
+          vec2 f01 = srcFlowAt(q, 0.0), f10 = srcFlowAt(q, 0.5);
+          vec2 t0 = -(1.0 - t) * t * f01 + t * t * f10;
+          vec2 t1 = (1.0 - t) * (1.0 - t) * f01 - t * (1.0 - t) * f10;
+          vec4 warped = mix(texture(src, q + t0), texture(srcNext, q + t1), t);
+          // Where forward and backward flow disagree (occlusion, water, flashes) the warp is
+          // a guess: fade to the blend. Tolerance 2 px + half the motion, in quadrant px: the
+          // best setting tried: +0.1 to +0.25 dB on park_joy and ducks, -0.03 on old_town_cross.
+          vec2 e0 = (f01 + srcFlowAt(q + f01, 0.5)) * srcFlowPx, e1 = (f10 + srcFlowAt(q + f10, 0.0)) * srcFlowPx;
+          float err = max(length(e0) / (1.0 + 0.5 * length(f01 * srcFlowPx)), length(e1) / (1.0 + 0.5 * length(f10 * srcFlowPx)));
+          return mix(mix(texture(src, q), texture(srcNext, q), t), warped, clamp(1.0 - err / 2.0, 0.0, 1.0));
+        }
         vec4 c = texture(src, q);
-        // A uniform branch: free when the draw is on a whole frame (srcMix = 0).
         return srcMix > 0.0 ? mix(c, texture(srcNext, q), srcMix) : c;
       }
       // tex() with coordinates held inside the picture. Use it for anything that samples
@@ -352,14 +378,31 @@
       }`;
     const TAIL = `
       void main() { outColor = pixel(uv) * opacity; }`;
+    // Motion blur (draw option motionBlur): the quad covers where the layer is AND where it
+    // was during the shutter; each pixel averages the author's own pixel() at the layer
+    // positions that passed over it. kxNow / kxPrev map the covering quad's uv to the layer's
+    // uv now and at the shutter's open (frame f - shutter); pixels off the layer add nothing.
+    const BLUR_TAIL = `
+      uniform mat3 kxNow; uniform mat3 kxPrev; uniform int kxTaps;
+      void main() {
+        vec2 a = (kxNow * vec3(uv, 1.0)).xy, b = (kxPrev * vec3(uv, 1.0)).xy;
+        vec4 sum = vec4(0.0);
+        for (int i = 0; i < 64; i++) {
+          if (i >= kxTaps) break;
+          vec2 p = mix(a, b, (float(i) + 0.5) / float(kxTaps));
+          if (all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0)))) sum += pixel(p);
+        }
+        outColor = sum / float(kxTaps) * opacity;
+      }`;
     const PASS_THROUGH = 'vec4 pixel(vec2 uv) { return tex(uv); }';
 
-    const programs = new Map(); // shader source -> { program, locations }
-    function programFor(source) {
-      let entry = programs.get(source);
+    const programs = new Map(); // tail + shader source -> { program, locations }
+    function programFor(source, tail = TAIL) {
+      const id = (tail === TAIL ? '' : 'blur:') + source;
+      let entry = programs.get(id);
       if (entry) return entry;
       const program = gl.createProgram();
-      for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, HEAD + source + TAIL]]) {
+      for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, HEAD + source + tail]]) {
         const shader = gl.createShader(type);
         gl.shaderSource(shader, text); gl.compileShader(shader);
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -371,7 +414,7 @@
       gl.linkProgram(program);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
       entry = { program, locations: new Map() };
-      programs.set(source, entry);
+      programs.set(id, entry);
       return entry;
     }
     const locate = (entry, name) => {
@@ -661,12 +704,40 @@
       if (mix <= 0 || mix >= 1 || k >= last) return { sourceFrame: Math.min(Math.round(at), last), next: null, mix: 0 };
       return { sourceFrame: k, next: { name: 'srcNext', resource, sourceFrame: k + 1, key: undefined }, mix };
     }
+    // { flow: [flowVideo, start] } -> the flow frame for the pair being mixed, or undefined
+    // (a whole frame, or outside the flow's range: those draws blend as before). start = the
+    // clip frame of the flow video's frame 0 (the flow capability's `start`).
+    function flowFor(value, o) {
+      const [resource, start] = Array.isArray(value) ? value : [];
+      if (!resource || resource.kind !== 'video' || !Number.isInteger(start)) {
+        throw new Error('flow: expected [k.video(flowFile), start] (start = the flow result\'s start frame)');
+      }
+      const j = o.sourceFrame - start;
+      if (!o.next || j < 0 || j >= resource.frames) return undefined;
+      return { name: 'srcFlow', resource, sourceFrame: j, key: undefined };
+    }
+    // Draws with motionBlur need the same draw's pose one frame earlier. The edit is code, so
+    // the only source of truth is running it: frame f - 1 is recorded (as planning: no rAF
+    // ticks, which only ever run forward), then frame f again so GSAP, CSS and the DOM end
+    // on f. Only frames that use motionBlur pay; a record costs ~0.03 ms.
     function record(f, planning = false) {
+      let commands = recordOnce(f, planning);
+      if (f === 0 || !commands.some((c) => c.motionBlur)) return commands;
+      const before = new Map(recordOnce(f - 1, true).filter((c) => c.op === 'draw').map((c) => [c.slot, c]));
+      commands = recordOnce(f, planning);
+      for (const c of commands) {
+        const p = c.motionBlur && before.get(c.slot);
+        if (p && p.resource === c.resource) c.prev = { x: p.x, y: p.y, w: p.w, h: p.h, scale: p.scale, rotation: p.rotation };
+      }
+      return commands;
+    }
+    function recordOnce(f, planning) {
       setClock(f, RATE, planning);
       const commands = [];
       for (const sc of scenes) {
         if (f < sc.start || f >= sc.end) continue;
         const local = f - sc.start;
+        let drawn = 0; // a draw's slot (scene + order) finds the same draw in another frame
         const s = {
           frame: local, globalFrame: f, t: local / RATE, duration: sc.end - sc.start,
           progress: local / Math.max(sc.end - sc.start - 1, 1), width: WIDTH, height: HEIGHT,
@@ -677,13 +748,18 @@
           clear(r = 0, g = 0, b = 0) { commands.push({ op: 'clear', color: [r, g, b] }); },
           // Draw a resource. opts: x, y (centre, px), w, h, scale, rotation (deg), opacity,
           // fit ('cover'|'contain'|'stretch'), blend, shader, uniforms, frame (video source
-          // frame), start (video source offset), key (canvas change key).
+          // frame), start (video source offset), key (canvas change key), flow ([flowVideo,
+          // start]: slow motion warps instead of blending), motionBlur (true = a 180 degree
+          // shutter, or the fraction of a frame the shutter is open: blur from the layer's
+          // own move since the previous frame).
           draw(resource, opts = {}) {
-            const o = { op: 'draw', resource, ...opts, local, extra: extras(opts.textures, local) };
+            const slot = `${sc.name}#${drawn++}`;
+            const o = { op: 'draw', resource, ...opts, slot, local, extra: extras(opts.textures, local) };
             if (resource.kind === 'video') {
               const exact = opts.time !== undefined ? resource.frameOf(opts.time)
                 : opts.frame ?? resource.frameAt(local, opts.start || 0);
               Object.assign(o, between(resource, exact));
+              if (opts.flow) o.flow = flowFor(opts.flow, o);
             }
             commands.push(o);
           },
@@ -739,7 +815,8 @@
             : `c${r.id}:${key !== undefined ? num(key) : `opaque.${fingerprint}.${f}`}`);
         const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
         if (c.op !== 'draw') { parts.push(`${c.op}|${sh}|${un}|${c.local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
-        const mixed = c.next ? `~${c.mix}` : '';
+        const mixed = (c.next ? `~${c.mix}` : '') + (c.flow ? `~${what(c.flow.resource, c.flow.sourceFrame)}` : '')
+          + (c.prev ? `~mb${shutterOf(c)}:${['x', 'y', 'w', 'h', 'scale', 'rotation'].map((k) => num(c.prev[k], k)).join(',')}` : '');
         parts.push(`D|${what(c.resource, c.sourceFrame, c.key)}${mixed}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
           + `${num(c.h, 'h')}|${num(c.scale, 1)}|${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|`
           + `${c.blend || ''}|${sh}|${un}|${c.local}|${ex}`);
@@ -776,6 +853,7 @@
       for (const c of commands) {
         if (c.op === 'draw') uses.push(c);
         if (c.next) uses.push(c.next);
+        if (c.flow) uses.push(c.flow);
         for (const e of c.extra || []) uses.push(e);
       }
       for (const u of uses) {
@@ -842,8 +920,46 @@
       return [sx / s, sy / s];
     }
 
-    function run(entry, c, f, matrix, texture, flip, scaleUv) {
+    // ---- motion blur geometry (3x3, column-major like toClip) ------------------------------
+    const mul3 = (a, b) => Array.from({ length: 9 }, (_, i) => {
+      const col = Math.floor(i / 3), row = i % 3;
+      return a[row] * b[col * 3] + a[3 + row] * b[col * 3 + 1] + a[6 + row] * b[col * 3 + 2];
+    });
+    function inv3(m) { // adjugate / determinant, read and written column-major
+      const [a, b, c, d, e, f, g, h, k] = m; // rows of the matrix: (a d g), (b e h), (c f k)
+      const adj = [e * k - h * f, c * h - b * k, b * f - c * e,
+        g * f - d * k, a * k - c * g, c * d - a * f,
+        d * h - g * e, b * g - a * h, a * e - b * d];
+      const det = a * adj[0] + d * adj[1] + g * adj[2];
+      return adj.map((v) => v / det);
+    }
+    const UV_TO_CORNER = [2, 0, 0, 0, 2, 0, -1, -1, 1];
+    const CORNER_TO_UV = [0.5, 0, 0, 0, 0.5, 0, 0.5, 0.5, 1];
+    const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+    const apply3 = (m, [x, y]) => [m[0] * x + m[3] * y + m[6], m[1] * x + m[4] * y + m[7]];
+    const shutterOf = (c) => (c.motionBlur === true ? 0.5 : Math.min(Math.max(Number(c.motionBlur) || 0, 0), 1));
+    // Now and previous layer->clip matrices -> the quad covering both and the uv maps, or
+    // null when the move is under ~1.5 px (no visible blur: draw as usual, no extra cost).
+    function blurOf(now, prev, shutter) {
+      const open = now.map((v, i) => v + (prev[i] - v) * shutter); // the pose at the shutter's open
+      const a = CORNERS.map((p) => apply3(now, p)), b = CORNERS.map((p) => apply3(open, p));
+      const px = Math.max(...a.map(([x, y], i) => Math.hypot((x - b[i][0]) * WIDTH / 2, (y - b[i][1]) * HEIGHT / 2)));
+      if (!(px >= 1.5)) return null;
+      const xs = [...a, ...b].map((p) => p[0]), ys = [...a, ...b].map((p) => p[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      // Corner (-1,-1) is the quad's top-left, which is the larger clip y.
+      const box = [(x1 - x0) / 2, 0, 0, 0, -(y1 - y0) / 2, 0, (x0 + x1) / 2, (y0 + y1) / 2, 1];
+      const toLayer = (m) => mul3(CORNER_TO_UV, mul3(inv3(m), mul3(box, UV_TO_CORNER)));
+      return { box, now: toLayer(now), prev: toLayer(open), taps: Math.min(64, Math.ceil(px / 1.5)) };
+    }
+
+    function run(entry, c, f, matrix, texture, flip, scaleUv, blur) {
       gl.useProgram(entry.program);
+      if (blur) {
+        gl.uniformMatrix3fv(locate(entry, 'kxNow'), false, blur.now);
+        gl.uniformMatrix3fv(locate(entry, 'kxPrev'), false, blur.prev);
+        gl.uniform1i(locate(entry, 'kxTaps'), blur.taps);
+      }
       gl.uniformMatrix3fv(locate(entry, 'toClip'), false, matrix);
       gl.uniform1f(locate(entry, 'frame'), c.local);
       gl.uniform1f(locate(entry, 'time'), c.local / RATE);
@@ -869,6 +985,16 @@
         gl.activeTexture(gl.TEXTURE0 + unit);
         gl.bindTexture(gl.TEXTURE_2D, c.next.texture);
         gl.uniform1i(locate(entry, 'srcNext'), unit);
+      }
+      const flowPxAt = locate(entry, 'srcFlowPx');
+      if (flowPxAt !== null) {
+        const size = c.flow ? c.flow.resource.naturalSize : [0, 0];
+        gl.uniform2f(flowPxAt, size[0] / 2, size[1] / 2);
+      }
+      if (c.flow) {
+        gl.activeTexture(gl.TEXTURE0 + unit + 1);
+        gl.bindTexture(gl.TEXTURE_2D, c.flow.texture);
+        gl.uniform1i(locate(entry, 'srcFlow'), unit + 1);
       }
       gl.activeTexture(gl.TEXTURE0);
       setUniforms(entry, c.uniforms);
@@ -897,11 +1023,17 @@
         } else {
           const natural = c.resource.naturalSize;
           const full = c.resource.kind !== 'html';
-          const w = c.w ?? (full ? WIDTH : natural[0]), h = c.h ?? (full ? HEIGHT : natural[1]);
-          const matrix = toClip(c.x ?? WIDTH / 2, c.y ?? HEIGHT / 2, w, h, c.scale ?? 1, c.rotation ?? 0);
+          const pose = (p) => {
+            const w = p.w ?? (full ? WIDTH : natural[0]), h = p.h ?? (full ? HEIGHT : natural[1]);
+            return [toClip(p.x ?? WIDTH / 2, p.y ?? HEIGHT / 2, w, h, p.scale ?? 1, p.rotation ?? 0), w, h];
+          };
+          const [matrix, w, h] = pose(c);
           c.box = [w, h];
           const scaleUv = c.resource.kind === 'html' ? [1, 1] : fitScale(c.fit, [w, h], natural);
-          run(programFor(c.shader ? c.shader.source : PASS_THROUGH), c, f, matrix, c.texture, false, scaleUv);
+          const source = c.shader ? c.shader.source : PASS_THROUGH;
+          const blur = c.prev && blurOf(matrix, pose(c.prev)[0], shutterOf(c));
+          if (blur) run(programFor(source, BLUR_TAIL), c, f, blur.box, c.texture, false, scaleUv, blur);
+          else run(programFor(source), c, f, matrix, c.texture, false, scaleUv);
         }
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

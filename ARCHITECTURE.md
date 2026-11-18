@@ -26,7 +26,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, draft, new_edit, render_frame(s), export, lint_edit, review, patch, undo, variants, captions, faces |
+| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, flow, draft, new_edit, render_frame(s), export, lint_edit, review, patch, undo, variants, captions, faces |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
@@ -39,6 +39,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `review` | pure: which moments to look at (findings, drops, cuts, type), changed segment ranges, the edit map image |
 | `timeline` | edit data: RFC 6902 ops over JSON pointers (type-kept replaces), content-addressed history, undo/redo |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
+| `flow` | DIS optical flow per frame pair (fwd + bwd, half size, sqrt-companded 8 bit, four quadrants) into a gray MP4; the runtime's `tex()` warps fractional frames with it |
 | `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips; writes the draft edit.html |
 | `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |
 | `taste` | pure lint rules: rhythm over the export's cuts/beats/drops/motion (only when the audio has a pulse), code habits over edit.html, WCAG flash counting over per-frame luma, type-contrast stretches, capped score |
@@ -135,6 +136,7 @@ proxy/<key>.h264 .idx.json .m4a .thumb.mp4 .json    proxy, offsets + keyframes, 
 analysis/<key>.json               cuts, motion, shots + flow, impacts, beats, energy, drops, words
 mattes/<key>.mp4 .json            rotoscope alpha (frame k = clip frame start + k)
 depth/<key>.mp4 .json             depth, white = near, per shot
+flow/<key>.mp4 .json              flow quadrants F01.x F01.y / F10.x F10.y, frame j = pair (start+j, start+j+1)
 sheets/<key>.png                  contact sheets / frame grids / review maps
 segment-eyes/<segment>-v2.npz     an export segment's picture stats (motion, flow, luma, edge thumbs)
 tiles/<segment>-<offset>-<w>-v2.png   review tiles decoded from a segment

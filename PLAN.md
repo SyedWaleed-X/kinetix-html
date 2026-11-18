@@ -74,10 +74,11 @@ of ~20-40 s each, final export running while the agent writes its summary).
 - [x] **A3 Smaller scrub proxies** (ADR-044): GOP-8 proxies with a keyframe index instead
       of all-intra. 20-min clip: 11.2 -> 1.86 GB (720p + 1080p), >= 46.9 dB PSNR; random
       seeks 24 -> 14 ms, ingest 68.6 s, 20-min export 234 s; scrub == export still exact.
-- [ ] **A4 Recipes 3**: flow-interpolated slow motion below 0.4x (DIS flow, cached per
-      range, warp-blend in GLSL; compare to plain blending by eye and by a ghosting
-      metric); automatic camera-move motion blur from a layer's own frame-to-frame
-      transform (`motionBlur: amount`); match cuts on flow direction.
+- [ ] **A4 Recipes 3** (in progress). Done: flow slow motion (ADR-047: `flow` pass, DIS
+      medium half-size, sqrt-companded quadrants; `tex()` warps with a consistency fade;
+      +2.8 to +5.7 dB over blending on real 50 fps footage) and `motionBlur` (ADR-048: the
+      layer's own move, any shader, 0.8 levels from the exact answer, ~6 % worst-case cost).
+      Left: match cuts on flow direction.
 - [ ] **A5 Director 4**: captions when a clip's own speech is the audio (ducked music),
       more than one look (palette from footage), match cuts; drafts still lint 100.
 - [x] **A6 Whisper on GPU** (ADR-045): pinned CUDA 12 cuBLAS runtime (2 DLLs from the

@@ -46,6 +46,7 @@ exists before `K.edit`, so it can size the edit).
 | Start an edit | `kinetix new-edit <folder>` | `new_edit` |
 | Cut a subject out (alpha matte) | `kinetix rotoscope <clip> "x,y;x,y" --start a --end b --out m.mp4` | `rotoscope` |
 | Depth video (white = near) | `kinetix depth <clip> --start a --end b --out d.mp4` | `depth` |
+| Flow for slow motion (warp, not blend) | `kinetix flow <clip> --start a --end b --out f.mp4` | `flow` |
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
 | Look at YOUR frames (no export) | `kinetix render-frames <folder> "0-300:30"` | `render_frames` |
 | **Judge + look in one call** | `kinetix review <folder> [--start a --end b]` | `review` |
@@ -118,7 +119,12 @@ exists before `K.edit`, so it can size the edit).
   - `s.draw(resource, opts)` — opts: `x, y` (centre, px), `w, h`, `scale` (number or [x,y]),
     `rotation` (deg), `opacity`, `fit` (`cover`|`contain`|`stretch`), `blend` (`normal`|`add`|
     `screen`|`multiply`), `shader`, `uniforms`; video: `frame` (exact source frame) or `start`
-    (source offset); canvas: `key` (see below).
+    (source offset), `flow` (`[flowVideo, start]`: slow motion warps, see Time); canvas: `key`
+    (see below). `motionBlur` (`true` = 180 degree shutter, or 0..1 of a frame): blur from the
+    layer's OWN move since the last frame (x, y, scale, rotation), any shader included; free
+    when the layer is still. Use it on every fast camera move, whip, punch-in and flying
+    title: sharp fast motion strobes. Not for motion INSIDE footage (that blur is in the
+    footage already).
   - `s.fill(shader, uniforms, opts)` — procedural full-frame layer (no source).
   - `s.post(shader, uniforms)` — full-frame pass; `tex(uv)` reads everything drawn so far.
   - `s.clear(r, g, b)`. Draw order = z-order. Several scenes may overlap (layers/transitions).
@@ -156,6 +162,13 @@ exists before `K.edit`, so it can size the edit).
   Use it for retimed shots only: a 30 fps clip at 1x in a 60 fps edit lands between frames
   every other frame, which blends into ghosting (and a source cut into a 1-frame dissolve);
   at real time draw with `start`/`frame` (whole frames, repeated).
+  **Slow motion below ~0.5x: run `flow` on the source range once** (~20 frames/s, cached)
+  and pass it to the draw: `s.draw(clip, { frame: x, flow: [fl, START] })` with
+  `const fl = k.video('clip.flow.mp4')` and START = the result's `start`. In-betweens are
+  then WARPED along the motion instead of cross-faded: measured on real 50 fps footage,
+  +2.8 to +5.7 dB over blending and no double edges; where the flow is unsure (splashing
+  water, occlusion) it fades to the blend by itself. Whole frames and frames outside the
+  flow's range draw exactly as before; any shader that reads `tex()` gets the warp free.
   `const t = k.ramp([[frame, speed, ease?], ...])` is a speed curve (1 = real time, 0.25 =
   4x slow, 3 = fast; ease = how the speed arrives) integrated once: `t(f)` = source seconds
   by edit frame f, O(1). `s.draw(clip, { time: from + t(s.frame) })`.

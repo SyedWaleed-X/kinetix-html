@@ -40,7 +40,8 @@ INSTRUCTIONS = (
     "(`K.beat`) and transitions (`kx_whip`, `kx_zoomthrough`, `kx_lumawipe`) are recipes "
     "in SKILL.md; `captions` turns speech into phrases for `K.caption`; `faces` says where "
     "faces are so type stays off them. `rotoscope` and "
-    "`depth` are cached AI passes for type behind a subject, focus pulls and depth fog. "
+    "`depth` are cached AI passes for type behind a subject, focus pulls and depth fog; "
+    "`flow` makes slow motion warp frames instead of ghosting (pass it as the draw's `flow`). "
     "Everything is cached by content hash."
 )
 

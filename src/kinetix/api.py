@@ -41,6 +41,7 @@ from kinetix import (
 from kinetix import captions as captions_pass
 from kinetix import export as export_pass
 from kinetix import faces as faces_pass
+from kinetix import flow as flow_pass
 from kinetix import proxy as proxy_pass
 from kinetix import (
     review as review_pass,
@@ -49,6 +50,7 @@ from kinetix.depth import Depth
 from kinetix.errors import KinetixError
 from kinetix.export import Export
 from kinetix.eyes import Shot
+from kinetix.flow import Flow
 from kinetix.media import FFMPEG_FIX, MediaInfo, VideoStream
 from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
@@ -588,6 +590,23 @@ def depth_pass(src: str, start: int = 0, end: int = 0, out: str = "") -> Depth:
     analysis = analyze(src)
     cuts = [shot.start for shot in analysis.shots[1:]]
     result = depth.depth(Path(src), start, end, cuts)
+    return replace(result, path=_copied(result.path, out)) if out else result
+
+
+def flow(src: str, start: int = 0, end: int = 0, out: str = "") -> Flow:
+    """Optical flow for a range of a clip, so slow motion WARPS frames into the in-betweens
+    instead of cross-fading them (a cross-fade is a double exposure: two ghosts of anything
+    moving). Use it for any slow motion below ~0.5x or a ramp that dwells there. start/end
+    are clip frames (end 0 = to the end); cover the source frames the slow part reads.
+    ~20 frames/s at 720p (CPU), cached; pairs across a shot cut fall back to a blend.
+    out: also copy it there (e.g. next to edit.html).
+    In the edit: `const fl = k.video('clip.flow.mp4')`, then on the clip's draw
+    `s.draw(clip, { frame: x, flow: [fl, START] })` with START = this result's `start`;
+    fractional `frame`s inside the range are warped, everything else draws as before.
+    """
+    analysis = analyze(src)
+    cuts = [shot.start for shot in analysis.shots[1:]]
+    result = flow_pass.flow(Path(src), start, end, cuts)
     return replace(result, path=_copied(result.path, out)) if out else result
 
 
