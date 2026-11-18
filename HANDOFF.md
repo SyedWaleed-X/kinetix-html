@@ -9,8 +9,7 @@
   `bench/media/truth50/{park_joy,ducks_take_off,old_town_cross}.mp4` (gitignored).
   `bench/media/slowmo/` (25 fps park_joy + 3-scene flow/blend/truth edit) and
   `bench/media/mblur*/` (blur dogfood + worst-case cost edits), `bench/media/matchdog/`
-  (7 real clips + an edit playing the top match cuts). An MCP HTTP server may be
-  running on :8765 from this session (restart after code changes).
+  (7 real clips + an edit playing the top match cuts). No MCP server left running.
 
 - **Last Verified Command & Result:**
   - Gate: ruff + format + ty clean; pytest **207 passed, 123 s** wall.
