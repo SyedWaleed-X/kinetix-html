@@ -1,55 +1,49 @@
-# HANDOFF (Last Updated: 2026-11-18 19:10)
+# HANDOFF (Last Updated: 2026-11-18 23:40)
 
-- **Phase / Milestone:** PLAN Phase A. Done: A1, A2, A3, A6, A7, **A4** (flow slow motion
-  ADR-047, `motionBlur` ADR-048, `match_cuts` ADR-049). Left: A5 director 4, A8 suite.
+- **Phase / Milestone:** PLAN Phase A. Done: A1, A2, A3, A4 (ADR-047/048/049), A6, A7.
+  **A5 in progress**: part 1 landed (ADR-050: drafts use flow, motion blur, match cuts;
+  two planner bugs fixed). Left in A5: captions over a clip's own speech, palette looks.
 - **Active Goal:** the speed-of-light loop (PLAN): a 5-min edit in ~3-5 min of agent time.
 
-- **Environment Status:** doctor OK. Real 50 fps truth footage (Xiph derf, first 200
-  frames of the 720p50 420 y4m, fetched by byte range and re-encoded crf 8):
-  `bench/media/truth50/{park_joy,ducks_take_off,old_town_cross}.mp4` (gitignored).
-  `bench/media/slowmo/` (25 fps park_joy + 3-scene flow/blend/truth edit) and
-  `bench/media/mblur*/` (blur dogfood + worst-case cost edits), `bench/media/matchdog/`
-  (7 real clips + an edit playing the top match cuts). No MCP server left running.
+- **Environment Status:** doctor OK. Truth footage `bench/media/truth50/` (Xiph 720p50,
+  first 200 frames). Dogfood folders: `bench/media/matchdog/clips` (7 real clips, 10 s
+  music = wolf), `bench/media/match60/clips` (same + 60 s music cut from long20 at 120 s),
+  `bench/media/slowmo`, `bench/media/mblur*`. Scratch drafts live in `$TEMP/dr` (r5src =
+  review5's out.mp4 as a one-clip folder). No MCP server left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest **207 passed, 123 s** wall.
-  - `bench/flow_spike.py <clip> 81 2,4 {presets|storage|consistency}`: blend -> flow (0.5x)
-    park_joy 19.0 -> 24.6 dB, ducks 30.7 -> 30.4 (consistency fade), old_town 30.9 -> 33.7.
-  - `bench/flow_roundtrip.py`: storage chain costs 0.17 dB. MCP `flow` 100 pairs 5.9 s.
-  - `bench/flow_dogfood_score.py bench/media/slowmo/out.mp4 160`: in-betweens 25.2 dB /
-    SSIM 0.83 (flow) vs 19.5 / 0.57 (blend), through a real export.
-  - Blur worst case 1080p60 ~50 taps/pixel: 192 vs 204 fps export.
-  - MCP `match_cuts` on `bench/media/matchdog/clips`: 5.6 s, 2 KB; top: ducks -> park_joy
-    0.985, wolf -> park_joy 0.90 (looked at: the drift carries through the cut).
+  - Gate: ruff + format + ty clean; pytest **210 passed, 128 s** wall (budget 150).
+  - 5-min one-clip draft: 142 s -> **40 s cold flow / 3.2 s warm** (plan was 112 s of it:
+    O(n^2) overlap in `_pick`; flow per span -> one per clip, FAST, gray from ffmpeg).
+  - Montage draft: 6.7 s cold, 1.3 s warm, lint 100; export 179-186 fps (238-241 without
+    flow + blur, cache-busted repeats).
+  - match60 draft: one match cut (bunny -> park_joy 0.82x), lint 89 from a PRE-EXISTING
+    drop-detector instability (below).
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/flow.py` (new) — DIS flow pass, quadrant encoding
-  - `src/kinetix/runtime/kinetix.js` — flow warp in tex(); motionBlur
-  - `src/kinetix/api.py`, `capabilities.py`, `mcp_server.py` — `flow`, `match_cuts`
-  - `src/kinetix/director.py` — `moments`, `match_cuts` (pure ranking)
-  - `tests/test_match.py` (new) — synthetic + rendered-pan known answers
-  - `tests/test_flow.py`, `tests/test_motion_blur.py` (new) — known-answer tests
-  - `bench/flow_spike.py`, `flow_roundtrip.py`, `flow_dogfood_score.py` (new) — measurements
-  - SKILL, ARCHITECTURE, AGENTS (budget row), DECISIONS ADR-047/048/049, PLAN
+  - `src/kinetix/flow.py` — ranges, pieces, threads, FAST option
+  - `src/kinetix/proxy.py` — `half_gray`: ffmpeg-side luma + resize
+  - `src/kinetix/director.py` — slow_spans, match cuts, grid + overlap fixes
+  - `src/kinetix/api.py` — draft writes flows per clip
+  - `src/kinetix/runtime/kinetix.js` — `flow: [video, ranges]` lookup
+  - `tests/test_director.py` — spans, grid, match known answers
+  - SKILL, DECISIONS ADR-050, PLAN, mcp_server INSTRUCTIONS
 - **Locked Invariants / Gotchas Discovered:**
-  - Every `k.video` (flow, depth) is re-proxied lossy (NVENC GOP 8): measure precision
-    through that chain, never assume the stored file is what the shader reads.
-  - Flow is NOT always better than blending: small chaotic motion (water) lost 0.4 dB
-    until the forward/backward consistency fade. Tolerance must scale with |F|.
-  - `eyes.gray_frames` downsamples: use cv2.imread for pixel-distance tests.
-  - The page sink only writes into an EXISTING cache sub-folder: `cache.folder()` first.
-  - Test PNGs from `savePng` are full range (black 0), not limited range.
-  - motionBlur re-records f-1 (planning) then f: scene code must stay a function of frame.
-  - Flow samples are frame-widths per FRAME: convert to per second before comparing clips.
-  - `bench/media/pan/pan_right.mp4` is a locked-off shot, not a pan (despite the name).
+  - Per-call overhead dominates many small passes: batch into one video per clip.
+  - OpenCV DIS already uses all cores; Python threads add ~2x at most (MEDIUM 35-46 pairs/s
+    on 720p proxies, FAST 114-210). Decode via ffmpeg gray at half size, -threads 1.
+  - Match cuts inside one clip are usually the same scene (jump cuts): drafts forbid them.
+  - Drop detection at the MAX_DROPS = 16 cap is unstable between source music and the
+    export's audio: lint then flags a "dead drop" + an off-grid drop cut. Pre-existing.
+  - Float sums of speeds: epsilon before ceil/floor when mapping seconds to frames.
+  - `rm -rf "$VAR"` is blocked by a safety check: write `"${VAR:?}"`.
 
-- **Exact Next 1–3 Steps:** (PLAN.md Phase A, in order)
-  1. A5 Director 4 (`director.py`, `api.draft`): run `flow` on the draft's slow sections
-     (speed < 0.5) and pass it in timeline.json; `motionBlur` on whips/punch-ins; one or
-     two `match_cuts` per minute placed on beats; captions when a clip's own speech is the
-     audio (ducked music); more than one look (palette from footage). Drafts still lint 100
-     (tests/test_director.py); measure draft time (flow adds ~5 s per slow range, cached).
-  2. A8 suite health: now 123 s (budget 150 s, target < 120 s).
-  3. Then Phase B (Studio) per PLAN.
+- **Exact Next 1–3 Steps:**
+  1. Drop detector stability (ears.find_drops at the 16 cap; relative threshold or a
+     margin), ANALYZER_VERSION bump, then `bench/media/match60` draft must lint 100.
+  2. A5 rest: captions when a clip's own speech is the audio (runtime/export audio needs
+     source in-points, lengths, gain envelopes for ducking; `captions` + `K.caption`
+     exist); more than one look (palette from footage into timeline.json `look`).
+  3. A8 suite < 120 s (now 128 s; the draft test pays a flow pass).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-047..049 | `SKILL.md` Time, draw opts, match cuts | `PLAN.md`
+- **Read On Demand:** `DECISIONS.md` ADR-047..050 | `SKILL.md` draft + Time | `PLAN.md`
