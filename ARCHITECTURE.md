@@ -26,7 +26,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, flow, draft, new_edit, render_frame(s), export, lint_edit, review, patch, undo, variants, captions, faces |
+| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, flow, draft, match_cuts, new_edit, render_frame(s), export, lint_edit, review, patch, undo, variants, captions, faces |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |

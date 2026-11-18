@@ -47,6 +47,7 @@ exists before `K.edit`, so it can size the edit).
 | Cut a subject out (alpha matte) | `kinetix rotoscope <clip> "x,y;x,y" --start a --end b --out m.mp4` | `rotoscope` |
 | Depth video (white = near) | `kinetix depth <clip> --start a --end b --out d.mp4` | `depth` |
 | Flow for slow motion (warp, not blend) | `kinetix flow <clip> --start a --end b --out f.mp4` | `flow` |
+| Match cuts (a move carried across a cut) | `kinetix match-cuts <folder> [--top 12]` | `match_cuts` |
 | Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
 | Look at YOUR frames (no export) | `kinetix render-frames <folder> "0-300:30"` | `render_frames` |
 | **Judge + look in one call** | `kinetix review <folder> [--start a --end b]` | `review` |
@@ -304,6 +305,10 @@ Colour, type, layout
 - **Halation + grain:** warm bloom on highlights only, fine grain last, both subtle. Hash
   grain from `floor(gl_FragCoord.xy)` plus a *hashed* frame offset — adding `frame * c`
   directly makes visible diagonal bands.
+- **Match cuts:** `match_cuts` lists where one clip's move continues in another (same
+  direction and speed, scored 0.5..1). Cut out at `out_s`, in at `in_s`, same speed on both
+  sides, no transition: the eye follows the motion through the cut. Best on camera moves;
+  subject moves (a dancer's sway) match too but read weaker. Use one or two per minute.
 - **Velocity (speed ramps on the beat):** on each hit snap to ~0.25x in 2 frames, hang,
   then accelerate (`inCubic`) to ~2.5x into the next hit; average ~1x so footage lasts.
   Let the LAST hit hang in slow motion: running fast past it uses up the clip and ends on

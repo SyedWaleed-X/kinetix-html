@@ -47,6 +47,16 @@ FALLBACK_PERIOD_S = 0.5  # 120 BPM when the music has no usable beat grid
 # of 0.013 fw/frame reads 0.0113; a dancer's whole-shot mean 0.0003; this is ~10 % of the
 # frame width per second at 24 fps.
 WHIP_FLOW = 0.004
+# Match cuts (motion carried across a cut): windows of MATCH_WINDOW_S of flow samples inside
+# one shot, moving at least MATCH_FLOOR frame-widths per SECOND (per second, so clips at
+# different frame rates compare; ~half the whip threshold: visible travel, not drift), in a
+# steady direction (|mean vector| / mean |vector| >= MATCH_STEADY: a pan, not jitter).
+MATCH_WINDOW_S = 0.5
+MATCH_FLOOR = 0.05
+MATCH_STEADY = 0.8
+MATCH_SPACING_S = 1.0  # strongest moments per clip are at least this far apart
+MATCH_PER_CLIP = 120  # bounds the pair matrix: 20 clips x 5 min score in ~0.5 s
+MATCH_MIN = 0.5  # cos x speed ratio: within ~45 degrees at 0.7x speed; below reads as a jump
 WHIP_HALF_FRAMES = 5  # a whip spans 10 edit frames, the cut in the middle
 TITLE_DELAY_S = 2 / EDIT_FPS  # the title lands two frames after the big drop's ink frames
 TITLE_S = 3.2
@@ -299,6 +309,104 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
         previous = clip
     big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
     return Plan(round(length, 4), tuple(cuts), tuple(round(d, 4) for d in drops), round(big, 4))
+
+
+@dataclass(frozen=True, slots=True)
+class Moment:
+    clip: str
+    shot: int  # index into the clip's shots
+    start: int  # clip frames [start, end): cut OUT at `end`, or cut IN at `start`
+    end: int
+    vx: float  # mean content travel, frame-widths per second (x right, y down)
+    vy: float
+
+
+@dataclass(frozen=True, slots=True)
+class Match:
+    out_clip: str
+    out_s: float  # leave the outgoing clip here (its window ends on the cut)
+    in_clip: str
+    in_s: float  # enter the incoming clip here (its window starts on the cut)
+    out_deg: float  # content travel direction: 0 = right, 90 = down
+    in_deg: float
+    out_speed: float  # frame-widths per second
+    in_speed: float
+    score: float  # cos(angle between) x slower / faster: 1 = same direction and speed
+
+
+def moments(clip: Footage) -> list[Moment]:
+    """A clip's strongest steady moves: candidate sides of a match cut. Windows of flow
+    samples inside one shot, strongest first, at least MATCH_SPACING_S apart."""
+    fps = float(clip.fps)
+    every = max(1, round(fps / 8))  # the analysis samples flow at ~8 Hz
+    span = max(2, round(MATCH_WINDOW_S * fps / every))  # samples per window
+    found: list[tuple[float, Moment]] = []
+    for index, (s0, s1) in enumerate(clip.shots or ((0, clip.frames),)):
+        lo = bisect.bisect_left(clip.flow, (s0, -math.inf, -math.inf))
+        hi = bisect.bisect_left(clip.flow, (s1, -math.inf, -math.inf))
+        inside = clip.flow[lo:hi]
+        for i in range(len(inside) - span + 1):
+            window = inside[i : i + span]
+            vx = sum(w[1] for w in window) / span * fps
+            vy = sum(w[2] for w in window) / span * fps
+            speed = math.hypot(vx, vy)
+            mean_len = sum(math.hypot(w[1], w[2]) for w in window) / span * fps
+            if speed < MATCH_FLOOR or speed < MATCH_STEADY * mean_len:
+                continue
+            start, end = window[0][0], min(window[-1][0] + every, s1)
+            found.append((speed, Moment(clip.name, index, start, end, vx, vy)))
+    found.sort(key=lambda item: -item[0])
+    kept: list[Moment] = []
+    gap = MATCH_SPACING_S * fps
+    for _, m in found:
+        if all(abs(m.start - k.start) >= gap for k in kept):
+            kept.append(m)
+            if len(kept) == MATCH_PER_CLIP:
+                break
+    return kept
+
+
+def match_cuts(footage: list[Footage], top: int = 12) -> list[Match]:
+    """The best match cuts between the clips: an outgoing move and an incoming move in the
+    same direction at a similar speed, so the motion carries across the cut. Pairs inside
+    one shot are never offered (that is not a cut). Each pair of clips appears once, in
+    its best direction: the mirrored pair (B into A) filled half of every list (measured)."""
+    found = [m for clip in footage for m in moments(clip)]
+    if len(found) < 2:
+        return []
+    v = np.array([(m.vx, m.vy) for m in found])
+    speed = np.hypot(v[:, 0], v[:, 1])
+    cos = (v @ v.T) / np.outer(speed, speed)
+    score = cos * np.minimum.outer(speed, speed) / np.maximum.outer(speed, speed)
+    names = {clip.name: n for n, clip in enumerate(footage)}
+    shot_id = np.array([names[m.clip] * 1_000_000 + m.shot for m in found])
+    same_shot = np.equal.outer(shot_id, shot_id)
+    score[same_shot | (cos <= 0)] = -1.0
+    rate = {clip.name: float(clip.fps) for clip in footage}
+    paired: set[frozenset[str]] = set()
+    chosen: list[Match] = []
+    for flat in np.argsort(-score, axis=None):
+        o, i = divmod(int(flat), len(found))
+        if score[o, i] < MATCH_MIN or len(chosen) == top:
+            break
+        a, b = found[o], found[i]
+        pair = (
+            frozenset((a.clip, b.clip))
+            if a.clip != b.clip
+            else frozenset((a.clip, f"{min(a.shot, b.shot)}-{max(a.shot, b.shot)}"))
+        )
+        if pair in paired:
+            continue
+        paired.add(pair)
+        chosen.append(
+            Match(
+                a.clip, round(a.end / rate[a.clip], 3), b.clip, round(b.start / rate[b.clip], 3),
+                round(math.degrees(math.atan2(a.vy, a.vx)) % 360, 1),
+                round(math.degrees(math.atan2(b.vy, b.vx)) % 360, 1),
+                round(float(speed[o]), 3), round(float(speed[i]), 3), round(float(score[o, i]), 3),
+            )
+        )  # fmt: skip
+    return chosen
 
 
 def title_window(plan: Plan) -> tuple[float, float]:

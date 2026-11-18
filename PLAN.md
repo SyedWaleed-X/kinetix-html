@@ -32,7 +32,8 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A3 proxies: short GOPs, 6x smaller | done |
 | A6 whisper on the GPU (batched), pinned cuBLAS 12 runtime | done |
 | A7 proof: BENCHMARKS.md vs HyperFrames/Remotion, stress suite | done |
-| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A4 next)** |
+| A4 recipes 3: flow slow motion, motionBlur, match_cuts | done |
+| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A5 next)** |
 | Phase B — Kinetix Studio (human GUI over the same data) | after A |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
@@ -74,11 +75,11 @@ of ~20-40 s each, final export running while the agent writes its summary).
 - [x] **A3 Smaller scrub proxies** (ADR-044): GOP-8 proxies with a keyframe index instead
       of all-intra. 20-min clip: 11.2 -> 1.86 GB (720p + 1080p), >= 46.9 dB PSNR; random
       seeks 24 -> 14 ms, ingest 68.6 s, 20-min export 234 s; scrub == export still exact.
-- [ ] **A4 Recipes 3** (in progress). Done: flow slow motion (ADR-047: `flow` pass, DIS
-      medium half-size, sqrt-companded quadrants; `tex()` warps with a consistency fade;
-      +2.8 to +5.7 dB over blending on real 50 fps footage) and `motionBlur` (ADR-048: the
-      layer's own move, any shader, 0.8 levels from the exact answer, ~6 % worst-case cost).
-      Left: match cuts on flow direction.
+- [x] **A4 Recipes 3**: flow slow motion (ADR-047: `flow` pass, DIS medium half-size,
+      sqrt-companded quadrants; `tex()` warps with a consistency fade; +2.8 to +5.7 dB over
+      blending on real 50 fps footage), `motionBlur` (ADR-048: the layer's own move, any
+      shader, 0.8 levels from the exact answer, ~6 % worst case), `match_cuts` (ADR-049:
+      flow-sample moves ranked by direction x speed, one per clip pair, 0.46 s for 20 clips).
 - [ ] **A5 Director 4**: captions when a clip's own speech is the audio (ducked music),
       more than one look (palette from footage), match cuts; drafts still lint 100.
 - [x] **A6 Whisper on GPU** (ADR-045): pinned CUDA 12 cuBLAS runtime (2 DLLs from the

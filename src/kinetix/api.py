@@ -669,6 +669,31 @@ def _music(clips: list[ClipSummary]) -> director.Music | None:
     return director.Music(clip.name, clip.duration_s, beats, drops)
 
 
+@dataclass(frozen=True, slots=True)
+class MatchCuts:
+    folder: str
+    matches: list[director.Match]  # best first; at most `top`
+    clips: int
+    seconds: float
+
+
+def match_cuts(folder: str, top: int = 12) -> MatchCuts:
+    """Match cuts between the clips in a folder: where to leave one clip and enter another
+    so a move carries across the cut (a pan right into a pan right, a fall into a fall).
+    Uses the cached analysis (ingests the folder if needed): moves of ~0.5 s inside one
+    shot, steady in direction; a pair scores cos(angle) x slower/faster speed (1 = same
+    direction and speed; >= 0.5 listed). In the edit: end the
+    outgoing shot at `out_s` and start the incoming one at `in_s` (source seconds); keep
+    both at the same speed across the cut. Directions: 0 = content moving right, 90 = down.
+    Each pair of clips is listed once (its best match).
+    """
+    started = time.perf_counter()
+    ingested = ingest(folder)
+    videos = [c for c in ingested.clips if c.kind == "video"]
+    found = director.match_cuts([_footage(c) for c in videos], top)
+    return MatchCuts(ingested.folder, found, len(videos), round(time.perf_counter() - started, 3))
+
+
 def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> Draft:
     """Clips in, first-draft edit out. Ingests the folder (cached), cuts the footage to the
     music: cuts on beats, every drop a cut, a calm build, fast runs, a breath before later

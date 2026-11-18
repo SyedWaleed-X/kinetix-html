@@ -91,7 +91,7 @@ all can always be better, faster.
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
-  `rotoscope`, `depth`, `flow`, `draft`, `new_edit`, `render_frame(s)`, `export`, `lint_edit`, `review`, `patch`, `undo`, `variants`,
+  `rotoscope`, `depth`, `flow`, `draft`, `match_cuts`, `new_edit`, `render_frame(s)`, `export`, `lint_edit`, `review`, `patch`, `undo`, `variants`,
   `captions`, `faces`) is ONE
   pure typed function in `kinetix.api`, registered once in `kinetix.capabilities`, which
   generates the CLI command (`--json` = stable output) and the MCP tool. Never hand-write a
