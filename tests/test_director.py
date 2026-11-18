@@ -142,3 +142,46 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     assert judged.score == 100, judged
     with pytest.raises(KinetixError, match="already exists"):
         api.draft(str(folder))
+
+
+def test_a_drop_between_beats_does_not_drag_later_cuts_off_the_grid() -> None:
+    # A drop at 4.25 s sits between the beats at 4.0 and 4.5. The cut after it used to land
+    # one period later (4.75) and every cut after that inherited the quarter-beat offset.
+    music = director.Music("music.m4a", 16.0, MUSIC.beats_s, (4.25, 10.0))
+    for t, _ in director.cut_times(music, music.duration_s):
+        on_drop = any(abs(t - d) < 1e-9 for d in music.drops_s)
+        assert on_drop or abs(t / BEAT - round(t / BEAT)) < 1e-6, f"cut at {t} is off the grid"
+
+
+def _cut(src_s: float, length_s: float, speed: float, clip: str = "a.mp4") -> director.Cut:
+    return director.Cut(0.0, length_s, clip, src_s, "run", False, ((0, speed, "linear"),))
+
+
+def test_slow_spans_are_the_source_frames_that_play_below_half_speed() -> None:
+    fps = {"a.mp4": Fraction(30), "b.mp4": Fraction(30)}
+    # 1 s at 0.25x reads 0.25 s from 2.0 s: frames 60..67.5, plus the pair's next frame.
+    slow = director.Plan(1.0, (_cut(2.0, 1.0, 0.25),), (), 0.0)
+    assert director.slow_spans(slow, fps) == [("a.mp4", 60, 69)]
+    real = director.Plan(1.0, (_cut(2.0, 1.0, 1.0),), (), 0.0)
+    assert director.slow_spans(real, fps) == [], "real time needs no flow"
+    # Two slow reads of one clip 0.2 s apart share a pass; another clip gets its own.
+    near = (_cut(2.0, 1.0, 0.25), _cut(2.45, 1.0, 0.25), _cut(1.0, 1.0, 0.3, "b.mp4"))
+    spans = director.slow_spans(director.Plan(3.0, near, (), 0.0), fps)
+    assert spans == [("a.mp4", 60, 82), ("b.mp4", 30, 40)], spans
+
+
+def test_a_match_cut_continues_the_move_at_its_on_screen_speed() -> None:
+    # Both clips pan right; "slow.mp4" at half the speed, so continuing a 1x move from
+    # "fast.mp4" needs 2x playback (and from a 2.2x run end, 4.4x: out of range, no match).
+    fast, slow = _panning("fast.mp4", 0.006), _panning("slow.mp4", 0.003)
+    plan = director.plan([fast, slow], MUSIC)
+    matched = [(a, b) for a, b in pairwise(plan.cuts) if b.match is not None]
+    assert matched, "a move into the same move on another clip should be taken"
+    for before, after in matched:
+        assert after.clip != before.clip and after.whip_deg is None
+        ratio = 2.0 if before.clip == "fast.mp4" else 0.5
+        expected = before.speed[-1][1] * ratio
+        assert after.speed == ((0, pytest.approx(expected, rel=0.05), "linear"),), (before, after)
+        assert director.MATCH_SPEEDS[0] <= expected <= director.MATCH_SPEEDS[1]
+    gap = [b.at_s - a.at_s for (_, a), (_, b) in pairwise(matched)]
+    assert all(g >= director.MATCH_EVERY_S for g in gap), "one or two a minute, not every cut"

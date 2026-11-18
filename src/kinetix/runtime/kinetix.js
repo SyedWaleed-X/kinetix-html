@@ -706,14 +706,22 @@
     }
     // { flow: [flowVideo, start] } -> the flow frame for the pair being mixed, or undefined
     // (a whole frame, or outside the flow's range: those draws blend as before). start = the
-    // clip frame of the flow video's frame 0 (the flow capability's `start`).
+    // clip frame of the flow video's frame 0 (the flow capability's `start`), or the result's
+    // `ranges`, [[start, end, offset], ...] sorted: clip frames [start, end) are flow frames
+    // offset.. (one flow video holding many ranges, as drafts write it).
     function flowFor(value, o) {
-      const [resource, start] = Array.isArray(value) ? value : [];
-      if (!resource || resource.kind !== 'video' || !Number.isInteger(start)) {
-        throw new Error('flow: expected [k.video(flowFile), start] (start = the flow result\'s start frame)');
+      const [resource, at] = Array.isArray(value) ? value : [];
+      const ranges = Number.isInteger(at) ? [[at, Infinity, 0]] : at;
+      if (!resource || resource.kind !== 'video' || !Array.isArray(ranges)) {
+        throw new Error('flow: expected [k.video(flowFile), start] or [k.video(flowFile), ranges] from the flow result');
       }
-      const j = o.sourceFrame - start;
-      if (!o.next || j < 0 || j >= resource.frames) return undefined;
+      if (!o.next) return undefined;
+      const k = o.sourceFrame;
+      let lo = 0, hi = ranges.length; // binary search: the last range starting at or before k
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ranges[mid][0] <= k) lo = mid; else hi = mid; }
+      const [start, end, offset] = ranges[lo] || [];
+      const j = offset + k - start;
+      if (!(k >= start && k < end) || j >= resource.frames) return undefined;
       return { name: 'srcFlow', resource, sourceFrame: j, key: undefined };
     }
     // Draws with motionBlur need the same draw's pose one frame earlier. The edit is code, so

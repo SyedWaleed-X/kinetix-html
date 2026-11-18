@@ -57,6 +57,13 @@ MATCH_STEADY = 0.8
 MATCH_SPACING_S = 1.0  # strongest moments per clip are at least this far apart
 MATCH_PER_CLIP = 120  # bounds the pair matrix: 20 clips x 5 min score in ~0.5 s
 MATCH_MIN = 0.5  # cos x speed ratio: within ~45 degrees at 0.7x speed; below reads as a jump
+# In drafts: a match cut replaces an ordinary cut when the incoming move agrees within ~30
+# degrees (cos 0.85); at most one per MATCH_EVERY_S of edit ("one or two a minute"). The
+# incoming shot plays at the speed that keeps the ON-SCREEN motion continuous; a move that
+# would need a speed outside MATCH_SPEEDS is not a match.
+MATCH_COS = 0.85
+MATCH_EVERY_S = 20.0
+MATCH_SPEEDS = (0.5, 2.5)
 WHIP_HALF_FRAMES = 5  # a whip spans 10 edit frames, the cut in the middle
 TITLE_DELAY_S = 2 / EDIT_FPS  # the title lands two frames after the big drop's ink frames
 TITLE_S = 3.2
@@ -113,6 +120,7 @@ class Cut:
     on_drop: bool
     speed: tuple[tuple[int, float, str], ...] = ((0, 1.0, "linear"),)  # k.ramp stops, local
     whip_deg: float | None = None  # whip INTO this shot, content travelling this way
+    match: float | None = None  # a match cut INTO this shot: direction agreement (cos)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +176,11 @@ def cut_times(music: Music, length: float) -> list[tuple[float, str]]:
         if upcoming:
             nxt = upcoming[0]  # the hit lands on new footage
         if nxt - t < MIN_SHOT_S:
-            nxt = min(length, t + period)
+            # The next beat after t + MIN_SHOT_S, not t + one period: after a drop between
+            # beats, t + period carried the drop's offset into every later cut (lint found a
+            # cut 4 frames off the grid in a draft whose drop fell between beats).
+            later = bisect.bisect_left(grid, t + MIN_SHOT_S)
+            nxt = grid[later] if later < len(grid) else min(length, t + period)
         t = nxt
     # A last sliver is folded into the shot before it: the edit ends on a hold, not a flash.
     if len(starts) > 1 and length - starts[-1][0] < 2 * MIN_SHOT_S:
@@ -203,6 +215,42 @@ def speed_stops(kind: str, frames: int) -> tuple[tuple[int, float, str], ...]:
 def consumed_s(stops: tuple[tuple[int, float, str], ...], frames: int) -> float:
     """Source seconds a shot uses: the midpoint sum k.ramp computes."""
     return sum(key(i + 0.5, stops) for i in range(frames)) / EDIT_FPS
+
+
+SLOW = 0.5  # below this speed in-betweens are warped with optical flow (ADR-047)
+FLOW_GAP_S = 0.5  # slow spans of one clip closer than this share one flow pass
+
+
+def slow_spans(plan: Plan, fps: dict[str, Fraction]) -> list[tuple[str, int, int]]:
+    """(clip, start, end) source frames the plan reads below SLOW speed, merged per clip:
+    the ranges `flow` must cover so slow motion warps instead of ghosting. Integrated the
+    way k.ramp does (midpoint per edit frame), so the frames are the ones that play."""
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for cut in plan.cuts:
+        rate, t, lo, hi = float(fps[cut.clip]), cut.src_s, math.inf, -math.inf
+        for i in range(max(1, round(cut.length_s * EDIT_FPS))):
+            speed = key(i + 0.5, cut.speed)
+            if speed < SLOW:
+                lo, hi = min(lo, t), max(hi, t + speed / EDIT_FPS)
+            t += speed / EDIT_FPS
+        if hi > lo:
+            # +1: the last in-between needs its next frame's pair. The 1e-9s: a summed time
+            # of 2.7000000000000006 s must not cover one more frame than 2.7 s does.
+            first, last = math.floor(lo * rate + 1e-9), math.ceil(hi * rate - 1e-9) + 1
+            spans.setdefault(cut.clip, []).append((first, last))
+    merged: list[tuple[str, int, int]] = []
+    for clip, ranges in spans.items():
+        gap = FLOW_GAP_S * float(fps[clip])
+        ranges.sort()
+        a, b = ranges[0]
+        for c, d in ranges[1:]:
+            if c - b <= gap:
+                b = max(b, d)
+            else:
+                merged.append((clip, a, b))
+                a, b = c, d
+        merged.append((clip, a, b))
+    return merged
 
 
 def window_flow(clip: Footage, start: int, end: int) -> tuple[float, float]:
@@ -242,6 +290,13 @@ def _pick(
         frames = curves[clip.name].size
         window = max(1, math.ceil(length_s * clip.fps))
         prefix = sums[clip.name]
+        # Frames already used, as a prefix sum: the overlap of any window is O(1). Summing
+        # over every used range per candidate was O(candidates x cuts): 112 s of a 5-minute
+        # draft from one clip (90 M generator steps), now ~1 s.
+        counts = np.zeros(frames + window + 1)
+        for a, b in used[clip.name]:
+            counts[a:b] += 1
+        covered = np.concatenate(([0.0], np.cumsum(counts)))
         for s0, s1 in clip.shots or ((0, frames),):
             last = max(s0, min(s1, frames) - window)
             starts = set(range(s0, last + 1, max(1, window // 4)))
@@ -253,7 +308,7 @@ def _pick(
                 score = -abs(mean - want)
                 if on_drop and any(start <= i <= start + 3 for i in clip.impacts):
                     score += 0.5
-                overlap = sum(max(0, min(end, b) - max(start, a)) for a, b in used[clip.name])
+                overlap = covered[end] - covered[start]
                 score -= overlap / window
                 if clip.name == previous and len(footage) > 1:
                     score -= 0.3
@@ -272,6 +327,59 @@ def _pick(
     return name, start
 
 
+def _screen_move(clip: Footage, end: int, playback: float) -> tuple[float, float]:
+    """The content's move over the last MATCH_WINDOW_S of source before ``end``, as it
+    plays ON SCREEN at ``playback`` speed: frame-widths per second."""
+    window = max(1, round(MATCH_WINDOW_S * float(clip.fps)))
+    frames = [sample[0] for sample in clip.flow]
+    lo, hi = bisect.bisect_left(frames, end - window), bisect.bisect_left(frames, end)
+    if hi <= lo:
+        return 0.0, 0.0
+    rate = float(clip.fps) * playback / (hi - lo)
+    return (
+        sum(s[1] for s in clip.flow[lo:hi]) * rate,
+        sum(s[2] for s in clip.flow[lo:hi]) * rate,
+    )
+
+
+def _match_in(
+    moves: list[Moment],
+    out_v: tuple[float, float],
+    frames: int,
+    fps: dict[str, Fraction],
+    used: dict[str, list[tuple[int, int]]],
+    shots: dict[str, tuple[tuple[int, int], ...]],
+    previous: tuple[str, int],
+) -> tuple[Moment, float, float] | None:
+    """The incoming move that best continues ``out_v`` (on-screen, frame-widths per second):
+    (moment, cos, playback speed), or None. It comes from another clip, fits inside its own
+    shot at that speed and reuses no footage."""
+    out_len = math.hypot(*out_v)
+    if out_len < MATCH_FLOOR:
+        return None  # the outgoing shot ends still: nothing to carry across
+    best: tuple[float, Moment, float] | None = None
+    for m in moves:
+        if m.clip == previous[0]:
+            # Another shot of the same clip is usually the same scene: a jump cut, not a
+            # match (seen in a draft cut from one long montage file).
+            continue
+        speed_in = math.hypot(m.vx, m.vy)
+        cos = (m.vx * out_v[0] + m.vy * out_v[1]) / (speed_in * out_len)
+        if cos < MATCH_COS:
+            continue
+        playback = out_len / speed_in
+        if not MATCH_SPEEDS[0] <= playback <= MATCH_SPEEDS[1]:
+            continue  # clamped, the on-screen speeds would differ: not a match
+        need = math.ceil(frames * playback / EDIT_FPS * float(fps[m.clip]))
+        if m.start + need > shots[m.clip][m.shot][1]:
+            continue
+        if any(m.start < b and a < m.start + need for a, b in used[m.clip]):
+            continue
+        if best is None or cos > best[0]:
+            best = (cos, m, playback)
+    return None if best is None else (best[1], best[0], best[2])
+
+
 def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
     """The draft: cut times from the music, footage for each from the analysis."""
     length = min(music.duration_s, seconds) if seconds > 0 else music.duration_s
@@ -284,6 +392,12 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
     cuts: list[Cut] = []
     previous = ""
     outgoing: tuple[float, float] = (0.0, 0.0)  # flow of the previous shot's window
+    moves = [m for clip in footage for m in moments(clip)]
+    fps_of = {c.name: c.fps for c in footage}
+    shots_of = {c.name: c.shots or ((0, c.frames),) for c in footage}
+    last_match = -math.inf
+    out_v = (0.0, 0.0)  # the previous shot's last move ON SCREEN, frame-widths per second
+    out_shot = ("", -1)
     for i, (at, section) in enumerate(starts):
         end = starts[i + 1][0] if i + 1 < len(starts) else length
         on_drop = any(abs(at - d) < 1e-6 for d in drops)
@@ -293,19 +407,35 @@ def plan(footage: list[Footage], music: Music, seconds: float = 0.0) -> Plan:
         stops = speed_stops(kind, frames)
         source_s = consumed_s(stops, frames)
         want = WANTED_MOTION["drop" if on_drop else section]
-        clip, start = _pick(footage, curves, sums, used, source_s, want, on_drop, previous)
+        found = None
+        if i and not on_drop and section != "breath" and at - last_match >= MATCH_EVERY_S:
+            found = _match_in(moves, out_v, frames, fps_of, used, shots_of, out_shot)
+        match = None
+        if found is not None:
+            moment, match, playback = found
+            clip, start = moment.clip, moment.start
+            stops = ((0, round(playback, 3), "linear"),)
+            source_s = consumed_s(stops, frames)
+            used[clip].append((start, start + math.ceil(source_s * fps_of[clip])))
+            last_match = at
+        else:
+            clip, start = _pick(footage, curves, sums, used, source_s, want, on_drop, previous)
         fps = by_name[clip].fps
         whip = None
-        if i and section == "run" and not on_drop and cuts[-1].section == "run":
+        if match is None and i and section == "run" and not on_drop and cuts[-1].section == "run":
             direction, magnitude = outgoing
             whip = direction if magnitude >= WHIP_FLOW else None
         cuts.append(
             Cut(
                 round(at, 4), round(end - at, 4), clip, round(start / float(fps), 4), section,
-                on_drop, stops, whip,
+                on_drop, stops, whip, round(match, 3) if match is not None else None,
             )
         )  # fmt: skip
-        outgoing = window_flow(by_name[clip], start, start + math.ceil(source_s * fps))
+        end_frame = start + math.ceil(source_s * fps)
+        outgoing = window_flow(by_name[clip], start, end_frame)
+        out_v = _screen_move(by_name[clip], end_frame, stops[-1][1])
+        out_shot = (clip, next(
+            (n for n, (a, b) in enumerate(shots_of[clip]) if a <= start < b), -1))  # fmt: skip
         previous = clip
     big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
     return Plan(round(length, 4), tuple(cuts), tuple(round(d, 4) for d in drops), round(big, 4))
@@ -452,11 +582,14 @@ def timeline_json(
     music_src: str,
     title: str,
     band: str = "low",
+    flows: dict[str, tuple[str, list[tuple[int, int, int]]]] | None = None,
 ) -> str:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
     ``band``: where the title sits (title_band of the faces under it). A cut's length is
-    not stored: it runs to the next cut's `at` (the edit sorts cuts by `at`)."""
+    not stored: it runs to the next cut's `at` (the edit sorts cuts by `at`). ``flows``:
+    clip -> (its flow video relative to the edit, ranges [start, end, offset]) covering
+    slow_spans; the runtime finds the range of each frame itself."""
     data = {
         "frames": math.ceil(plan.duration_s * EDIT_FPS),
         "title": title.upper(),
@@ -471,6 +604,7 @@ def timeline_json(
                 "drop": c.on_drop,
                 "speed": [list(stop) for stop in c.speed],
                 "whip": c.whip_deg,
+                "match": c.match,
             }
             for c in plan.cuts
         ],
@@ -480,6 +614,9 @@ def timeline_json(
             name: [src, fps.numerator, fps.denominator] for name, (src, fps) in clips.items()
         },
         "music": music_src,
+        "flows": {
+            clip: [src, [list(r) for r in ranges]] for clip, (src, ranges) in (flows or {}).items()
+        },
     }
     return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
 
@@ -491,7 +628,8 @@ EDIT_HTML = """<!doctype html>
 <!--
   First draft from `kinetix draft`: cuts on the music's beats, every drop a cut, a calm
   build, fast runs that hang on each cut and accelerate out (speed ramps), a ramp into each
-  drop, a breath before later drops, whips only where the footage really moves; monochrome
+  drop, a breath before later drops, whips only where the footage really moves, slow
+  motion warped along optical flow (flow/), motion blur on punches; monochrome
   until the big drop, where colour floods in and the title lands. Everything below is yours
   to change. The DATA is timeline.json next to this file (cuts: edit seconds, clip, source
   seconds, speed stops, whip direction; drops; title; look values): change it with
@@ -521,6 +659,9 @@ EDIT_HTML = """<!doctype html>
   const clipFps = (name) => DRAFT.clips[name][1] / DRAFT.clips[name][2];
   k.audio(DRAFT.music);
   const DROPS = DRAFT.drops.map(at);
+  // Optical flow for the slow parts (kinetix flow): in-betweens warp instead of ghosting.
+  const FLOWS = Object.fromEntries(Object.entries(DRAFT.flows || {})
+    .map(([clip, [src, ranges]]) => [clip, [k.video(src), ranges]]));
   const BIG = at(DRAFT.big);
 
   // Each shot plays its own speed curve (k.ramp): a run hangs on its cut and accelerates
@@ -601,8 +742,11 @@ EDIT_HTML = """<!doctype html>
     // frame); a fractional `time` would blend neighbours: right for a ramp, ghosting at 1x.
     const timing = cut.realTime
       ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
+    // motionBlur: punches and shakes move the whole frame; never on a shot's first frame,
+    // where the previous pose belongs to another shot.
     s.draw(clips[cut.clip], {
-      ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage,
+      ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage, motionBlur: local > 0,
+      flow: FLOWS[cut.clip],
       uniforms: { sat, punch: K.pulse(f, DROPS, 20), reach: LOOK.punch, floor_: floorAt(f),
         top_: TOP },
     });

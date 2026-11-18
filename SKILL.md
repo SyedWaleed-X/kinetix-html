@@ -19,7 +19,8 @@ work frame-exact and fast, that is a runtime bug to fix, not a limit to work aro
 ## 0. Work fast (your round trips are the bottleneck, not the GPU)
 Machine time for a 5-minute edit is ~3-5 min; what is slow is calling tools one at a time
 and rewriting files. Today:
-1. `draft` the folder first (< 2 s, lints 100): you refine a working edit, never a blank page.
+1. `draft` the folder first (~2 s warm; the first run also computes flow for its slow
+   motion, ~5-8 s a minute of edit, cached): you refine a working edit, never a blank page.
 2. Change the draft's data, not its engine: `timeline.json` holds the cuts (edit seconds,
    clip, source seconds, speed stops, whip), drops, title and look values. Change it with
    `patch` ops (`[{"op":"replace","path":"/cuts/4/speed/0/1","value":0.3}]`, ~10 ms,
@@ -64,10 +65,12 @@ exists before `K.edit`, so it can size the edit).
    impacts (clip frames), tempo, the **beat grid** (`first_beat_s`, `beat_period_s`) and
    **drops in seconds** (comparable across clips). Exact beat frames for a section:
    `analyze <clip> --start a --end b` (lists stop at 400 items; `truncated` says so).
-   Fastest start: `draft` the folder. It writes a beat-cut edit in < 1 s: calm build, runs
-   after drops that hang in slow motion on each cut and accelerate out, a ramp into each
-   drop, breath before them, impacts on drops, whips only where the footage really moves
-   (its own flow direction), mono-to-colour at the big drop, a GSAP title. It lints 100.
+   Fastest start: `draft` the folder. It writes a beat-cut edit: calm build, runs after
+   drops that hang in slow motion on each cut (warped along optical flow, `flow/`) and
+   accelerate out, a ramp into each drop, breath before them, impacts on drops with motion
+   blur on the punch, whips only where the footage really moves (its own flow direction),
+   a match cut where one clip's move continues in another (`match` in timeline.json, at
+   most one per 20 s), mono-to-colour at the big drop, a GSAP title. It lints 100.
    Export it (~10 s from clips to MP4), look, then rewrite what is generic: the idea, the
    title, the footage choices, the look. A draft is a floor.
 2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).

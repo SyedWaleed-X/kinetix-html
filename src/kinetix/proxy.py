@@ -346,6 +346,20 @@ def rgb_blocks(proxy: Proxy, start: int, end: int, block: int = 48) -> Iterator[
         yield frames[skip:]
 
 
+def half_gray(proxy: Proxy, start: int, end: int) -> np.ndarray:
+    """Luma of frames start..end-1 at half the proxy size, (n, h/2, w/2) uint8, in ONE
+    single-threaded ffmpeg call (callers run several at once). ffmpeg reduces it on the way
+    out: the RGB pipe + numpy luma + resize path decoded 93 frames/s across 8 threads."""
+    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+    w, h = proxy.width // 2, proxy.height // 2
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-threads", "1", "-f", "h264"]
+    cmd += ["-i", "pipe:0", "-vf", f"scale={w}:{h}:flags=area,format=gray"]
+    cmd += ["-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]
+    data, skip = decodable(proxy, start, end)
+    raw = run_bytes(cmd, stdin=data, timeout=600.0)
+    return np.frombuffer(raw, np.uint8).reshape(-1, h, w)[skip:]
+
+
 def gray_video_command(proxy: Proxy, out: Path) -> list[str]:
     """ffmpeg reading raw gray frames (proxy size) on stdin into a derived all-intra MP4.
 

@@ -739,9 +739,24 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     band = director.title_band(under_title)
     if band != "low":
         notes.append("title in the upper third: faces fill the lower third under it")
-    data = director.timeline_json(made, clips, rel(music.name), title or named, band)
-    notes += vendor.ensure_assets()  # the draft loads GSAP and library type
+    spans = director.slow_spans(made, fps_of)
     edit_dir.mkdir(parents=True, exist_ok=True)
+
+    flows: dict[str, tuple[str, list[tuple[int, int, int]]]] = {}
+    for clip in dict.fromkeys(name for name, _, _ in spans):  # one flow video per clip
+        cuts_of = [shot.start for shot in analyze(str(root / clip)).shots[1:]]
+        ranges = [(a, b) for name, a, b in spans if name == clip]
+        made_flow = flow_pass.flow_ranges(root / clip, ranges, cuts_of, fast=True)
+        flow_out = (
+            edit_dir
+            / "flow"
+            / f"{Path(clip).with_suffix('').as_posix().replace('/', '__')}.flow.mp4"
+        )
+        flow_out.parent.mkdir(exist_ok=True)
+        _copied(made_flow.path, str(flow_out))
+        flows[clip] = (flow_out.relative_to(edit_dir).as_posix(), made_flow.ranges)
+    data = director.timeline_json(made, clips, rel(music.name), title or named, band, flows)
+    notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.
     (edit_dir / DATA_FILE).write_bytes(data.encode("utf-8"))
     page.write_bytes(director.EDIT_HTML.encode("utf-8"))

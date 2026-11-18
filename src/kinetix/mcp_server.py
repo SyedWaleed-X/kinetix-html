@@ -41,7 +41,8 @@ INSTRUCTIONS = (
     "in SKILL.md; `captions` turns speech into phrases for `K.caption`; `faces` says where "
     "faces are so type stays off them. `rotoscope` and "
     "`depth` are cached AI passes for type behind a subject, focus pulls and depth fog; "
-    "`flow` makes slow motion warp frames instead of ghosting (pass it as the draw's `flow`); "
+    "`flow` makes slow motion warp frames instead of ghosting (drafts do it for you; "
+    "pass it as the draw's `flow`); "
     "`match_cuts` finds cuts where a move carries from one clip into another. "
     "Everything is cached by content hash."
 )
