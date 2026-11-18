@@ -707,6 +707,37 @@ def match_cuts(folder: str, top: int = 12) -> MatchCuts:
 
 
 MIN_VOICE_WORDS = 6  # fewer is a shout or a stray word, not something said
+PALETTE_FRAMES = 8  # per clip, evenly spaced: the palette of the footage, not of one shot
+
+
+Rgb = tuple[float, float, float]
+
+
+def palette(sources: list[Path]) -> tuple[Rgb, Rgb]:
+    """Chroma (rgb / luma - 1, RGB order) of the footage's darkest and brightest quarter,
+    from PALETTE_FRAMES small frames of each clip's proxy (cached decodes, ~0.1 s a clip).
+    Near-black and clipped pixels carry no hue and are left out."""
+    samples: list[np.ndarray] = []
+    for src in sources:
+        built = proxy_pass.build_proxy(media.probe(src))
+        picks = sorted(
+            {round(i * (built.frames - 1) / (PALETTE_FRAMES - 1)) for i in range(PALETTE_FRAMES)}
+        )
+        tiles = sheet.proxy_tiles(built, picks, 160)
+        samples.append(tiles[..., ::-1].reshape(-1, 3).astype(np.float64) / 255)  # BGR -> RGB
+    rgb = np.concatenate(samples)
+    luma = rgb @ np.array([0.2126, 0.7152, 0.0722])
+    usable = (luma > 0.03) & (luma < 0.97)
+    rgb, luma = rgb[usable], luma[usable]
+    if luma.size == 0:
+        return (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+    low, high = np.quantile(luma, [0.25, 0.75])
+
+    def chroma(mask: np.ndarray) -> Rgb:
+        r, g, b = (float(v) for v in rgb[mask].mean(0) / luma[mask].mean() - 1)
+        return r, g, b
+
+    return chroma(luma <= low), chroma(luma >= high)
 
 
 def _voice(
@@ -811,8 +842,10 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
         captions_file = "captions.json"
         chosen = [asdict(p) for p in voice_phrases if p.start_s < voice.src_s + voice.length_s]
         (edit_dir / captions_file).write_bytes(json.dumps(chosen, separators=(",", ":")).encode())
+    shadow, highlight = palette([root / c.name for c in videos])
+    tone = director.palette_look(shadow, highlight)
     data = director.timeline_json(
-        made, clips, rel(music.name), title or named, band, flows, captions_file
+        made, clips, rel(music.name), title or named, band, flows, captions_file, tone
     )
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.

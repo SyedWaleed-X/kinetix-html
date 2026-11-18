@@ -296,3 +296,31 @@ def test_a_talking_clip_gets_a_voice_moment_with_the_music_ducked(
     assert music_track["gain"] == [s for s in duck if s[0] >= 0], music_track
     assert talk["at"] == a and talk["from"] == voice["src"] and talk["length"] == b - a, talk
     assert "cut" in caption.lower(), caption  # the words are on screen mid-moment
+
+
+def test_the_palette_look_leans_into_the_footages_own_colours() -> None:
+    gray = director.palette_look((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    assert gray == {"lift": [0.0, 0.0, 0.0], "gain": [1.0, 1.0, 1.0]}, "gray stays neutral"
+    strong = director.palette_look((-0.3, 0.0, 0.6), (0.4, 0.1, -0.3))
+    lift, gain = strong["lift"], strong["gain"]
+    assert lift[2] > 0 > lift[0], "blue shadows lift toward blue"
+    assert gain[0] > 1 > gain[2], "orange highlights gain toward orange"
+    assert abs(sum(v * v for v in lift) ** 0.5 - director.PALETTE_LIFT) < 1e-3, "capped"
+    faint = director.palette_look((0.0, 0.0, director.PALETTE_FULL / 3), (0.0, 0.0, 0.0))
+    assert abs(faint["lift"][2] - director.PALETTE_LIFT / 3) < 1e-3, "faint hue, faint grade"
+
+
+@pytest.mark.slow
+def test_palette_reads_the_shadow_and_highlight_hues_of_real_frames(tmp_path: Path) -> None:
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg is not None
+    # Left half dark blue, right half bright orange: shadows are blue, highlights orange.
+    scene = (
+        "color=c=0x14204a:s=320x180:r=30:d=2,drawbox=x=160:y=0:w=160:h=180:color=0xf0a050:t=fill"
+    )
+    clip = tmp_path / "duo.mp4"
+    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", scene, "-c:v", "libx264"]
+    assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(clip)], timeout=60.0).ok
+    shadow, highlight = api.palette([clip])
+    assert shadow[2] > 0.3 > shadow[0], shadow
+    assert highlight[0] > 0.1 > highlight[2], highlight

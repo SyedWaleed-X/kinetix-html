@@ -684,6 +684,30 @@ def title_band(faces: list[Face]) -> str:
 # The finish's look as data (patch it, compare values with `variants`): film halation,
 # contrast, vignette and grain strengths, and the zoom punch on drops.
 LOOK = {"halation": 0.45, "contrast": 0.18, "vignette": 0.32, "grain": 0.04, "punch": 0.15}
+# The footage's own palette as a split-tone: lift pushes shadows toward the average hue of
+# its darkest quarter, gain pushes highlights toward its brightest quarter's. Chroma is
+# rgb / luma - 1 (0 = gray); PALETTE_FULL of it is full strength, so near-gray footage
+# gets a near-neutral grade instead of a normalised (amplified) colour cast.
+PALETTE_LIFT = 0.05
+PALETTE_GAIN = 0.08
+PALETTE_FULL = 0.15
+
+
+def palette_look(
+    shadow: tuple[float, float, float], highlight: tuple[float, float, float]
+) -> dict[str, list[float]]:
+    """``lift`` and ``gain`` (RGB, kx_grade's neutral is 0 / 1) from the chroma of the
+    footage's shadows and highlights."""
+
+    def toward(chroma: tuple[float, float, float], amount: float) -> list[float]:
+        size = math.sqrt(sum(c * c for c in chroma))
+        scale = amount * min(size / PALETTE_FULL, 1.0) / size if size > 1e-6 else 0.0
+        return [round(c * scale, 4) for c in chroma]
+
+    return {
+        "lift": toward(shadow, PALETTE_LIFT),
+        "gain": [round(1 + g, 4) for g in toward(highlight, PALETTE_GAIN)],
+    }
 
 
 def timeline_json(
@@ -694,6 +718,7 @@ def timeline_json(
     band: str = "low",
     flows: dict[str, tuple[str, list[tuple[int, int, int]]]] | None = None,
     captions: str = "",
+    palette: dict[str, list[float]] | None = None,
 ) -> str:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
@@ -705,7 +730,8 @@ def timeline_json(
         "frames": math.ceil(plan.duration_s * EDIT_FPS),
         "title": title.upper(),
         "titleTop": band == "high",
-        "look": dict(LOOK),
+        # tint scales the palette split-tone (0 = neutral): compare with variants /look/tint.
+        "look": dict(LOOK) | {"tint": 1.0, "lift": [0.0] * 3, "gain": [1.0] * 3} | (palette or {}),
         "cuts": [
             {
                 "at": c.at_s,
@@ -767,7 +793,11 @@ EDIT_HTML = """<!doctype html>
 -->
 <style>
   #title { width: 1700px; font: 900 132px/1 "Archivo", sans-serif; font-stretch: 112%;
-    letter-spacing: -0.01em; color: #f4f0e8; white-space: nowrap; }
+    letter-spacing: -0.01em; color: #f4f0e8; white-space: nowrap;
+    /* The layer is captured at this box: letters rise in from 110 px below and leave 70 px
+       above, so the box must hold them (unpadded, exiting letters were sliced at its top
+       edge into stray bars). Symmetric, so the drawn centre does not move. */
+    padding: 130px 0; }
   #title span { display: inline-block; }
   /* The voice moment's captions: words arrive with the voice (never before), the one being
      spoken rises into place, said words step back. Same width in every state. */
@@ -810,6 +840,10 @@ EDIT_HTML = """<!doctype html>
   }
   const LINES = VOICE && VOICE.captions ? k.data(VOICE.captions) : null;
   const DROPS = DRAFT.drops.map(at);
+  // The footage's own palette as a split-tone, scaled by look.tint (0 = neutral grade).
+  const tint = LOOK.tint ?? 0;
+  const TONE = { lift: (LOOK.lift || [0, 0, 0]).map((v) => v * tint),
+    gain: (LOOK.gain || [1, 1, 1]).map((v) => 1 + (v - 1) * tint) };
   // Optical flow for the slow parts (kinetix flow): in-betweens warp instead of ghosting.
   const FLOWS = Object.fromEntries(Object.entries(DRAFT.flows || {})
     .map(([clip, [src, ranges]]) => [clip, [k.video(src), ranges]]));
@@ -834,6 +868,7 @@ EDIT_HTML = """<!doctype html>
 
   const footage = k.shader(`
     uniform float sat;    // 0 = monochrome
+    uniform vec3 lift; uniform vec3 gain; // the footage's palette split-tone (look.tint)
     uniform float punch;  // zoom punch on drops, 0..1
     uniform float reach;  // how far the punch zooms (look.punch)
     uniform float floor_; // 0..1: the third under the title falls off while it is up
@@ -841,16 +876,17 @@ EDIT_HTML = """<!doctype html>
     vec4 pixel(vec2 uv) {
       vec4 c = tex(uv);
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * reach), punch);
-      vec3 graded = kx_grade(c.rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat);
+      vec3 graded = kx_grade(c.rgb, lift, vec3(1.0), gain, sat);
       float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
       return vec4(graded * (1.0 - 0.7 * floor_ * under), 1.0);
     }`);
   // A whip only where the footage moves: in the outgoing shot's own flow direction.
   const whip = k.shader(`
     uniform float p; uniform float deg; uniform float sat; uniform float floor_;
+    uniform vec3 lift; uniform vec3 gain;
     uniform float top_;
     vec4 pixel(vec2 uv) {
-      vec3 c = kx_grade(kx_whip(uv, p, deg, 0.45).rgb, vec3(0.0), vec3(1.0), vec3(1.0), sat);
+      vec3 c = kx_grade(kx_whip(uv, p, deg, 0.45).rgb, lift, vec3(1.0), gain, sat);
       float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
       return vec4(c * (1.0 - 0.7 * floor_ * under), 1.0);
     }`);
@@ -890,7 +926,8 @@ EDIT_HTML = """<!doctype html>
       const fromFrame = Math.round(clips[from.clip].frameOf(sourceTime(from, f)));
       s.draw(clips[to.clip], {
         time: sourceTime(to, Math.max(f, to.start)), x: 960 + dx, y: 540 + dy, scale,
-        shader: whip, uniforms: { p, deg: to.whip, sat, floor_: floorOf(f), top_: topOf(f) },
+        shader: whip,
+        uniforms: { p, deg: to.whip, sat, floor_: floorOf(f), top_: topOf(f), ...TONE },
         textures: { from: [clips[from.clip], fromFrame] },
       });
       return;
@@ -904,7 +941,7 @@ EDIT_HTML = """<!doctype html>
     s.draw(clips[cut.clip], {
       ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage, motionBlur: local > 0,
       flow: FLOWS[cut.clip],
-      uniforms: { sat, punch: K.pulse(f, DROPS, 20), reach: LOOK.punch, floor_: floorOf(f),
+      uniforms: { sat, punch: K.pulse(f, DROPS, 20), reach: LOOK.punch, floor_: floorOf(f), ...TONE,
         top_: topOf(f) },
     });
   });

@@ -33,7 +33,8 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A6 whisper on the GPU (batched), pinned cuBLAS 12 runtime | done |
 | A7 proof: BENCHMARKS.md vs HyperFrames/Remotion, stress suite | done |
 | A4 recipes 3: flow slow motion, motionBlur, match_cuts | done |
-| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A5 next)** |
+| A5 director 4: flow/blur/match/voice/palette in drafts | done |
+| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A8 next)** |
 | Phase B — Kinetix Studio (human GUI over the same data) | after A |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
@@ -80,11 +81,9 @@ of ~20-40 s each, final export running while the agent writes its summary).
       blending on real 50 fps footage), `motionBlur` (ADR-048: the layer's own move, any
       shader, 0.8 levels from the exact answer, ~6 % worst case), `match_cuts` (ADR-049:
       flow-sample moves ranked by direction x speed, one per clip pair, 0.46 s for 20 clips).
-- [ ] **A5 Director 4** (in progress). Done: flow/blur/match cuts in drafts (ADR-050),
-      drop hysteresis (ADR-051), voice moments over a clip's own speech with ducked music
-      and word-timed captions, audio in-points/lengths/gain curves (ADR-052). Left: more
-      than one look (palette from footage). The whip stall was an out-of-range texture
-      frame, fixed (ADR-053).
+- [x] **A5 Director 4**: flow/blur/match cuts in drafts (ADR-050), drop hysteresis
+      (ADR-051), voice moments + audio in-points/lengths/gain curves (ADR-052), the whip
+      stall fixed (ADR-053), palette split-tone with `look.tint` (ADR-054); drafts lint 100.
 - [x] **A6 Whisper on GPU** (ADR-045): pinned CUDA 12 cuBLAS runtime (2 DLLs from the
       NVIDIA wheel, sha256), preloaded; batched on CUDA. 10 min of speech: CPU 857 s ->
       CUDA 6.7 s; the speech test 22 -> 8.7 s; CPU fallback with the fix in its note.

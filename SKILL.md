@@ -73,7 +73,9 @@ exists before `K.edit`, so it can size the edit).
    music ducked to 0.25, word-timed captions from `captions.json`; `voice` in timeline.json;
    whisper on the GPU only, else a note says why not), a match cut where one clip's move
    continues in another (`match` in timeline.json, at
-   most one per 20 s), mono-to-colour at the big drop, a GSAP title. It lints 100.
+   most one per 20 s), mono-to-colour at the big drop into a split-tone from the footage's
+   own palette (`look.lift`/`look.gain`, scaled by `look.tint`: try `variants /look/tint
+   "[0, 0.5, 1]"`), a GSAP title. It lints 100.
    Export it (~10 s from clips to MP4), look, then rewrite what is generic: the idea, the
    title, the footage choices, the look. A draft is a floor.
 2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
