@@ -908,6 +908,8 @@ def _judge(source: Path) -> _Judged:
     fps = float(plan.fps)
     beats: list[int] = list(heard.beat_frames) if heard else []
     drops: list[int] = list(heard.drop_frames) if heard else []
+    firm: list[int] = list(heard.firm_drop_frames) if heard else []
+    soft: list[int] = list(heard.soft_drop_frames) if heard else []
     notes: list[str] = []
     if not plan.audio:
         notes.append("no audio track: beats/energy skipped")
@@ -923,11 +925,11 @@ def _judge(source: Path) -> _Judged:
             f"the audio has no steady pulse ({clarity:.2f} of onsets on the beat grid; music "
             f"is >= {taste.PULSE_MIN}): speech or free time, so beat and drop rules skipped"
         )
-        beats, drops = [], []
+        beats, drops, firm, soft = [], [], [], []
     library = frozenset(f.family for f in vendor.load_manifest().fonts)
     picture = seen.eyes
     findings = (
-        taste.rhythm(picture.cuts, beats, drops, picture.motion, fps)
+        taste.rhythm(picture.cuts, beats, firm, picture.motion, fps, soft)
         + taste.code(source.read_text(encoding="utf-8"), library)
         + taste.strobe([list(row) for row in picture.luma], fps)
         + taste.contrast(samples, fps)

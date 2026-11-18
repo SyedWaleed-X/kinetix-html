@@ -153,3 +153,28 @@ def test_face_cover_counts_the_type_cells_on_the_face() -> None:
     left_half = {y * 32 + x for y in range(9, 14) for x in range(8, 10)}
     assert abs(api._face_cover(face, left_half) - 0.5) < 1e-9
     assert api._face_cover(face, {0, 1, 2}) == 0.0
+
+
+def test_drops_have_hysteresis_so_a_re_encode_cannot_flip_the_verdict() -> None:
+    from fractions import Fraction
+
+    import numpy as np
+
+    from kinetix import ears
+
+    # Energy on the 20 Hz drop grid: a clear drop (rise 0.3) at 4 s and a borderline one
+    # (rise 0.205, just past DROP_MIN_RISE) at 8 s.
+    energy = np.full(240, 0.1)
+    energy[80:] += 0.3
+    energy[160:] += 0.205
+    found = dict(ears.find_drops(energy, Fraction(20)))
+    assert sorted(found) == [80, 160] and found[80] > ears.DROP_MIN_RISE + ears.DROP_MARGIN
+    assert found[160] < ears.DROP_MIN_RISE + ears.DROP_MARGIN, "borderline: not firm"
+    # The firm drop must be hit; a cut on the soft one (at 262: 7 frames from the half-beat
+    # at 255, off the grid) counts as on it, and leaving the soft one alone is no dead drop.
+    firm, soft = [120], [120, 262]
+    missed = taste.rhythm([60, 150, 300], BEATS, firm, [0.1] * 600, FPS, soft)
+    assert rules(missed) == ["drop_mid_shot"]
+    on_soft = [60, 120, 262, 300]
+    assert taste.rhythm(on_soft, BEATS, firm, [0.1] * 600, FPS, soft) == []
+    assert rules(taste.rhythm(on_soft, BEATS, firm, [0.1] * 600, FPS)) == ["off_beat_cut"]

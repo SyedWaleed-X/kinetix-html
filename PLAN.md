@@ -85,7 +85,7 @@ of ~20-40 s each, final export running while the agent writes its summary).
       match cuts (another clip, on-screen speed, <= 1 per 20 s); planner O(n^2) overlap and
       off-grid-after-drop bugs fixed. Left: captions when a clip's own speech is the audio
       (ducked music: needs audio in-points + gain envelopes), more than one look (palette
-      from footage); the drop detector's instability at its 16-drop cap (ADR-050).
+      from footage). Drop-detector flips fixed with hysteresis (ADR-051).
 - [x] **A6 Whisper on GPU** (ADR-045): pinned CUDA 12 cuBLAS runtime (2 DLLs from the
       NVIDIA wheel, sha256), preloaded; batched on CUDA. 10 min of speech: CPU 857 s ->
       CUDA 6.7 s; the speech test 22 -> 8.7 s; CPU fallback with the fix in its note.

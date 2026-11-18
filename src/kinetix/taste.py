@@ -102,8 +102,11 @@ def rhythm(
     drops: list[int],
     motion: list[float],
     fps: float,
+    soft_drops: list[int] | None = None,
 ) -> list[Finding]:
-    """Cuts vs the beat grid and drops, shot-length runs, frozen picture. Frames are indices."""
+    """Cuts vs the beat grid and drops, shot-length runs, frozen picture. Frames are indices.
+    ``drops`` must be hit; a cut on any of ``soft_drops`` (default: ``drops``) is on the
+    grid (ears.DROP_MARGIN: borderline drops flip between a song and its re-encode)."""
     found: list[Finding] = []
     tol = beat_tolerance(fps)
     if len(beats) >= MIN_BEATS:
@@ -111,7 +114,9 @@ def rhythm(
         # Drops do too: they are energy onsets, often between tracked beats, and the drop
         # rule below asks for a cut there (the first version flagged the director's own
         # drop cuts as off-beat).
-        grid = sorted({*beats, *((a + b) // 2 for a, b in pairwise(beats)), *drops})
+        grid = sorted(
+            {*beats, *((a + b) // 2 for a, b in pairwise(beats)), *drops, *(soft_drops or [])}
+        )
         for cut in cuts:
             if beats[0] - tol <= cut <= beats[-1] + tol and not _near(grid, cut, tol):
                 nearest = min(grid, key=lambda g: abs(g - cut))

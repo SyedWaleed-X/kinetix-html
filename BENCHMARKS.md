@@ -49,6 +49,12 @@ the newest releases at least two weeks old; HyperFrames ships several releases a
   agree: mean absolute difference vs KinetixHTML 0.56-0.57 (HyperFrames) and 0.70-0.74
   (Remotion) levels of 255, every 30th frame. Raw numbers: `bench/rivals/results.json`.
 
+**Rerun after A4/A5** (flow warp in `tex()`, `motionBlur`, 2026-11-18, KinetixHTML only:
+the rivals are pinned and unchanged; `BENCH_TOOLS=kinetix uv run python bench/rivals/run.py
+10 60` -> `bench/rivals/results.kinetix.json`): 10 s cold 9.7 s, warm 0.8 s, one change
+2.8 s; 60 s cold 20.4 s, warm 1.1 s, one change 3.1 s; frame-exact on every frame. Same as
+above within run-to-run noise: the new shader branches cost nothing when unused.
+
 Honest caveats: one machine, Windows (HyperFrames reports `screenshot capture` here;
 BeginFrame capture on Linux may be faster); Remotion encodes with x264 on the CPU (no
 NVENC option on Windows), at its default concurrency; KinetixHTML encodes with Chrome's

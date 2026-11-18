@@ -166,13 +166,19 @@ def thumbs(path: Path) -> np.ndarray:
     return gray(path, "select='not(mod(n\\,30))',scale=480:270:flags=area", 480 * 270)
 
 
+# BENCH_TOOLS=kinetix reruns only the named tools (e.g. after a KinetixHTML render-path
+# change: the rivals are pinned, their numbers stand) into results.<names>.json.
+ONLY = [t for t in os.environ.get("BENCH_TOOLS", "").split(",") if t] or list(TOOLS)
+CHOSEN = {name: TOOLS[name] for name in ONLY}
+
+
 def run_length(seconds: int) -> dict[str, object]:
     frames = seconds * 30
     make = [UV, "run", "python", str(HERE / "make.py"), str(seconds)]
     subprocess.run([*make, "30"], cwd=ROOT, check=True, capture_output=True)
     result: dict[str, object] = {"seconds": seconds, "frames": frames, "tools": {}}
     tools: dict[str, dict[str, object]] = {}
-    for name, tool in TOOLS.items():
+    for name, tool in CHOSEN.items():
         for cache in tool.caches:
             shutil.rmtree(cache, ignore_errors=True)
         cold = render(name)
@@ -183,12 +189,12 @@ def run_length(seconds: int) -> dict[str, object]:
             f"{seconds:>3} s {name:<12} cold {cold:6.1f} s  warm {warm:6.1f} s  {quality}",
             flush=True,
         )
-    pictures = {name: thumbs(tool.out) for name, tool in TOOLS.items()}
-    for name in TOOLS:
+    pictures = {name: thumbs(tool.out) for name, tool in CHOSEN.items()}
+    for name in CHOSEN:
         diff = np.abs(pictures[name].astype(np.int16) - pictures["kinetix"].astype(np.int16))
         tools[name]["vs_kinetix_mad"] = round(float(diff.mean()), 2)
     subprocess.run([*make, "45"], cwd=ROOT, check=True, capture_output=True)
-    for name, tool in TOOLS.items():
+    for name, tool in CHOSEN.items():
         change = render(name)
         tools[name]["change_s"] = round(change, 1)
         tools[name]["change_exact"] = check(tool.out, frames)["exact"]
@@ -203,7 +209,8 @@ def main() -> None:
     for seconds in lengths:
         done.append(run_length(seconds))
         results = {"machine": "RTX 3060 12 GB, i5-13400F, Windows 11", "lengths": done}
-        (HERE / "results.json").write_bytes(json.dumps(results, indent=1).encode())
+        out = "results.json" if len(CHOSEN) == len(TOOLS) else f"results.{'.'.join(CHOSEN)}.json"
+        (HERE / out).write_bytes(json.dumps(results, indent=1).encode())
     subprocess.run([UV, "run", "python", str(HERE / "make.py"), "10"], cwd=ROOT, check=True)
 
 

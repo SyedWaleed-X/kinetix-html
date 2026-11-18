@@ -30,6 +30,12 @@ SAMPLE_RATE = 22050  # librosa's native analysis rate; beat tracking gains nothi
 WHISPER_RATE = 16000
 DROP_WINDOW_S = 0.5  # energy is compared across windows this long either side of a frame
 DROP_MIN_RISE = 0.2  # of full-scale energy; smaller rises are phrasing, not a drop
+# Hysteresis around DROP_MIN_RISE, for judging an edit against its own export: a song whose
+# rises all sit near the threshold (one measured: 18 candidates at 0.204-0.236) flipped
+# drops in and out between the source music and the export's re-encoded audio, which differ
+# by <= 0.002 (measured). Firm drops (>= MIN + MARGIN) must be hit; a cut on any soft drop
+# (>= MIN - MARGIN, past the count cap too) is on the grid. Margin = 5x that noise.
+DROP_MARGIN = 0.01
 DROP_SPACING_S = 1.0
 # Drops are found on this fixed grid, then mapped to the caller's. Energy is normalised to
 # its peak, and a finer grid has sharper peaks: the same song analysed per 10 ms window or
@@ -51,6 +57,8 @@ class Ears:
     beat_frames: list[int]
     onset_frames: list[int]
     drop_frames: list[int]  # frames where energy jumps: where the big hits belong
+    firm_drop_frames: list[int]  # drop_frames clearly above the threshold (see DROP_MARGIN)
+    soft_drop_frames: list[int]  # anything that may be a drop, uncapped up to 4x MAX_DROPS
     energy: list[float]  # per video frame, RMS normalised to 0..1
 
 
@@ -95,8 +103,14 @@ def frame_energy(samples: Samples, fps: Fraction, frames: int) -> npt.NDArray[np
     return rms / peak if peak > 0 else rms
 
 
-def find_drops(energy: npt.NDArray[np.float64], fps: Fraction) -> list[int]:
-    """Frames where average energy after is much higher than before: the 'drop'."""
+def find_drops(
+    energy: npt.NDArray[np.float64],
+    fps: Fraction,
+    min_rise: float = DROP_MIN_RISE,
+    limit: int = MAX_DROPS,
+) -> list[tuple[int, float]]:
+    """(frame, rise) where average energy after is much higher than before: the 'drop'.
+    The ``limit`` strongest, at least DROP_SPACING_S apart, sorted by frame."""
     window = max(1, round(fps * DROP_WINDOW_S))
     if energy.size < 2 * window + 1:
         return []
@@ -105,11 +119,10 @@ def find_drops(energy: npt.NDArray[np.float64], fps: Fraction) -> list[int]:
     after = (prefix[centre + window] - prefix[centre]) / window
     before = (prefix[centre] - prefix[centre - window]) / window
     rise = after - before
-    candidates = [int(centre[i]) for i in np.flatnonzero(rise > DROP_MIN_RISE)]
+    candidates = [int(centre[i]) for i in np.flatnonzero(rise > min_rise)]
     spacing = max(1, round(fps * DROP_SPACING_S))
-    return spaced_top(
-        candidates, lambda f: float(rise[f - window]), spacing=spacing, limit=MAX_DROPS
-    )
+    chosen = spaced_top(candidates, lambda f: float(rise[f - window]), spacing=spacing, limit=limit)
+    return [(f, float(rise[f - window])) for f in chosen]
 
 
 def _to_frames(times_s: npt.ArrayLike, fps: Fraction, frames: int) -> list[int]:
@@ -129,13 +142,20 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
     onsets = librosa.onset.onset_detect(y=samples, sr=SAMPLE_RATE, units="time")
     energy = frame_energy(samples, fps, frames)
     coarse = frame_energy(samples, DROP_GRID, max(1, round(samples.size / SAMPLE_RATE * DROP_GRID)))
+
+    def on_grid(found: list[tuple[int, float]]) -> list[int]:
+        return sorted({min(round(d / DROP_GRID * fps), frames - 1) for d, _ in found})
+
+    drops = find_drops(coarse, DROP_GRID)
+    firm = [(d, r) for d, r in drops if r >= DROP_MIN_RISE + DROP_MARGIN]
+    soft = find_drops(coarse, DROP_GRID, DROP_MIN_RISE - DROP_MARGIN, 4 * MAX_DROPS)
     return Ears(
         tempo_bpm=round(float(np.atleast_1d(tempo)[0]), 2),
         beat_frames=_to_frames(beats, fps, frames),
         onset_frames=_to_frames(onsets, fps, frames),
-        drop_frames=sorted(
-            {min(round(d / DROP_GRID * fps), frames - 1) for d in find_drops(coarse, DROP_GRID)}
-        ),
+        drop_frames=on_grid(drops),
+        firm_drop_frames=on_grid(firm),
+        soft_drop_frames=on_grid(soft),
         energy=[round(float(value), 4) for value in energy],
     )
 
