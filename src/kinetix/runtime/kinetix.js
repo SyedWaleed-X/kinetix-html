@@ -603,6 +603,10 @@
         open();
         // Calls are serialised per clip: the decoder is a single in-order pipeline.
         resource.decode = (k) => {
+          // A frame the clip does not have never arrives: say so instead of waiting.
+          if (!(Number.isInteger(k) && k >= 0 && k < resource.frames)) {
+            return Promise.reject(new Error(`video ${src}: frame ${k} is outside 0..${resource.frames - 1}`));
+          }
           const result = queue.then(() => take(k));
           queue = result.catch(() => {}); // one failed frame must not poison later seeks
           return result;
@@ -713,7 +717,12 @@
       return Object.entries(textures).map(([name, value]) => {
         const [resource, frame] = Array.isArray(value) ? value : [value, undefined];
         if (!resource || !resource.kind) throw new Error(`textures.${name}: expected a resource from k.video/k.html/k.canvas`);
-        const sourceFrame = resource.kind === 'video' ? (frame ?? resource.frameAt(local, 0)) : undefined;
+        // An explicit frame holds the clip's last frame past its end, like a draw's frame.
+        // Unclamped, a whip whose outgoing shot ran to its clip's end asked the decoder for
+        // frame 327 of a 327-frame clip and the export waited forever (ADR-053).
+        const sourceFrame = resource.kind === 'video'
+          ? (frame === undefined ? resource.frameAt(local, 0) : Math.min(Math.max(Math.round(frame), 0), resource.frames - 1))
+          : undefined;
         return { name, resource, sourceFrame, key: undefined };
       });
     }

@@ -83,8 +83,8 @@ of ~20-40 s each, final export running while the agent writes its summary).
 - [ ] **A5 Director 4** (in progress). Done: flow/blur/match cuts in drafts (ADR-050),
       drop hysteresis (ADR-051), voice moments over a clip's own speech with ducked music
       and word-timed captions, audio in-points/lengths/gain curves (ADR-052). Left: more
-      than one look (palette from footage); the pre-existing renderer stall on one whip
-      (ADR-052, Open).
+      than one look (palette from footage). The whip stall was an out-of-range texture
+      frame, fixed (ADR-053).
 - [x] **A6 Whisper on GPU** (ADR-045): pinned CUDA 12 cuBLAS runtime (2 DLLs from the
       NVIDIA wheel, sha256), preloaded; batched on CUDA. 10 min of speech: CPU 857 s ->
       CUDA 6.7 s; the speech test 22 -> 8.7 s; CPU fallback with the fix in its note.

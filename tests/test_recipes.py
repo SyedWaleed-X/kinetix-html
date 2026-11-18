@@ -67,6 +67,12 @@ def _cases() -> dict[str, str]:
         " textures: { from: [bar, 5] } });",
         "square_leaving": "s.draw(clip, { frame: 30, shader: fx.whip, uniforms: { p: 0 },"
         " textures: { from: [sq, 10] } });",
+        # p = 0 shows the outgoing texture alone: frame 45 of a 40-frame clip must hold the
+        # last frame (it used to wait forever on a frame the decoder never produces).
+        "from_past_end": "s.draw(clip, { frame: 4, shader: fx.whip, uniforms: { p: 0 },"
+        " textures: { from: [clip, 45] } });",
+        "from_last": "s.draw(clip, { frame: 4, shader: fx.whip, uniforms: { p: 0 },"
+        " textures: { from: [clip, 39] } });",
     }
     for name in TRANSITIONS:
         for p in (0, 0.05, 0.4, 0.49, 0.51, 1):
@@ -182,3 +188,8 @@ def test_whip_degrees_name_where_the_content_travels(board: dict) -> None:
         centroid_x(board["bar"]),
         centroid_x(board["bar_whip"]),
     )
+
+
+def test_a_texture_frame_past_the_clip_end_holds_the_last_frame(board: dict) -> None:
+    assert np.array_equal(board["from_past_end"], board["from_last"])
+    assert level(board, "from_last") > level(board, "f36"), "it is the last, brightest frame"
