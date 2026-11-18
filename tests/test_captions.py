@@ -1,18 +1,14 @@
 """Captions: phrases break where speech does, lines balance, and word times match the audio."""
 
-import importlib.util
 import json
-import sys
 from fractions import Fraction
 from pathlib import Path
-from shutil import which
 
 import numpy as np
 import pytest
 
 from conftest import in_page
 from kinetix import api, captions, ears
-from kinetix.proc import run
 
 FPS = Fraction(25)
 
@@ -63,30 +59,9 @@ SENTENCE = "Cut it. Then cut it again, faster."
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(
-    sys.platform != "win32" or importlib.util.find_spec("faster_whisper") is None,
-    reason="real speech comes from Windows SAPI; needs the audio tier",
-)
-def test_word_times_line_up_with_the_audio(tmp_path: Path) -> None:
+def test_word_times_line_up_with_the_audio(talk: Path, tmp_path: Path) -> None:
     # Regression: whisper was fed 22050 Hz samples as 16 kHz, so every word came 1.378x late.
-    wav = tmp_path / "voice.wav"
-    script = (
-        "Add-Type -AssemblyName System.Speech;"
-        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
-        f"$s.SetOutputToWaveFile('{wav}'); $s.Speak('{SENTENCE}'); $s.Dispose()"
-    )
-    made = run(["powershell", "-NoProfile", "-Command", script], timeout=60.0)
-    assert made.ok and wav.is_file(), made.stderr
-    ffmpeg = which("ffmpeg")
-    assert ffmpeg is not None
-    clip = tmp_path / "talk.mp4"
-    muxed = run(
-        [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-         "color=c=gray:s=320x180:r=25", "-i", str(wav), "-shortest", "-c:v", "libx264",
-         "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", str(clip)],
-        timeout=60.0,
-    )  # fmt: skip
-    assert muxed.ok, muxed.stderr
+    clip = talk
     seen = api.analyze(str(clip), words=True)
     full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
     spoken = [w["text"].strip(".,").lower() for w in full["words"]]

@@ -754,10 +754,11 @@ def _voice(
     if why:
         return None, [], f"no voice moment: whisper would run on the CPU ({why.split(' (fix')[0]})"
     best: tuple[int, ClipSummary, Analysis] | None = None
-    for clip in talking:
-        heard = analyze(str(root / clip.name), words=True)
-        if best is None or heard.word_count > best[0]:
-            best = (heard.word_count, clip, heard)
+    with ears.whisper_loaded():  # one model load for every talking clip
+        for clip in talking:
+            heard = analyze(str(root / clip.name), words=True)
+            if best is None or heard.word_count > best[0]:
+                best = (heard.word_count, clip, heard)
     if best is None or best[0] < MIN_VOICE_WORDS:
         return None, [], ""
     _, clip, heard = best

@@ -91,9 +91,9 @@ of ~20-40 s each, final export running while the agent writes its summary).
       on every frame for all: one change 2.9-3.1 s vs 28-123 s (HyperFrames) and 44-241 s
       (Remotion); like-for-like full re-render 5.6-9x / 11-18x faster. Stress: 9:16 OK, odd
       sizes and offline now give exact fixes, 0 orphan processes after hard kills.
-- [ ] **A8 Suite health**: back under 2 min (whisper GPU, more tests through `in_page`).
-      Now 123 s: whisper on GPU (speech test 22 -> 6 s) and precompiled bytecode (agent
-      shells disable .pyc writes: ~25 s of recompiling torch/librosa per run).
+- [~] **A8 Suite health** (ADR-055): 128 s (220 tests, budget 150). Whisper kept loaded
+      across a draft (2 clips 3.46 -> 1.79 s), one spoken clip per session. Under 120 s
+      needs a shared export across the 1-3 s tests or xdist with a pinned GPU group.
 
 ## Phase B — Kinetix Studio (human GUI, same data as the agent)
 Served by the same 127.0.0.1 server; vanilla HTML/CSS/JS + Canvas2D timeline; zero

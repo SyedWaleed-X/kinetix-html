@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -94,3 +96,31 @@ def in_page[T](edit: Path, fn: Callable[[Page], T]) -> T:
 
     active = session.ACTIVE
     return active.run(opened) if active is not None else opened()
+
+
+SPOKEN = "Cut it. Then cut it again, faster."
+
+
+@pytest.fixture(scope="session")
+def talk(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A gray 640x360@30 clip saying SPOKEN (Windows SAPI). Made once per session: the
+    captions and the voice-moment tests use the same bytes, so the second one finds its
+    analysis and transcript in the content cache (TTS + whisper ran twice before)."""
+    if sys.platform != "win32" or importlib.util.find_spec("faster_whisper") is None:
+        pytest.skip("real speech comes from Windows SAPI; needs the audio tier")
+    folder = tmp_path_factory.mktemp("talk")
+    wav, out = folder / "voice.wav", folder / "talk.mp4"
+    script = (
+        "Add-Type -AssemblyName System.Speech;"
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+        f"$s.SetOutputToWaveFile('{wav}'); $s.Speak('{SPOKEN}'); $s.Dispose()"
+    )
+    made = run(["powershell", "-NoProfile", "-Command", script], timeout=60.0)
+    assert made.ok and wav.is_file(), made.stderr
+    ffmpeg = which("ffmpeg")
+    assert ffmpeg is not None
+    gray = "color=c=gray:s=640x360:r=30"
+    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", gray, "-i", str(wav), "-shortest"]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", str(out)]
+    assert run(cmd, timeout=60.0).ok
+    return out

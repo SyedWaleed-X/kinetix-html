@@ -1,9 +1,7 @@
 """Director: the draft's pacing rules hold as numbers, and clips in -> an exportable edit."""
 
-import importlib.util
 import json
 import shutil
-import sys
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
@@ -128,26 +126,6 @@ def test_title_looks_are_the_shots_under_the_title() -> None:
         assert any(a - 1e-3 <= at_s <= b + 1e-3 for a, b in plays), (clip, at_s, plays)
 
 
-def _spoken_clip(out: Path, sentence: str) -> bool:
-    """A gray clip saying ``sentence`` (Windows SAPI voice); False where that cannot run."""
-    if sys.platform != "win32" or importlib.util.find_spec("faster_whisper") is None:
-        return False
-    wav = out.with_suffix(".wav")
-    script = (
-        "Add-Type -AssemblyName System.Speech;"
-        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
-        f"$s.SetOutputToWaveFile('{wav}'); $s.Speak('{sentence}'); $s.Dispose()"
-    )
-    assert run(["powershell", "-NoProfile", "-Command", script], timeout=60.0).ok
-    ffmpeg = shutil.which("ffmpeg")
-    assert ffmpeg is not None
-    gray = "color=c=gray:s=640x360:r=30"
-    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", gray, "-i", str(wav), "-shortest"]
-    assert run([*cmd, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", str(out)]).ok
-    wav.unlink()
-    return True
-
-
 @pytest.mark.slow
 def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_path: Path) -> None:
     folder = tmp_path / "trip" / "clips"
@@ -263,7 +241,7 @@ def test_a_voice_moment_is_one_real_time_shot_and_its_frames_stay_its_own() -> N
 
 @pytest.mark.slow
 def test_a_talking_clip_gets_a_voice_moment_with_the_music_ducked(
-    clip: Path, tmp_path: Path
+    clip: Path, talk: Path, tmp_path: Path
 ) -> None:
     folder = tmp_path / "talk" / "clips"
     folder.mkdir(parents=True)
@@ -273,8 +251,7 @@ def test_a_talking_clip_gets_a_voice_moment_with_the_music_ducked(
     # 22.5 s of the click track as music: a 3 s line is a moment in it, not the whole edit.
     music = [ffmpeg, "-v", "error", "-stream_loop", "4", "-i", str(clip), "-vn", "-c:a", "copy"]
     assert run([*music, "-y", str(folder / "music.m4a")], timeout=60.0).ok
-    if not _spoken_clip(folder / "talk.mp4", "Cut it. Then cut it again, faster."):
-        pytest.skip("real speech comes from Windows SAPI; needs the audio tier")
+    shutil.copyfile(talk, folder / "talk.mp4")
     made = api.draft(str(folder), title="Talk")
     edit = Path(made.path).parent
     voice = json.loads((edit / "timeline.json").read_text(encoding="utf-8"))["voice"]
@@ -290,11 +267,12 @@ def test_a_talking_clip_gets_a_voice_moment_with_the_music_ducked(
         return tracks, page.evaluate("() => document.getElementById('cap').textContent")
 
     tracks, caption = in_page(edit, look)
-    music_track, talk = tracks
+    music_track, talk_track = tracks
     # Ramps of 12 frames either side; a stop before frame 0 is dropped (the voice may open).
     duck = [[a - 12, 1], [a, 0.25], [b, 0.25], [b + 12, 1]]
     assert music_track["gain"] == [s for s in duck if s[0] >= 0], music_track
-    assert talk["at"] == a and talk["from"] == voice["src"] and talk["length"] == b - a, talk
+    assert talk_track["at"] == a and talk_track["from"] == voice["src"], talk_track
+    assert talk_track["length"] == b - a, talk_track
     assert "cut" in caption.lower(), caption  # the words are on screen mid-moment
 
 

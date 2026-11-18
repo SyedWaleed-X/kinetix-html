@@ -9,6 +9,8 @@ from __future__ import annotations
 import gc
 import importlib
 import importlib.util
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -172,8 +174,29 @@ def whisper_off_gpu() -> str:
     return vendor.load_runtime("cuda12_cublas")
 
 
+# Inside whisper_loaded(): device -> (model, runner), kept between transcriptions.
+_KEPT: dict[str, tuple[Any, Any]] = {}
+_KEEPING: list[bool] = []
+
+
+@contextmanager
+def whisper_loaded() -> Generator[None]:
+    """Keep the whisper model loaded for every transcription inside the block, and free it
+    on exit (one CUDA model at a time still holds outside it). A draft transcribes each
+    clip that has sound: loading the model per clip cost ~2.5 s each (measured)."""
+    _KEEPING.append(True)
+    try:
+        yield
+    finally:
+        _KEEPING.pop()
+        if not _KEEPING:
+            _KEPT.clear()
+            gc.collect()
+
+
 def transcribe(src: Path, fps: Fraction, *, model_name: str = "small") -> Transcript:
-    """Word-level transcript on the frame grid. The model is unloaded before returning."""
+    """Word-level transcript on the frame grid. The model is unloaded before returning,
+    unless inside whisper_loaded()."""
     if importlib.util.find_spec("faster_whisper") is None:
         raise KinetixError("audio tier is not installed", fix=AUDIO_FIX)
     whisper: Any = importlib.import_module("faster_whisper")
@@ -185,10 +208,17 @@ def transcribe(src: Path, fps: Fraction, *, model_name: str = "small") -> Transc
             failures.append(f"{device}: {missing}")
             continue
         try:
-            model = whisper.WhisperModel(model_name, device=device, compute_type=compute_type)
-            # On CUDA, batch the VAD chunks: 10 min of speech 141 -> 6.7 s, same words (the
-            # sequential run misheard more), word starts p95 94 vs 65 ms (ADR-045).
-            runner = whisper.BatchedInferencePipeline(model=model) if device == "cuda" else model
+            if device in _KEPT:
+                model, runner = _KEPT[device]
+            else:
+                model = whisper.WhisperModel(model_name, device=device, compute_type=compute_type)
+                # On CUDA, batch the VAD chunks: 10 min of speech 141 -> 6.7 s, same words (the
+                # sequential run misheard more), word starts p95 94 vs 65 ms (ADR-045).
+                runner = (
+                    whisper.BatchedInferencePipeline(model=model) if device == "cuda" else model
+                )
+                if _KEEPING:
+                    _KEPT[device] = (model, runner)
             extra = {"batch_size": WHISPER_BATCH} if device == "cuda" else {}
             segments, info = runner.transcribe(
                 samples, word_timestamps=True, vad_filter=True, **extra
@@ -201,7 +231,8 @@ def transcribe(src: Path, fps: Fraction, *, model_name: str = "small") -> Transc
         except (RuntimeError, ValueError, OSError) as exc:
             failures.append(f"{device}: {str(exc).splitlines()[0][:120]}")
             continue
-        del model
-        gc.collect()
+        del model, runner
+        if not _KEEPING:
+            gc.collect()
         return Transcript(words, str(info.language), device, "; ".join(failures))
     raise KinetixError(f"whisper failed on every device: {'; '.join(failures)}", fix=AUDIO_FIX)

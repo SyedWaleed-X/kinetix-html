@@ -1,8 +1,8 @@
-# HANDOFF (Last Updated: 2026-11-19 06:40)
+# HANDOFF (Last Updated: 2026-11-19 07:40)
 
 - **Phase / Milestone:** PLAN Phase A. Done: A1-A7 incl. **A4** (ADR-047/048/049) and
   **A5** (ADR-050..054: drafts with flow, blur, match cuts, voice moments, palette tint;
-  drop hysteresis; whip stall fixed). Left in Phase A: A8 suite health. Then Phase B.
+  drop hysteresis; whip stall fixed). A8 partly (ADR-055: 128 s, budget 150). Next: Phase B.
 - **Active Goal:** the speed-of-light loop (PLAN): a 5-min edit in ~3-5 min of agent time.
 
 - **Environment Status:** doctor OK (whisper CUDA). Dogfood folders (gitignored):
@@ -11,7 +11,9 @@
   (v60 = 60 s voice draft, pal2 = palette draft). No server or worktree left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest **220 passed, 134 s** wall (budget 150).
+  - Gate: ruff + format + ty clean; pytest **220 passed, ~128 s** wall (budget 150).
+  - A8 (ADR-055): whisper kept loaded across a draft (3.46 -> 1.79 s for 2 clips);
+    shared `talk` session fixture (voice test 6.4 -> 4.1 s).
   - voice60 60 s draft: export 23 s at 186 fps, lint 100 (was a hang: ADR-053).
   - `api.palette`: montage shadows warm-red, park footage green/sky; 0.6-1.2 s a draft.
   - Benchmarks (KinetixHTML side after A4/A5 runtime): unchanged, frame-exact.
@@ -31,10 +33,9 @@
   - Borderline drops: lint judges firm (>= 0.21), exempts soft (>= 0.19) (ADR-051).
 
 - **Exact Next 1–3 Steps:**
-  1. A8 suite < 120 s (now 134 s): `pytest --durations=15`; draft tests pay flow +
-     whisper + export; share drafts/exports between tests (module fixtures, `in_page`).
-  2. Phase B (Studio) per PLAN: B1 timeline over timeline.json + patch.
-  3. Rerun `bench/rivals/run.py` (all tools) with newer rival pins before quoting.
+  1. Phase B (Studio) per PLAN: B1 timeline over timeline.json + patch.
+  2. Rerun `bench/rivals/run.py` (all tools) with newer rival pins before quoting.
+  3. A8 rest only if the suite nears 150 s (ADR-055 Revisit).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-047..054 | `SKILL.md` draft, k.audio | `PLAN.md`
+- **Read On Demand:** `DECISIONS.md` ADR-047..055 | `SKILL.md` draft, k.audio | `PLAN.md`
