@@ -13,7 +13,7 @@
   browser pane viewport reset.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 259 green, 141 s wall (earlier runs today
+  - Gate: ruff + format + ty clean; pytest 258 green, 141 s wall (earlier runs today
     125 / 132 s; it swings ~10 s run to run).
   - B5 loop: MCP patch nudged a cut off the grid -> MCP review lint 97 -> open Studio
     showed it untouched, F -> frame 562, footer "off_beat_cut ... -> move the cut to frame
