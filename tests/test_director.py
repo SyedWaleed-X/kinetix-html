@@ -6,11 +6,14 @@ from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 from playwright.sync_api import Page
 
 from conftest import in_page
-from kinetix import api, director, taste
+from kinetix import api, director, session, taste
+from kinetix import export as export_pass
 from kinetix.errors import KinetixError
 from kinetix.proc import run
 
@@ -131,13 +134,23 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     folder = tmp_path / "trip" / "clips"
     folder.mkdir(parents=True)
     shutil.copyfile(clip, folder / "a.mp4")
-    made = api.draft(str(folder), title="Test Draft")
+    # As in the MCP server: the draft queues its first render on the browser thread and
+    # returns (ADR-060); tests and `watch` work ahead only when asked.
+    active = session.ACTIVE
+    assert active is not None, "the suite runs in one warm session"
+    active.ahead = True
+    try:
+        made = api.draft(str(folder), title="Test Draft")
+    finally:
+        active.ahead = False
     assert Path(made.path).is_file() and made.cuts >= 2
     assert Path(made.path).parent.name == "clips-draft"
     data = json.loads((Path(made.path).parent / "timeline.json").read_text(encoding="utf-8"))
     assert data["title"] == "TEST DRAFT" and len(data["cuts"]) == made.cuts, "data, not code"
-    result = api.export(str(Path(made.path).parent), bitrate_mbps=2.0)
+    # The first export queues behind that render and finds every segment made.
+    result = api.export(str(Path(made.path).parent))
     assert abs(result.frames - made.duration_s * 60) <= 1
+    assert result.segments_rendered == 0 < result.segments, result
     # The linter judges the exported picture and sound, not the plan: a draft cut on the beat
     # grid must read as on the beat after rendering (whips and punches included).
     judged = api.review(str(Path(made.path).parent))
@@ -148,10 +161,36 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     folder_of = str(Path(made.path).parent)
     hit = data["cuts"][1]["at"]
     api.patch(folder_of, json.dumps([{"op": "add", "path": "/drops/-", "value": hit}]))
-    api.export(folder_of, bitrate_mbps=2.0)
+    api.export(folder_of)
     api.patch(folder_of, json.dumps([{"op": "replace", "path": "/look/punch", "value": 0.05}]))
-    again = api.export(folder_of, bitrate_mbps=2.0)
+    again = api.export(folder_of)
     assert 0 < again.segments_rendered <= 2 < again.segments, (hit, again)
+    # Effect stacks (B4): a [selector] reaches every cut's stack. An effect that is off adds
+    # no draw command, so the frames are the ones exported above: nothing re-renders
+    # (ADR-056's rule; switching one on and off again lands back on these same keys).
+    invert = {"fx": "kx_invert", "on": True}
+
+    def patch(path: str, value: object, op: str = "replace") -> None:
+        api.patch(folder_of, json.dumps([{"op": op, "path": path, "value": value}]))
+
+    patch("/cuts/[all]/fx", [{**invert, "on": False}], op="add")
+    assert api.export(folder_of).segments_rendered == 0
+    # Each effect is a pass over the one before: inverting twice is the plain picture again,
+    # once is its negative (before the finish grade, so not an exact 255 - x).
+    middle = round(made.duration_s * 30)
+
+    def frame() -> np.ndarray:
+        png, _ = export_pass.render_frame(Path(made.path), middle)
+        return np.asarray(cv2.imread(str(png)), dtype=np.int16)
+
+    plain = frame()
+    patch("/cuts/[all]/fx", [invert, invert])
+    assert np.abs(frame() - plain).max() <= 1
+    patch("/cuts/[all]/fx/1/on", False)
+    assert np.abs(frame() - plain).mean() > 60
+    patch("/cuts/0/fx/0/fx", "kx_invret")
+    with pytest.raises(KinetixError, match=r"/cuts/0/fx/0: no effect .kx_invret.; one of kx_zoom"):
+        frame()
     with pytest.raises(KinetixError, match="already exists"):
         api.draft(str(folder))
 
@@ -312,3 +351,29 @@ def test_palette_reads_the_shadow_and_highlight_hues_of_real_frames(tmp_path: Pa
     assert shadow[2] > 0.3 > shadow[0], shadow
     assert highlight[0] > 0.1 > highlight[2], highlight
     assert api.palette([clip]) == (shadow, highlight), "cached: the same tones, no decode"
+
+
+def test_a_cubic_bezier_ease_is_the_css_curve() -> None:
+    # Known answers. Control points on the diagonal: y(t) = x(t), so the ease is u itself.
+    on_diagonal = director.ease_of("cubic-bezier(0.2, 0.2, 0.7, 0.7)")
+    # x1 = 1/3, x2 = 2/3 makes x(t) = t, so y is the Bernstein cubic of u in closed form.
+    linear_x = director.ease_of("cubic-bezier(0.3333333333333333, 0.9, 0.6666666666666666, -0.4)")
+    # A steep one (x1 = x2 = 1) where Newton meets a flat slope near u = 0 and falls back.
+    steep = director.ease_of("cubic-bezier(1, 0, 1, 1)")
+    for k in range(1, 100):
+        u = k / 100
+        assert on_diagonal(u) == pytest.approx(u, abs=1e-11), u
+        cubic = 3 * (1 - u) ** 2 * u * 0.9 + 3 * (1 - u) * u**2 * -0.4 + u**3
+        assert linear_x(u) == pytest.approx(cubic, abs=1e-11), u
+        t = 1 - (1 - u) ** (1 / 3)  # x(t) = 1 - (1 - t)^3 for x1 = x2 = 1
+        assert steep(u) == pytest.approx(3 * (1 - t) * t**2 + t**3, abs=1e-9), u
+    css_ease = director.ease_of("cubic-bezier(0.25, 0.1, 0.25, 1)")  # CSS `ease`
+    assert css_ease(0.5) == pytest.approx(0.8024033877, abs=1e-9)
+    assert director.ease_of("cubic-bezier( .25 ,.1, .25,1 )") is not director.EASES["linear"]
+    # As K.key does: x outside 0..1, a malformed string or an unknown name is linear.
+    for name in ("cubic-bezier(1.2, 0, 0.5, 1)", "cubic-bezier(0, 0, 1)", "bounce", "toString"):
+        assert director.ease_of(name) is director.EASES["linear"], name
+    stops = ((0, 0.5, "linear"), (60, 2.0, "cubic-bezier(0.2, 0.2, 0.7, 0.7)"))
+    assert director.consumed_s(stops, 60) == pytest.approx(
+        sum(0.5 + 1.5 * (i + 0.5) / 60 for i in range(60)) / 60, abs=1e-12
+    ), "a diagonal bezier integrates like linear"

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Generator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,7 +47,10 @@ class _Tab:
 
 
 class Session:
-    def __init__(self) -> None:
+    def __init__(self, *, ahead: bool = False) -> None:
+        # ahead: work an agent will ask for next may start before it asks (`ahead_of_time`).
+        # The MCP server's session only: a `watch` or a test asks for exactly what it needs.
+        self.ahead = ahead
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kinetix-browser")
         self._thread: int | None = None
         self._playwright: Playwright | None = None
@@ -63,6 +66,15 @@ class Session:
         if self.on_thread():
             return fn(*args, **kwargs)
         return cast(T, self._worker.submit(self._enter, fn, args, kwargs).result())
+
+    def ahead_of_time(self, fn: Callable[..., T], /, *args: Any) -> Future[T] | None:  # noqa: ANN401
+        """Queue ``fn`` on the browser thread without waiting, if this session works ahead.
+        The thread runs one job at a time, so a later `run` of the same work waits for this
+        one and then finds its results cached; a failure here is the page's own error,
+        which that later call reports."""
+        if not self.ahead:
+            return None
+        return cast(Future[T], self._worker.submit(self._enter, fn, args, {}))
 
     def _enter(self, fn: Callable[..., T], args: tuple[Any, ...], kwargs: dict[str, Any]) -> T:
         self._thread = threading.get_ident()
@@ -142,11 +154,11 @@ class Session:
 
 
 @contextmanager
-def activated() -> Generator[Session]:
+def activated(*, ahead: bool = False) -> Generator[Session]:
     """Install a session as ACTIVE for the duration of a long-running command. Nested use
     (a test inside the suite's warm session) restores the outer one afterwards."""
     global ACTIVE
-    outer, session = ACTIVE, Session()
+    outer, session = ACTIVE, Session(ahead=ahead)
     ACTIVE = session
     try:
         yield session

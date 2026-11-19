@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import mimetypes
 import re
+import socket
+import sys
 import threading
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
@@ -76,6 +78,18 @@ class _Server(ThreadingHTTPServer):
         self.root = root.resolve() if root else None
         self.sink = sink.resolve() if sink else None
         self.mounts = {f"/{name.strip('/')}/": folder.resolve() for name, folder in mounts.items()}
+
+    def handle_error(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
+    ) -> None:
+        # Chrome drops idle keep-alive connections when a page closes: the next readline
+        # raises ConnectionAbortedError, which socketserver printed as a traceback after
+        # every CLI render. Routine, like an aborted Range write; anything else still prints.
+        if isinstance(
+            sys.exc_info()[1], ConnectionAbortedError | ConnectionResetError | BrokenPipeError
+        ):
+            return
+        super().handle_error(request, client_address)
 
 
 class _Handler(BaseHTTPRequestHandler):

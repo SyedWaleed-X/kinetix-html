@@ -17,7 +17,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font: 13px/1.35 system-ui, sans-serif; }
-  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; }
+  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto; }
   header { display: flex; gap: 16px; align-items: center; padding: 8px 14px;
     border-bottom: 1px solid var(--line); background: var(--panel); }
   header b { font-weight: 650; letter-spacing: 0.02em; }
@@ -51,12 +51,24 @@
   #apply input { flex: 1; background: #0b0b0c; color: var(--ink); border: 1px solid var(--line);
     border-radius: 4px; padding: 6px 8px; font: 13px ui-monospace, monospace; }
   #apply span { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  /* The cut inspector (B4, E): the shot's speed curve and its effect stack. */
+  #inspect { display: none; grid-template-columns: minmax(0, 1fr) 320px; height: 200px;
+    border-top: 1px solid var(--line); background: var(--panel); }
+  #inspect.open { display: grid; }
+  #curve { width: 100%; height: 100%; display: block; cursor: default; }
+  #fx { border-left: 1px solid var(--line); padding: 8px 10px; overflow: auto; font-size: 12px; }
+  #fx .row { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+  #fx .row.off { color: var(--dim); }
+  #fx small { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  #fx button, #fx select { background: var(--line); color: var(--ink); border: 0; border-radius: 3px;
+    font: inherit; padding: 1px 6px; cursor: pointer; }
+  #fx .hint { color: var(--dim); margin-top: 6px; }
 </style>
 <header>
   <b>Kinetix Studio</b>
   <span class="keys">Space play · ←/→ frame (Shift 10) · ↑/↓ cut · J/K/L shuttle · S split ·
     X delete · M marker · N note for the agent · B snap · drag a cut edge to roll ·
-    Ctrl/Shift-click select · A apply ·
+    Ctrl/Shift-click select · A apply · E speed curve + effects ·
     Ctrl+Z/Y</span>
   <button id="snap" class="on" title="B: snap drags and markers to beats">snap</button>
   <button id="undo" title="Ctrl+Z">undo</button>
@@ -64,6 +76,7 @@
 </header>
 <div id="stage"><iframe id="player" title="edit"></iframe>
   <div id="overlay"></div><div id="box" class="box"></div></div>
+<div id="inspect"><canvas id="curve"></canvas><div id="fx"></div></div>
 <canvas id="tl"></canvas>
 <div id="note"><input id="note-text" spellcheck="true"
   placeholder="what should change here? (drag on the picture to point at something)">
@@ -179,7 +192,7 @@
   }
   async function edit(request, label) {
     const answer = await post('/__kinetix/studio/edit', request);
-    if (answer) say(`${label}: ${answer.paths.slice(0, 4).join(', ')}`
+    if (answer) say(`${label}: ${[...new Set(answer.paths)].slice(0, 4).join(', ')}`
       + (answer.ops > 4 ? ` … ${answer.ops} ops` : ''));
     return answer;
   }
@@ -228,6 +241,14 @@
         break;
       }
       case 'KeyB': setSnap(!snap); break;
+      case 'KeyE': toggleInspect(); break;
+      case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5':
+      case 'Digit6': case 'Digit7': case 'Digit8': case 'Digit9': {
+        if (!inspectEl.classList.contains('open')) return;
+        const n = Number(e.code.slice(5)) - 1, c = inspected();
+        if (n < c.fx.length) edit({ kind: 'fx', cut: c.i, toggle: n }, `fx ${n + 1} on #${c.i}`);
+        break;
+      }
       default: return;
     }
   }
@@ -332,6 +353,7 @@
       if (x1 < 0 || x0 > w) return;
       ctx.fillStyle = selected.has(c.i) ? css('--sel') : (k % 2 ? css('--cut-b') : css('--cut-a'));
       ctx.fillRect(x0, cy, Math.max(1, x1 - x0 - 1), ch);
+      const live = c.fx.filter((e) => e.on !== false).length;
       if (preview.has(c.i)) { // the apply bar's selector names this cut
         ctx.strokeStyle = css('--drop'); ctx.lineWidth = 2;
         ctx.strokeRect(x0 + 1, cy + 1, Math.max(1, x1 - x0 - 3), ch - 2);
@@ -346,6 +368,9 @@
       if (x1 - x0 > 22) {
         ctx.fillStyle = selected.has(c.i) ? '#111' : css('--ink');
         ctx.fillText(`#${c.i}${x1 - x0 > 90 ? ' ' + c.clip : ''}`, x0 + 4, cy + ch - 4, x1 - x0 - 8);
+      }
+      if (live && x1 - x0 > 30) { // the shot has effects on
+        ctx.fillStyle = css('--marker'); ctx.fillText(`fx${live}`, x1 - 26, cy + 11);
       }
     });
     // Drops D1..: through the cuts row.
@@ -387,6 +412,7 @@
       + `${snap ? ' · snap' : ''}`
       + (near ? ` · note #${near.i}${near.done ? ' (done)' : ''}: ${near.text}${near.reply ? ` → ${near.reply}` : ''}` : '');
     showBox();
+    drawInspect();
   }
 
   async function refresh(reloadEdit) {
@@ -525,9 +551,221 @@
     if (answer) closeNote();
   });
 
+  // ---- the cut inspector (B4, E): the shot's speed curve (k.ramp stops) and its effects.
+  // The curve is drawn with the edit's own K.key (the function that plays it), so what you
+  // see is what renders. Drags edit a local copy; the mouse-up sends ONE patch (kind speed,
+  // checked and guarded in Python, which refuses a curve that runs out of footage).
+  const inspectEl = document.getElementById('inspect'), curve = document.getElementById('curve');
+  const cctx = curve.getContext('2d'), fxEl = document.getElementById('fx');
+  const PAD = { l: 44, r: 14, t: 12, b: 20 };
+  // Named eases as cubic-bezier handles start out (easings.net fits); the named curve stays
+  // until a handle is dragged. outElastic has none: its segment shows no handles.
+  const BEZIERS = { linear: [0, 0, 1, 1], inQuad: [0.11, 0, 0.5, 0], outQuad: [0.5, 1, 0.89, 1],
+    inCubic: [0.32, 0, 0.67, 0], outCubic: [0.33, 1, 0.68, 1], inOutCubic: [0.65, 0, 0.35, 1],
+    inQuint: [0.64, 0, 0.78, 0], outQuint: [0.22, 1, 0.36, 1], inExpo: [0.7, 0, 0.84, 0],
+    outExpo: [0.16, 1, 0.3, 1], outBack: [0.34, 1.56, 0.64, 1] };
+  const handlesOf = (ease) => {
+    const m = /^cubic-bezier\(([^)]*)\)$/.exec(ease || '');
+    return m ? m[1].split(',').map(Number) : BEZIERS[ease || 'linear'] || null;
+  };
+  let edited = null; // { i, stops, vmax, drag } while a curve is being dragged
+  const pageK = () => (player.contentWindow && player.contentWindow.Kinetix) || null;
+  const inspected = () => (selected.size === 1 ? model.cuts.find((c) => selected.has(c.i)) : null) || cutAt(frame);
+  const shotFrames = (c) => Math.round(c.end * model.fps) - Math.round(c.at * model.fps);
+  function toggleInspect() {
+    inspectEl.classList.toggle('open');
+    draw();
+  }
+  function geometry(c, stops) {
+    const w = curve.clientWidth, h = curve.clientHeight, len = shotFrames(c);
+    const vmax = edited ? edited.vmax : Math.max(2, Math.ceil(Math.max(...stops.map((s) => s[1])) * 1.25 * 2) / 2);
+    const x = (f) => PAD.l + (f / len) * (w - PAD.l - PAD.r);
+    const y = (v) => PAD.t + (1 - v / vmax) * (h - PAD.t - PAD.b);
+    return { w, h, len, vmax, x, y, f: (px) => (px - PAD.l) / (w - PAD.l - PAD.r) * len,
+      v: (py) => (1 - (py - PAD.t) / (h - PAD.t - PAD.b)) * vmax };
+  }
+  // Handle points of segment n (stop n-1 -> stop n, eased by stop n's ease), in curve units.
+  function handlePoints(stops, n) {
+    const [fa, va] = stops[n - 1], [fb, vb, ease] = stops[n];
+    const b = handlesOf(ease);
+    if (!b || Math.abs(vb - va) < 1e-9) return null; // a flat segment: its ease changes nothing
+    return [[fa + b[0] * (fb - fa), va + b[1] * (vb - va)], [fa + b[2] * (fb - fa), va + b[3] * (vb - va)]];
+  }
+  function sourceUse(stops, len) {
+    const K = pageK();
+    if (!K) return null;
+    let used = 0;
+    for (let i = 0; i < len; i++) used += K.key(i + 0.5, stops) / model.fps; // k.ramp's midpoint sum
+    return used;
+  }
+  function drawInspect() {
+    if (!inspectEl.classList.contains('open')) return;
+    const c = edited ? model.cuts.find((x) => x.i === edited.i) : inspected();
+    if (!c) return;
+    const stops = edited ? edited.stops : c.speed;
+    const dpr = devicePixelRatio || 1;
+    if (curve.width !== Math.round(curve.clientWidth * dpr) || curve.height !== Math.round(curve.clientHeight * dpr)) {
+      curve.width = Math.round(curve.clientWidth * dpr); curve.height = Math.round(curve.clientHeight * dpr);
+    }
+    const g = geometry(c, stops), K = pageK();
+    cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cctx.clearRect(0, 0, g.w, g.h);
+    cctx.font = '11px system-ui, sans-serif';
+    cctx.fillStyle = '#8b8a86';
+    for (const v of [0.5, 1, 2, 4, 8].filter((v) => v < g.vmax)) {
+      cctx.fillRect(PAD.l, g.y(v), g.w - PAD.l - PAD.r, v === 1 ? 1 : 0.5);
+      cctx.fillText(`${v}x`, 8, g.y(v) + 4);
+    }
+    if (K) { // the curve, frame by frame, as the edit plays it
+      cctx.strokeStyle = '#5a8fc4'; cctx.lineWidth = 2; cctx.beginPath();
+      for (let px = PAD.l; px <= g.w - PAD.r; px += 2) {
+        const v = K.key(g.f(px), stops);
+        if (px === PAD.l) cctx.moveTo(px, g.y(v)); else cctx.lineTo(px, g.y(v));
+      }
+      cctx.stroke();
+    }
+    for (let n = 1; n < stops.length; n++) {
+      const pts = handlePoints(stops, n);
+      if (!pts) continue;
+      const ends = [stops[n - 1], stops[n]];
+      cctx.strokeStyle = '#d8693a'; cctx.lineWidth = 1; cctx.fillStyle = '#d8693a';
+      pts.forEach(([f, v], k) => {
+        cctx.beginPath(); cctx.moveTo(g.x(ends[k][0]), g.y(ends[k][1])); cctx.lineTo(g.x(f), g.y(v)); cctx.stroke();
+        cctx.fillRect(g.x(f) - 4, g.y(v) - 4, 8, 8);
+      });
+    }
+    stops.forEach(([f, v], n) => {
+      cctx.fillStyle = edited && edited.drag && edited.drag.n === n ? '#ff4d4d' : '#e6e3dc';
+      cctx.beginPath(); cctx.arc(g.x(f), g.y(v), 5, 0, Math.PI * 2); cctx.fill();
+    });
+    const local = frame - Math.round(c.at * model.fps);
+    if (local >= 0 && local < g.len) { cctx.fillStyle = '#ff4d4d'; cctx.fillRect(g.x(local), PAD.t, 1, g.h - PAD.t - PAD.b); }
+    const used = sourceUse(stops, g.len), length = model.clips[c.clip];
+    const over = used !== null && c.src + used > length + 1 / model.fps;
+    cctx.fillStyle = over ? '#ff8a7a' : '#8b8a86';
+    cctx.fillText(`#${c.i} ${c.clip} · ${g.len} frames · plays ${used === null ? '?' : used.toFixed(2)} s of footage `
+      + `from ${c.src.toFixed(2)} s${over ? ` · runs out at ${length.toFixed(2)} s` : ''}`
+      + ' · drag stops and handles · double-click adds a stop · right-click removes one', PAD.l, g.h - 5);
+    drawFx(c);
+  }
+  function curveHit(c, stops, px, py) {
+    const g = geometry(c, stops), near = (f, v) => Math.hypot(g.x(f) - px, g.y(v) - py) <= 8;
+    for (let n = 1; n < stops.length; n++) {
+      const pts = handlePoints(stops, n);
+      if (pts) for (const k of [0, 1]) if (near(...pts[k])) return { kind: 'handle', n, k };
+    }
+    const n = stops.findIndex(([f, v]) => near(f, v));
+    return n >= 0 ? { kind: 'stop', n } : null;
+  }
+  const copyStops = (stops) => stops.map((s) => [...s]);
+  curve.addEventListener('mousedown', (e) => {
+    if (!model || e.button !== 0) return;
+    const c = inspected(), hit = curveHit(c, c.speed, e.offsetX, e.offsetY);
+    if (!hit) return;
+    if (playing()) togglePlay();
+    edited = { i: c.i, stops: copyStops(c.speed), vmax: geometry(c, c.speed).vmax, drag: hit, moved: false };
+    drawInspect();
+  });
+  curve.addEventListener('mousemove', (e) => {
+    if (!model) return;
+    if (!edited) {
+      const c = inspected();
+      curve.style.cursor = curveHit(c, c.speed, e.offsetX, e.offsetY) ? 'grab' : 'default';
+      return;
+    }
+    const c = model.cuts.find((x) => x.i === edited.i), g = geometry(c, edited.stops), s = edited.stops;
+    const { kind, n, k } = edited.drag;
+    if (kind === 'stop') {
+      const lo = n > 0 ? s[n - 1][0] + 1 : Math.min(s[0][0], 0), hi = n + 1 < s.length ? s[n + 1][0] - 1 : g.len;
+      let v = Math.max(0.05, Math.min(16, g.v(e.offsetY)));
+      if (Math.abs(g.y(v) - g.y(1)) < 4) v = 1; // real time is a detent
+      s[n] = [Math.max(lo, Math.min(hi, Math.round(g.f(e.offsetX)))), Math.round(v * 100) / 100, s[n][2]];
+    } else {
+      const [fa, va] = s[n - 1], [fb, vb, ease] = s[n];
+      const b = [...handlesOf(ease)];
+      b[2 * k] = Math.round(Math.max(0, Math.min(1, (g.f(e.offsetX) - fa) / (fb - fa))) * 1000) / 1000;
+      b[2 * k + 1] = Math.round(Math.max(-2, Math.min(3, (g.v(e.offsetY) - va) / (vb - va))) * 1000) / 1000;
+      s[n] = [fb, vb, `cubic-bezier(${b.join(', ')})`];
+    }
+    edited.moved = true;
+    drawInspect();
+  });
+  async function sendCurve(c, stops, label) {
+    const answer = await edit({ kind: 'speed', cut: c.i, stops }, label);
+    edited = null;
+    drawInspect();
+    return answer;
+  }
+  addEventListener('mouseup', () => {
+    if (!edited) return;
+    const c = model.cuts.find((x) => x.i === edited.i);
+    if (!edited.moved) { edited = null; drawInspect(); return; }
+    sendCurve(c, edited.stops, `speed #${c.i}`);
+  });
+  curve.addEventListener('dblclick', (e) => {
+    const c = inspected(), g = geometry(c, c.speed), K = pageK();
+    const f = Math.round(g.f(e.offsetX));
+    if (!K || f <= 0 || f >= g.len || c.speed.some((s) => s[0] === f)) return;
+    // The new stop sits on the curve; the segment it splits is linear on both sides.
+    const stops = [...copyStops(c.speed), [f, Math.round(K.key(f, c.speed) * 100) / 100, 'linear']]
+      .sort((a, b) => a[0] - b[0]);
+    sendCurve(c, stops, `stop added on #${c.i}`);
+  });
+  curve.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const c = inspected(), hit = curveHit(c, c.speed, e.offsetX, e.offsetY);
+    if (!hit || hit.kind !== 'stop' || c.speed.length < 2) return;
+    sendCurve(c, c.speed.filter((_, n) => n !== hit.n), `stop removed on #${c.i}`);
+  });
+
+  // The effect stack: tick to switch (or 1-9 while the inspector is open), arrows reorder,
+  // x removes, the menu adds one with the engine's defaults. Values: the apply bar
+  // ("fx/0/amount=0.2" for the selected cut).
+  function drawFx(c) {
+    // The menu lists the edit's own effects (the draft engine's FX), once its page is up.
+    const names = Object.keys((player.contentWindow && player.contentWindow.kxEffects) || {});
+    const key = JSON.stringify([c.i, c.fx, names.length]);
+    if (fxEl.dataset.key === key) return; // unchanged: keep focus and the open menu
+    fxEl.dataset.key = key;
+    const rows = c.fx.map((e, n) => {
+      const params = Object.entries(e).filter(([p]) => p !== 'fx' && p !== 'on')
+        .map(([p, v]) => `${p} ${JSON.stringify(v)}`).join(' · ');
+      return `<div class="row${e.on === false ? ' off' : ''}"><input type="checkbox" data-toggle="${n}"`
+        + `${e.on === false ? '' : ' checked'}> ${n + 1} ${e.fx} <small>${params || 'defaults'}</small>`
+        + `<button data-up="${n}" title="earlier in the stack">↑</button><button data-remove="${n}" title="remove">×</button></div>`;
+    });
+    fxEl.innerHTML = `<div><b>effects on #${c.i}</b> (in order)</div>${rows.join('') || '<div class="hint">none</div>'}`
+      + (names.length ? `<div class="row"><select id="fx-add"><option value="">add an effect…</option>`
+        + names.map((n) => `<option>${n}</option>`).join('') + '</select></div>' : '')
+      + '<div class="hint">1-9 switches · values: select the cut, A, fx/0/amount=0.2</div>';
+  }
+  fxEl.addEventListener('click', (e) => {
+    const t = e.target, c = inspected();
+    if (t.dataset.toggle !== undefined) edit({ kind: 'fx', cut: c.i, toggle: Number(t.dataset.toggle) }, `fx on #${c.i}`);
+    if (t.dataset.up !== undefined && Number(t.dataset.up) > 0) {
+      const n = Number(t.dataset.up);
+      edit({ kind: 'fx', cut: c.i, move: [n, n - 1] }, `fx moved on #${c.i}`);
+    }
+    if (t.dataset.remove !== undefined) edit({ kind: 'fx', cut: c.i, remove: Number(t.dataset.remove) }, `fx removed on #${c.i}`);
+  });
+  fxEl.addEventListener('change', (e) => {
+    if (e.target.id === 'fx-add' && e.target.value) {
+      const c = inspected();
+      edit({ kind: 'fx', cut: c.i, add: e.target.value }, `${e.target.value} on #${c.i}`);
+    }
+  });
+  fxEl.addEventListener('keydown', (e) => e.stopPropagation()); // the menu's own keys
+
   window.studio = {
     get model() { return model; }, get frame() { return frame; }, get key() { return key; },
     get selected() { return [...selected]; }, seek, edit, undo, onKey,
+    // Where the inspected cut's stops and ease handles are on the page (tests drive drags).
+    curvePoints() {
+      const c = inspected(), g = geometry(c, c.speed), box = curve.getBoundingClientRect();
+      const at = (f, v) => [box.left + g.x(f), box.top + g.y(v)];
+      return { cut: c.i, stops: c.speed.map(([f, v]) => at(f, v)),
+        handles: c.speed.map((_, n) => (n ? (handlePoints(c.speed, n) || []).map((p) => at(...p)) : [])) };
+    },
     // Ready = the model drawn and the edit's own player ready (its frame shows on seek).
     ready: refresh(false).then(() => new Promise((resolve, reject) => {
       player.addEventListener('load', () => player.contentWindow.__kinetix.ready.then(resolve, reject),

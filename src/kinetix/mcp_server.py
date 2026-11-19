@@ -24,7 +24,8 @@ INSTRUCTIONS = (
     "call: exports only changed 1 s segments, lints, returns a sheet of the frames that "
     "matter and a map of the whole edit: read both), fix the worst thing with `patch` (JSON "
     "Patch on timeline.json, ~10 ms; review's 'cut #i' and draft's cut_list '#i' are "
-    "/cuts/i; '/cuts/[drops]/whip' changes many at once; a person's Studio notes come "
+    "/cuts/i; '/cuts/[drops]/whip' changes many at once; /cuts/i/fx is a shot's effect "
+    "stack, eases may be CSS cubic-bezier(); a person's Studio notes come "
     "first as review's `directives`: do them, then patch file=directives.json done+reply), "
     "settle a choice with `variants` "
     "(2-4 values side by side) instead of "
@@ -69,8 +70,9 @@ def serve(*, http: bool, host: str, port: int) -> None:
     """Block serving MCP. stdio by default (stdout is the wire); ``http`` listens on a port."""
     server = build()
     # One warm browser for the server's lifetime: an agent re-exports and re-renders frames
-    # many times per edit, and each would otherwise pay a cold Chrome start.
-    with session.activated():
+    # many times per edit, and each would otherwise pay a cold Chrome start. It works ahead:
+    # a draft's first render starts while the agent reads the reply (ADR-060).
+    with session.activated(ahead=True):
         if http:
             server.run(transport="streamable-http", host=host, port=port)
         else:

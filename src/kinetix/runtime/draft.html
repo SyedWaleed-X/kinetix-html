@@ -74,7 +74,7 @@
   // Each shot plays its own speed curve (k.ramp): a run hangs on its cut and accelerates
   // out, a drop hangs longer, the shot before a drop ramps up into it. `speed` stops are
   // [frame in the shot, speed, ease]: change them like any keyframes.
-  const sorted = [...DRAFT.cuts].sort((a, b) => a.at - b.at);
+  const sorted = DRAFT.cuts.map((c, index) => ({ ...c, index })).sort((a, b) => a.at - b.at);
   const CUTS = sorted.map((c, i) => ({ ...c, start: at(c.at), t: k.ramp(c.speed),
     len: (i + 1 < sorted.length ? sorted[i + 1].at : DRAFT.frames / FPS) - c.at,
     realTime: c.speed.length === 1 && c.speed[0][1] === 1 }));
@@ -112,6 +112,51 @@
       float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
       return vec4(c * (1.0 - 0.7 * floor_ * under), 1.0);
     }`);
+  // Effect stack (B4): a cut may carry `fx`, an ordered list like
+  // [{"fx": "kx_zoomblur", "on": true, "amount": 0.3}, {"fx": "kx_grain", "on": false}].
+  // Each effect that is on runs as one full-frame pass over the shot, in order, so it sees
+  // the one before it (a blur after a grade blurs the graded picture). Missing params take
+  // the defaults below. An effect that is off, or a cut without fx, adds no command: the
+  // frame's commands (its segment's cache key) stay what they were (ADR-056), so switching
+  // an effect off re-renders nothing that was rendered before it went on. Add your own:
+  // [defaults, GLSL that changes `c` (vec4, premultiplied) at `uv`; tex(uv) is the picture].
+  const FX = {
+    kx_zoomblur: [{ center: [0.5, 0.5], amount: 0.25 }, 'c = kx_zoomblur(uv, center, amount);'],
+    kx_dirblur_deg: [{ degrees: 0, pixels: 40 }, 'c = kx_dirblur_deg(uv, degrees, pixels);'],
+    kx_chroma: [{ center: [0.5, 0.5], amount: 0.008 }, 'c = kx_chroma(uv, center, amount);'],
+    kx_grade: [{ lift: [0, 0, 0], gamma: [1, 1, 1], gain: [1, 1, 1], saturation: 1 },
+      'c.rgb = kx_grade(c.rgb, lift, gamma, gain, saturation);'],
+    kx_contrast: [{ amount: 0.3 }, 'c.rgb = kx_contrast(c.rgb, amount);'],
+    kx_halation: [{ threshold: 0.8, radius: 30, tint: [1, 0.45, 0.25], amount: 1 },
+      'c.rgb += kx_halation(uv, threshold, radius, tint) * amount;'],
+    kx_vignette: [{ amount: 0.5, softness: 0.6 }, 'c.rgb = kx_vignette(c.rgb, uv, amount, softness);'],
+    kx_ink: [{ threshold: 0.5, softness: 0.02, amount: 1 }, 'c.rgb = kx_ink(c.rgb, threshold, softness, amount);'],
+    kx_halftone: [{ cell: 10, amount: 1 }, 'c.rgb = kx_halftone(c.rgb, cell, amount);'],
+    kx_invert: [{ amount: 1 }, 'c.rgb = kx_invert(c.rgb, amount);'],
+    kx_speedlines: [{ center: [0.5, 0.5], density: 90, amount: 0.6 },
+      'c.rgb = mix(c.rgb, vec3(1.0), kx_speedlines(uv, center, density, amount));'],
+    kx_grain: [{ amount: 0.06 }, 'c.rgb = kx_grain(c.rgb, amount);'],
+  };
+  window.kxEffects = FX; // the Studio's effect menu (its names and defaults)
+  const glslType = (v) => (typeof v === 'number' ? 'float' : `vec${v.length}`);
+  const fxShaders = Object.fromEntries(Object.entries(FX).map(([name, [params, body]]) => [name,
+    k.shader(`${Object.entries(params).map(([p, v]) => `uniform ${glslType(v)} ${p};`).join(' ')}
+    vec4 pixel(vec2 uv) { vec4 c = tex(uv); ${body} return c; }`)]));
+  // Each cut's stack, checked once: a typo fails the page with what would have worked.
+  const stackOf = (cut) => (cut.fx || []).map((e, n) => {
+    const where = `/cuts/${cut.index}/fx/${n}`;
+    if (!FX[e.fx]) throw new Error(`${where}: no effect ${JSON.stringify(e.fx)}; one of ${Object.keys(FX).join(', ')}`);
+    const [params] = FX[e.fx];
+    const uniforms = { ...params };
+    for (const [p, v] of Object.entries(e)) {
+      if (p === 'fx' || p === 'on') continue;
+      if (!(p in params)) throw new Error(`${where}: ${e.fx} has no ${p}; it takes ${Object.keys(params).join(', ')}`);
+      if (glslType(v) !== glslType(params[p])) throw new Error(`${where}/${p}: expected ${JSON.stringify(params[p])}-shaped`);
+      uniforms[p] = v;
+    }
+    return { on: e.on !== false, shader: fxShaders[e.fx], uniforms };
+  }).filter((e) => e.on);
+  for (const cut of CUTS) cut.stack = stackOf(cut);
   const WHIP = 5; // half a whip, in frames: the cut sits in the middle
   // The contrast plan: no colour until the big drop, then a fast flood that settles.
   const saturation = (f) => (BIG > 0
@@ -152,6 +197,7 @@
         uniforms: { p, deg: to.whip, sat, floor_: floorOf(f), top_: topOf(f), ...TONE },
         textures: { from: [clips[from.clip], fromFrame] },
       });
+      for (const e of cut.stack) s.post(e.shader, e.uniforms); // the shot on screen's own stack
       return;
     }
     // Real-time shots show whole source frames (a 30 fps clip in a 60 fps edit repeats each
@@ -170,6 +216,7 @@
       uniforms: { sat, punch, reach: punch > 0.01 ? LOOK.punch : 0, floor_: floorOf(f), ...TONE,
         top_: topOf(f) },
     });
+    for (const e of cut.stack) s.post(e.shader, e.uniforms);
   });
 
   // Title: letters rise in from the centre two frames after the big drop's ink frames,

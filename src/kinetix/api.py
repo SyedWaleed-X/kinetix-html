@@ -33,6 +33,7 @@ from kinetix import (
     paths,
     project,
     roto,
+    session,
     sheet,
     taste,
     timeline,
@@ -860,6 +861,10 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.
     (edit_dir / DATA_FILE).write_bytes(data.encode("utf-8"))
     page.write_bytes(director.DRAFT_HTML.read_text(encoding="utf-8").encode("utf-8"))
+    # The agent's next call is `review`, whose first export is the longest wait of a session
+    # (ADR-056): in the MCP server it starts now, while the agent reads this reply.
+    if session.ACTIVE is not None:
+        session.ACTIVE.ahead_of_time(export_pass.render, page, edit_dir / "out.mp4")
     listed = [
         f"#{i} {c.at_s:.2f}s {c.section} {c.clip} @{c.src_s:.2f}s ({c.length_s:.2f}s)"
         + (" DROP" if c.on_drop else "")

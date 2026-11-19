@@ -29,7 +29,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `api` | **the capability functions** (the product surface): probe, analyze, ingest, inspect_frames, rotoscope, depth, flow, draft, match_cuts, new_edit, render_frames, export, review, patch, undo, variants, captions, faces (18; ADR-056) |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
-| `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
+| `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit; in the MCP server it works ahead (a draft's first render is queued as the draft returns, ADR-060) |
 | `project` | hosts an edit folder: `/kinetix.js` (+ GLSL library + font declarations), proxies on request, `/lib`, `/fonts`, media, `/__kinetix/json` (a data file as a script) |
 | `export` | plan -> render dirty segments -> splice + audio mux -> verify frame count |
 | `proxy` | the proxy pass: GOP-8 Annex B + offsets/keyframes + audio + motion thumb; `decodable`, `rgb_blocks`, `gray_video_command`, `cached_proxy` |
@@ -40,14 +40,14 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `timeline` | edit data: RFC 6902 ops over JSON pointers (type-kept replaces), content-addressed history, undo/redo |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
 | `flow` | DIS optical flow per frame pair (fwd + bwd, half size, sqrt-companded 8 bit, four quadrants) into a gray MP4; the runtime's `tex()` warps fractional frames with it |
-| `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips, as timeline.json; the engine page that renders it is `runtime/draft.html` |
+| `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips, as timeline.json; the engine page that renders it is `runtime/draft.html` (each cut's `fx` stack = one post pass per effect that is on, from its `FX` table, ADR-060) |
 | `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |
 | `taste` | pure lint rules: rhythm over the export's cuts/beats/drops/motion (only when the audio has a pulse), code habits over edit.html, WCAG flash counting over per-frame luma, type-contrast stretches, capped score |
 | `faces` | YuNet (OpenCV DNN, CPU, ~30 ms at 720p) on chosen frames: normalised boxes; used by `faces`, lint and the director |
 | `captions` | pure: frame-timed words -> phrases (pauses, sentence ends, balanced lines by exact DP) in seconds |
 | `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
 | `serve`, `browser` | loopback server (routes, mounts, GET handlers, POST handlers, PUT sink, Range); Chrome launch/probe |
-| `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over `/__kinetix/studio/{model,key,thumb,select,edit,undo}`; split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057); notes go to `directives.json`, which `review` reads (ADR-059) |
+| `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over `/__kinetix/studio/{model,key,thumb,select,edit,undo}`; split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057); notes go to `directives.json`, which `review` reads (ADR-059); E = the cut inspector: speed stops and cubic-bezier handles dragged on the edit's own K.key, effect stack toggles (`speed` / `fx` edits, ADR-060) |
 | `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |
 | `runtime/kinetix.js` | SDK + clock + renderer + live player + export hooks (runs in the page) |
 | `runtime/glsl/*.glsl` | effect toolkit, 20 `kx_*` functions, auto-included by name with `// needs:` deps |

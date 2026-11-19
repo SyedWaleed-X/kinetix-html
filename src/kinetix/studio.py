@@ -11,7 +11,8 @@ draws) and `hosted`, which serves the page and its endpoints next to the edit.
 from __future__ import annotations
 
 import json
-from collections.abc import Generator
+import math
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
@@ -32,7 +33,8 @@ MIN_SHOT_FRAMES = 3  # a split, roll or delete never leaves a shot shorter than 
 ENERGY_POINTS = 2400  # the energy row: enough for a 2400 px wide timeline
 THUMB_WIDTH = 160
 STUDIO_PAGE = Path(__file__).parent / "runtime" / "studio.html"
-EDIT_KINDS = ("split", "roll", "delete", "marker", "apply")
+EDIT_KINDS = ("split", "roll", "delete", "marker", "apply", "speed", "fx")
+MAX_SPEED = 16.0  # the curve editor's ceiling: past it a shot is a flash, not a ramp
 
 
 # --- edits as patch ops -------------------------------------------------------------------
@@ -196,6 +198,80 @@ def apply_ops(select: str, field: str, value: Json) -> list[dict[str, Json]]:
     return [{"op": "replace", "path": f"/cuts/[{select.strip()}]/{field}", "value": value}]
 
 
+def _check_stops(stops: Json) -> list[list[Json]]:
+    """Speed stops as the engine reads them, or an error naming the first bad one."""
+    fix = '[[frame in the shot, speed > 0, ease], ...], frames ascending: [[0, 1, "linear"]]'
+    if not isinstance(stops, list) or not stops:
+        raise KinetixError("speed needs at least one stop", fix=fix)
+    clean: list[list[Json]] = []
+    for n, stop in enumerate(stops):
+        ok = isinstance(stop, list) and len(stop) == 3 and isinstance(stop[2], str)
+        ok = ok and all(isinstance(v, int | float) and not isinstance(v, bool) for v in stop[:2])
+        if not ok or not 0 < stop[1] <= MAX_SPEED:
+            raise KinetixError(f"bad speed stop {n}: {json.dumps(stop)[:80]}", fix=fix)
+        if director.ease_of(stop[2]) is director.EASES["linear"] and stop[2] != "linear":
+            raise KinetixError(
+                f"stop {n}: unknown ease {stop[2]!r}",
+                fix=f"{', '.join(director.EASES)} or cubic-bezier(x1, y1, x2, y2), x1 x2 in 0..1",
+            )
+        if clean and round(stop[0]) <= clean[-1][0]:
+            raise KinetixError(f"stop {n} is not after stop {n - 1}", fix=fix)
+        clean.append([round(stop[0]), round(float(stop[1]), 4), stop[2]])
+    return clean
+
+
+def speed_ops(doc: Json, i: int, stops: Json, clip_s: float) -> list[dict[str, Json]]:
+    """Replace cut i's speed curve (the curve editor, B4). The cut after it stays where it
+    is (the music is the clock), so the shot plays more or less of its footage: refused when
+    that runs past the clip's end (`clip_s` seconds long), which would freeze its last frame."""
+    start, end = _span(doc, i)
+    clean = _check_stops(stops)
+    cut = doc["cuts"][i]
+    used = director.consumed_s(tuple((f, v, e) for f, v, e in clean), end - start)
+    if float(cut["src"]) + used > clip_s + 1 / FPS:
+        raise KinetixError(
+            f"cut {i} would play {used:.2f} s of {cut['clip']} from {float(cut['src']):.2f} s: "
+            f"past its end at {clip_s:.2f} s",
+            fix="lower the speed, or start the cut earlier in its clip (/cuts/i/src)",
+        )
+    return [{"op": "test", "path": f"/cuts/{i}/speed", "value": cut["speed"]},
+            {"op": "replace", "path": f"/cuts/{i}/speed", "value": clean}]  # fmt: skip
+
+
+def fx_ops(doc: Json, i: int, request: Json) -> list[dict[str, Json]]:
+    """Change cut i's effect stack (B4): {"add": "kx_grain"} appends an effect (on, with the
+    engine's defaults), {"toggle": n} switches effect n, {"move": [n, to]} reorders,
+    {"remove": n} deletes. Guarded by a test op on the stack, so a lost race fails."""
+    _span(doc, i)
+    stack = doc["cuts"][i].get("fx")
+    have = stack if isinstance(stack, list) else []
+    guard = [{"op": "test", "path": f"/cuts/{i}/fx", "value": stack}] if stack is not None else []
+    if "add" in request:
+        name = str(request["add"])
+        if not name.startswith("kx_"):
+            raise KinetixError(f"no effect {name!r}", fix="effects are named kx_*, e.g. kx_grain")
+        value = {"fx": name, "on": True}
+        if stack is None:
+            return [{"op": "add", "path": f"/cuts/{i}/fx", "value": [value]}]
+        return [*guard, {"op": "add", "path": f"/cuts/{i}/fx/-", "value": value}]
+    verb = next((v for v in ("toggle", "remove", "move") if v in request), "")
+    if not verb:
+        raise KinetixError("an fx request needs add, toggle, move or remove", fix='{"toggle": 0}')
+    n = int(request[verb][0] if verb == "move" else request[verb])
+    if not 0 <= n < len(have):
+        raise KinetixError(f"cut {i} has no effect {n}", fix=f"effects are 0..{len(have) - 1}")
+    if verb == "toggle":
+        on = have[n].get("on", True) is not False
+        # add, not replace: it also sets "on" on an effect written without it
+        return [*guard, {"op": "add", "path": f"/cuts/{i}/fx/{n}/on", "value": not on}]
+    if verb == "remove":
+        return [*guard, {"op": "remove", "path": f"/cuts/{i}/fx/{n}"}]
+    to = max(0, min(len(have) - 1, int(request["move"][1])))
+    moved = [e for k, e in enumerate(have) if k != n]
+    moved.insert(to, have[n])
+    return [*guard, {"op": "replace", "path": f"/cuts/{i}/fx", "value": moved}]
+
+
 def marker_ops(doc: Json, seconds: float) -> list[dict[str, Json]]:
     """Add a marker (edit seconds) to `markers`, creating the list on first use."""
     value = round(seconds, 3)
@@ -242,8 +318,11 @@ def note_value(
     }
 
 
-def ops_for(doc: Json, request: Json) -> list[dict[str, Json]]:
-    """A Studio request ({"kind": "split", "cut": 4, "frame": 310}, ...) as patch ops."""
+def ops_for(
+    doc: Json, request: Json, clip_s: Callable[[str], float] = lambda _name: math.inf
+) -> list[dict[str, Json]]:
+    """A Studio request ({"kind": "split", "cut": 4, "frame": 310}, ...) as patch ops.
+    `clip_s`: a clip's length in seconds (a speed curve must not run past it)."""
     kind = request.get("kind") if isinstance(request, dict) else None
     try:
         if kind == "split":
@@ -258,7 +337,13 @@ def ops_for(doc: Json, request: Json) -> list[dict[str, Json]]:
             return apply_ops(str(request["select"]), str(request["field"]), request["value"])
         if kind == "marker":
             return marker_ops(doc, float(request["seconds"]))
-    except (KeyError, TypeError, ValueError) as exc:
+        if kind == "speed":
+            i = int(request["cut"])
+            _span(doc, i)
+            return speed_ops(doc, i, request["stops"], clip_s(str(doc["cuts"][i]["clip"])))
+        if kind == "fx":
+            return fx_ops(doc, int(request["cut"]), request)
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise KinetixError(
             f"studio {kind} request is missing or has a bad field: {exc}",
             fix='e.g. {"kind": "split", "cut": 4, "frame": 310}',
@@ -341,7 +426,8 @@ def model(edit: Path) -> dict[str, Json]:
         end = doc["cuts"][order[k + 1]]["at"] if k + 1 < len(order) else frames / FPS
         cuts.append({"i": i, "at": cut["at"], "end": end, "clip": cut["clip"],
                      "src": cut["src"], "drop": bool(cut.get("drop")),
-                     "section": cut.get("section", "")})  # fmt: skip
+                     "section": cut.get("section", ""), "speed": cut.get("speed", []),
+                     "fx": cut.get("fx", [])})  # fmt: skip
     music = str(doc.get("music") or "")
     beats, energy, rate = (
         api.music_beats((edit.parent / music).resolve()) if music else ([], [], 1.0)
@@ -357,10 +443,23 @@ def model(edit: Path) -> dict[str, Json]:
         "drops": list(doc.get("drops", [])),
         "markers": list(doc.get("markers", [])),
         "notes": notes(edit),
+        # Clip lengths (s): the curve editor shows where a faster curve runs out of footage.
+        "clips": {name: clip_seconds(edit, doc, name) for name in {str(c["clip"]) for c in cuts}},
         "beats": beats,
         "energy": peaks,
         "energy_rate": peak_rate,
     }
+
+
+def clip_seconds(edit: Path, doc: Json, clip: str) -> float:
+    """How long a clip's footage is (frames / rate): where a speed curve must stop."""
+    entry = (doc.get("clips") or {}).get(clip) if isinstance(doc, dict) else None
+    if not entry:
+        raise KinetixError(f"no clip {clip!r} in timeline.json", fix="use a name from `clips`")
+    video = media.probe((edit.parent / entry[0]).resolve()).video
+    if video is None:
+        raise KinetixError(f"{clip} has no video stream", fix="clips are video files")
+    return float(video.frames / video.fps)
 
 
 def thumb(edit: Path, clip: str, at: str) -> Route:
@@ -412,7 +511,8 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         if isinstance(request, dict) and request.get("kind") == "note":
             patched = add_note(edit, request)
         else:
-            patched = api.patch(folder, json.dumps(ops_for(doc, request)))
+            ops = ops_for(doc, request, lambda name: clip_seconds(edit, doc, name))
+            patched = api.patch(folder, json.dumps(ops))
         return _json({"ops": patched.ops, "paths": patched.paths, "changed": patched.changed,
                       "key": data_key(edit)})  # fmt: skip
 

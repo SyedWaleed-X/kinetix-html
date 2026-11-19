@@ -133,8 +133,8 @@ def test_requests_become_ops_or_say_what_is_wrong() -> None:
     assert guard == {"op": "test", "path": "/cuts/1/at", "value": 2.0}, "lost races fail"
 
 
-@pytest.mark.slow
-def test_the_runtime_plays_shifted_stops_as_the_original_curve(tmp_path: Path) -> None:
+def _tiny_page(tmp_path: Path) -> Path:
+    """A 2-frame edit exposing `k`: the runtime's own k.ramp and K.key to evaluate."""
     folder = tmp_path / "ramp"
     folder.mkdir()
     (folder / "edit.html").write_text(
@@ -144,6 +144,12 @@ def test_the_runtime_plays_shifted_stops_as_the_original_curve(tmp_path: Path) -
         "k.scene('a', 0, 2, (s) => s.fill(fx));</script>",
         encoding="utf-8",
     )
+    return folder
+
+
+@pytest.mark.slow
+def test_the_runtime_plays_shifted_stops_as_the_original_curve(tmp_path: Path) -> None:
+    folder = _tiny_page(tmp_path)
     shifted = studio.split_ops(_doc(), 1, 190)[1]["value"]["speed"]
     worst = in_page(
         folder,
@@ -229,4 +235,130 @@ def test_the_studio_page_edits_the_timeline_through_patches(clip: Path, tmp_path
         assert applied["ops"] == len(every)
         whips = [c["whip"] for c in json.loads(data.read_text(encoding="utf-8"))["cuts"]]
         assert [i for i, w in enumerate(whips) if w == 45] == every
+        # E: the cut inspector. A speed curve, then a real drag of its ease handle and of a
+        # stop; each mouse-up lands as one guarded patch with a CSS cubic-bezier.
+        with chromium_page(server.url("__kinetix/studio"), width=1280, height=720) as (page, _):
+            page.evaluate("() => studio.ready")
+            page.evaluate(f"() => studio.seek({start + 2})")
+            shot = "c => Math.round(c.end * 60) - Math.round(c.at * 60)"
+            span = page.evaluate(f"() => ({shot})(studio.model.cuts[0])")
+            slow = [[0, 0.5, "linear"], [span - 2, 0.9, "inCubic"]]
+            page.evaluate("s => studio.edit({ kind: 'speed', cut: 0, stops: s }, 'speed')", slow)
+            page.wait_for_function("() => studio.model.cuts[0].speed.length === 2")
+            page.keyboard.press("e")
+            points = page.evaluate("() => studio.curvePoints()")
+            assert points["cut"] == 0 and len(points["handles"][1]) == 2
+            x, y = points["handles"][1][1]
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x, y - 30, steps=4)
+            page.mouse.up()
+            page.wait_for_function("() => studio.model.cuts[0].speed[1][2].startsWith('cubic')")
+            x, y = page.evaluate("() => studio.curvePoints()")["stops"][1]
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x, y + 25, steps=4)
+            page.mouse.up()
+            page.wait_for_function("() => studio.model.cuts[0].speed[1][1] < 0.9")
+            # The effect stack: the menu adds one (the engine's own list), 1 switches it off.
+            page.wait_for_selector("#fx-add")
+            page.select_option("#fx-add", "kx_grain")
+            page.wait_for_function("() => studio.model.cuts[0].fx.length === 1")
+            page.keyboard.press("1")
+            page.wait_for_function("() => studio.model.cuts[0].fx[0].on === false")
+        speed = json.loads(data.read_text(encoding="utf-8"))["cuts"][0]["speed"]
+        bezier = [float(v) for v in speed[1][2][len("cubic-bezier(") : -1].split(",")]
+        assert bezier[:2] == [0.32, 0.0], "the other handle stays where inCubic put it"
+        assert bezier[3] > 0, "dragged up: the speed arrives sooner than inCubic"
+        assert speed[0] == [0, 0.5, "linear"] and speed[1][0] == span - 2 and speed[1][1] < 0.9
+        last = [(e.kind, e.file) for e in timeline.log(edit.parent)][-5:]
+        assert last == [("patch", "timeline.json")] * 5, last
     assert len(json.loads(data.read_text(encoding="utf-8"))["cuts"]) == len(cuts) + 1
+
+
+def test_a_speed_curve_is_checked_and_never_runs_out_of_footage() -> None:
+    doc = _doc()
+    curve = [[0, 0.5, "linear"], [40, 1.5, "cubic-bezier(0.2, 0, 0, 1)"]]
+    ops = studio.speed_ops(doc, 2, curve, clip_s=60.0)
+    assert ops[0] == {"op": "test", "path": "/cuts/2/speed", "value": doc["cuts"][2]["speed"]}
+    assert timeline.apply(doc, ops)["cuts"][2]["speed"] == curve
+    # Cut 2 runs frames 300..600: 300 frames from 3.0 s of its clip.
+    plays = 3.0 + _consumed(curve, 300)
+    with pytest.raises(KinetixError, match="past its end"):
+        studio.speed_ops(doc, 2, curve, clip_s=plays - 0.1)
+    assert studio.speed_ops(doc, 2, curve, clip_s=plays)
+    bad = {
+        "at least one stop": [],
+        "bad speed stop 0": [[0, 0, "linear"]],
+        "unknown ease": [[0, 1, "linear"], [10, 2, "cubic-bezier(1.5, 0, 1, 1)"]],
+        "not after stop 0": [[10, 1, "linear"], [10, 2, "linear"]],
+    }
+    for why, stops in bad.items():
+        with pytest.raises(KinetixError, match=why):
+            studio.speed_ops(doc, 2, stops, clip_s=60.0)
+    request = {"kind": "speed", "cut": 2, "stops": curve}
+    with pytest.raises(KinetixError, match="past its end"):
+        studio.ops_for(doc, request, lambda name: 4.0 if name == "a.mp4" else 99.0)
+
+
+def test_effect_stack_edits_are_guarded_patch_ops() -> None:
+    doc = _doc()
+    first = studio.fx_ops(doc, 0, {"add": "kx_grain"})
+    assert first == [{"op": "add", "path": "/cuts/0/fx", "value": [{"fx": "kx_grain", "on": True}]}]
+    doc = timeline.apply(doc, first)
+    doc = timeline.apply(doc, studio.fx_ops(doc, 0, {"add": "kx_chroma"}))
+    stack = doc["cuts"][0]["fx"]
+    assert [e["fx"] for e in stack] == ["kx_grain", "kx_chroma"]
+    doc = timeline.apply(doc, studio.fx_ops(doc, 0, {"move": [1, 0]}))
+    assert [e["fx"] for e in doc["cuts"][0]["fx"]] == ["kx_chroma", "kx_grain"]
+    toggled = studio.fx_ops(doc, 0, {"toggle": 1})
+    assert toggled[0]["op"] == "test", "a lost race fails"
+    doc = timeline.apply(doc, toggled)
+    assert doc["cuts"][0]["fx"][1]["on"] is False
+    doc = timeline.apply(doc, studio.fx_ops(doc, 0, {"remove": 0}))
+    assert doc["cuts"][0]["fx"] == [{"fx": "kx_grain", "on": False}]
+    for request, why in (({"toggle": 5}, "no effect 5"), ({"add": "grain"}, "no effect 'grain'"),
+                         ({}, "add, toggle, move or remove")):  # fmt: skip
+        with pytest.raises(KinetixError, match=why):
+            studio.fx_ops(doc, 0, request)
+
+
+BEZIERS = [
+    "cubic-bezier(0.3333333333333333, 0.9, 0.6666666666666666, -0.4)",  # x(t) = t: closed form
+    "cubic-bezier(1, 0, 1, 1)",  # Newton meets a flat slope: the bisection path
+    "cubic-bezier(0.16, 1, 0.3, 1)",
+    "cubic-bezier(0.34, 1.56, 0.64, 1)",  # overshoots
+]
+
+
+@pytest.mark.slow
+def test_the_page_and_python_get_the_same_bezier_speed_curves(tmp_path: Path) -> None:
+    curves = [[[0, 0.4, "linear"], [17, 0.4, "linear"], [77, 2.2, e]] for e in BEZIERS]
+    us = [k / 97 for k in range(98)]
+    page = in_page(
+        _tiny_page(tmp_path),
+        lambda page: page.evaluate(
+            """([eases, us, curves]) => ({
+              keys: eases.map((e) => us.map((u) => Kinetix.key(u * 60, [[0, 0], [60, 1, e]]))),
+              ramps: curves.map((c) => [40, 77, 100].map((n) => k.ramp(c)(n))),
+            })""",
+            [BEZIERS, us, curves],
+        ),
+    )
+    for e, keys in zip(BEZIERS, page["keys"], strict=True):
+        assert keys == [director.key(u * 60, ((0, 0, "linear"), (60, 1, e))) for u in us], e
+    for curve, ramps in zip(curves, page["ramps"], strict=True):
+        for n, played in zip((40, 77, 100), ramps, strict=True):
+            assert played == pytest.approx(_consumed(curve, n), abs=1e-12), (curve[-1], n)
+
+    # Known answer for the first: speed 0.4 -> 2.2 along the closed-form Bernstein cubic.
+    def speed(f: float) -> float:
+        if f <= 17:
+            return 0.4
+        if f >= 77:
+            return 2.2  # constant after the last stop
+        u = (f - 17) / 60
+        return 0.4 + 1.8 * (3 * (1 - u) ** 2 * u * 0.9 + 3 * (1 - u) * u**2 * -0.4 + u**3)
+
+    exact = sum(speed(i + 0.5) for i in range(100)) / 60
+    assert page["ramps"][0][2] == pytest.approx(exact, abs=1e-11)

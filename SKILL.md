@@ -27,6 +27,12 @@ and rewriting files. Today:
    `undo` walks back), not by rewriting files. Many cuts at once: a selector in the path,
    `/cuts/[drops]/whip`, `/cuts/[2-5,9]/speed/0/1`, `[all]`, `[every:4]`, `[section:run]`,
    `[clip:wolf.mp4]`, `[beats:4]` (cuts on every 4th beat): one op, one logged patch.
+   Effects per shot: `/cuts/i/fx` is an ordered stack, e.g. `[{"fx":"kx_chroma","on":true,
+   "amount":0.012}, {"fx":"kx_grain","on":true}]` (each a pass over the one before; missing
+   values take the engine's defaults; names and values are the `FX` table in edit.html).
+   Switch with `/cuts/[drops]/fx/0/on` = false: an effect that is off renders nothing, so
+   it costs no re-render. Eases: a name or CSS `cubic-bezier(x1, y1, x2, y2)` anywhere a
+   stop takes one (speed curves, `K.key`).
    Unsure between values? `variants` shows 2-4
    of them side by side in one sheet; patch the winner.
 3. Loop on `review`: ONE call exports (changed segments only), lints, and returns a sheet
@@ -66,7 +72,7 @@ exists before `K.edit`, so it can size the edit).
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
-| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent | `kinetix studio <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack | `kinetix studio <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and
@@ -156,7 +162,8 @@ exists before `K.edit`, so it can size the edit).
   the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
   Use `texc(p)` (clamped) when sampling around the pixel, or the frame edge goes dark.
 - Helpers: `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES at that
-  stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic),
+  stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic)
+  or `'cubic-bezier(0.16, 1, 0.3, 1)'` (CSS; x1, x2 in 0..1; anything else is linear),
   `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1),
   `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
   speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,

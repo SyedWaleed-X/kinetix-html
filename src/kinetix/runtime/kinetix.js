@@ -124,8 +124,50 @@
   const lerp = (a, b, t) => (typeof a === 'number' ? a + (b - a) * t : a.map((v, i) => v + (b[i] - v) * t));
   const remap = (x, a, b, c, d) => c + (d - c) * clamp((x - a) / (b - a));
 
-  // key(f, [[frame, value, easeName?], ...]): keyframes. The ease names the move ARRIVING
-  // at its stop, so [30, 1, 'outExpo'] reads "decelerate into 1 by frame 30".
+  // CSS cubic-bezier(x1, y1, x2, y2) as an ease name (ADR-060). director.py's `bezier` does
+  // the same operations in the same order, so Python's speed math gets the page's doubles.
+  // Newton from t = u (8 steps), bisection where the slope is too flat for it.
+  function bezier(x1, y1, x2, y2, u) {
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    let t = u;
+    for (let i = 0; i < 8; i++) {
+      const x = ((ax * t + bx) * t + cx) * t - u;
+      if (Math.abs(x) < 1e-12) return ((ay * t + by) * t + cy) * t;
+      const d = (3 * ax * t + 2 * bx) * t + cx;
+      if (Math.abs(d) < 1e-6) break;
+      t -= x / d;
+    }
+    let lo = 0, hi = 1;
+    t = u;
+    for (let i = 0; i < 60; i++) {
+      const x = ((ax * t + bx) * t + cx) * t;
+      if (Math.abs(x - u) < 1e-12) break;
+      if (x < u) lo = t; else hi = t;
+      t = (lo + hi) / 2;
+    }
+    return ((ay * t + by) * t + cy) * t;
+  }
+  const NUM = '\\s*(-?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)\\s*';
+  const BEZIER = new RegExp(`^cubic-bezier\\(${NUM},${NUM},${NUM},${NUM}\\)$`);
+  const parsedEases = new Map(); // name -> function: parsed once, not per frame
+  function easeOf(name) {
+    if (Object.hasOwn(ease, name)) return ease[name]; // not ease["toString"]
+    if (typeof name !== 'string') return ease.linear;
+    let fn = parsedEases.get(name);
+    if (!fn) {
+      const m = BEZIER.exec(name);
+      const [x1, y1, x2, y2] = m ? m.slice(1).map(Number) : [];
+      fn = m && x1 >= 0 && x1 <= 1 && x2 >= 0 && x2 <= 1
+        ? (u) => bezier(x1, y1, x2, y2, u) : ease.linear;
+      parsedEases.set(name, fn);
+    }
+    return fn;
+  }
+
+  // key(f, [[frame, value, ease?], ...]): keyframes. The ease names the move ARRIVING at its
+  // stop, so [30, 1, 'outExpo'] reads "decelerate into 1 by frame 30". An ease is a name in
+  // `ease` or 'cubic-bezier(x1, y1, x2, y2)' as in CSS (x1, x2 in 0..1); others are linear.
   function key(f, stops) {
     if (f <= stops[0][0]) return stops[0][1];
     const last = stops[stops.length - 1];
@@ -136,7 +178,7 @@
       if (stops[mid][0] <= f) lo = mid; else hi = mid;
     }
     const [fa, va] = stops[lo], [fb, vb, name] = stops[hi];
-    return lerp(va, vb, (ease[name] || ease.linear)((f - fa) / (fb - fa)));
+    return lerp(va, vb, easeOf(name)((f - fa) / (fb - fa)));
   }
 
   // Deterministic noise in [0, 1): same inputs, same value, on every machine and run.

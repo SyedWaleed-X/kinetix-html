@@ -21,9 +21,11 @@ Pacing follows the craft rules in SKILL.md, as numbers:
 from __future__ import annotations
 
 import bisect
+import functools
 import itertools
 import json
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -84,8 +86,6 @@ SPEEDS: dict[str, tuple[tuple[float, float, str], ...]] = {
     "build": ((0.0, 1.0, "linear"),),
     "breath": ((0.0, 0.85, "linear"),),
 }
-# The runtime's eases (kinetix.js `ease`) that SPEEDS uses, mirrored so the planner integrates
-# the same curve the edit plays.
 # The runtime's K.key eases (kinetix.js `ease`), so speed math here is what the page plays:
 # the Studio splits shots whose stops an agent or a person may have given any of them.
 EASES: dict[str, Callable[[float], float]] = {
@@ -108,6 +108,61 @@ EASES: dict[str, Callable[[float], float]] = {
         else 2 ** (-10 * t) * math.sin((t * 10 - 0.75) * 2.0944) + 1
     ),
 }
+
+# CSS's cubic-bezier(x1, y1, x2, y2) as an ease name (ADR-060), as kinetix.js parses it: the
+# same pattern, so a string one side accepts the other does too.
+BEZIER = re.compile(
+    r"cubic-bezier\(\s*(-?\d*\.?\d+(?:[eE][-+]?\d+)?)"
+    + r"\s*,\s*(-?\d*\.?\d+(?:[eE][-+]?\d+)?)" * 3
+    + r"\s*\)"
+)
+
+
+def bezier(x1: float, y1: float, x2: float, y2: float, u: float) -> float:
+    """y at x = u on the curve (0,0) (x1,y1) (x2,y2) (1,1): kinetix.js `bezier`, the same
+    operations in the same order, so the page and Python get the same doubles. Newton from
+    t = u (8 steps), bisection where the slope is too flat for it."""
+    cx = 3 * x1
+    bx = 3 * (x2 - x1) - cx
+    ax = 1 - cx - bx
+    cy = 3 * y1
+    by = 3 * (y2 - y1) - cy
+    ay = 1 - cy - by
+    t = u
+    for _ in range(8):
+        x = ((ax * t + bx) * t + cx) * t - u
+        if abs(x) < 1e-12:
+            return ((ay * t + by) * t + cy) * t
+        d = (3 * ax * t + 2 * bx) * t + cx
+        if abs(d) < 1e-6:
+            break
+        t -= x / d
+    lo, hi, t = 0.0, 1.0, u
+    for _ in range(60):
+        x = ((ax * t + bx) * t + cx) * t
+        if abs(x - u) < 1e-12:
+            break
+        if x < u:
+            lo = t
+        else:
+            hi = t
+        t = (lo + hi) / 2
+    return ((ay * t + by) * t + cy) * t
+
+
+@functools.cache
+def ease_of(name: str) -> Callable[[float], float]:
+    """K.key's ease for a stop: a name in EASES or "cubic-bezier(x1, y1, x2, y2)" with x1
+    and x2 in 0..1 (CSS); anything else is linear, as in the runtime."""
+    if name in EASES:
+        return EASES[name]
+    found = BEZIER.fullmatch(name)
+    if found is None:
+        return EASES["linear"]
+    x1, y1, x2, y2 = (float(v) for v in found.groups())
+    if not (0 <= x1 <= 1 and 0 <= x2 <= 1):
+        return EASES["linear"]
+    return functools.partial(bezier, x1, y1, x2, y2)
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,8 +338,7 @@ def key(f: float, stops: tuple[tuple[int, float, str], ...]) -> float:
         return stops[0][1]
     for (fa, va, _), (fb, vb, ease) in itertools.pairwise(stops):
         if f < fb:
-            # An unknown name is linear, as in the runtime.
-            return va + (vb - va) * EASES.get(ease, EASES["linear"])((f - fa) / (fb - fa))
+            return va + (vb - va) * ease_of(ease)((f - fa) / (fb - fa))
     return stops[-1][1]
 
 
