@@ -59,6 +59,9 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
     return (start, end) if start <= end < size else None
 
 
+SHUTDOWN_POLL_S = 0.05  # how long closing a server may wait for its loop
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -282,7 +285,14 @@ def serve(
     ``posts``: exact path -> function(query, body) for POST endpoints (Studio edits).
     """
     server = _Server(routes or {}, root, sink, mounts or {}, handlers or {}, posts or {})
-    thread = threading.Thread(target=server.serve_forever, name="kinetix-serve", daemon=True)
+    # shutdown() waits for serve_forever's next poll: at the default 0.5 s every closed tab
+    # (a session keeps 4, so each new edit closes one) cost ~0.25 s on average, measured
+    # 290 -> 513-800 ms per look at a fresh edit (bench/bench_look.py). An idle wake-up
+    # every 50 ms is a select() call: nothing next to that.
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": SHUTDOWN_POLL_S},
+        name="kinetix-serve", daemon=True,
+    )  # fmt: skip
     thread.start()
     try:
         yield LocalServer(port=server.server_address[1])

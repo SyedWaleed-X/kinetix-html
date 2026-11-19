@@ -1,4 +1,4 @@
-# HANDOFF (Last Updated: 2026-11-19 23:30)
+# HANDOFF (Last Updated: 2026-11-20 00:40)
 
 - **Phase / Milestone:** Phase A done. Phase B: B1 Studio (ADR-057), B2 selectors (ADR-058),
   B3 directives (ADR-059), **B4 effect stacks + curve editor + render ahead (ADR-060)** done.
@@ -12,8 +12,10 @@
   No server, MCP or Studio left running; browser pane viewport reset.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 257 green, 148 s wall warm (153 / 176 s
-    on earlier runs; cold torch/whisper loads add ~20 s).
+  - Gate: ruff + format + ty clean; pytest 258 green, 125 s and 132 s wall (was 148-153:
+    ADR-061, closing a tab's server waited out a 0.5 s poll; now 50 ms).
+  - Suite probe: all 31 exports in the suite encode for 12.2 s in total; the time was in
+    opening edits (a look at a fresh edit 513-800 -> 290-370 ms, bench/bench_look.py).
   - fx cost (bench/fx_spike.py, 60 s draft, fresh renders): no stack 184-191 fps, three
     effects on every cut 183 fps (encode-bound); stack off -> 0 of 60 segments re-render.
   - Render ahead (bench/ahead_session.py via MCP): draft 4.3 s, 10 s read, review 8.9 s
@@ -28,7 +30,8 @@
   - `studio.py` — speed/fx ops, clip lengths in model
   - `runtime/studio.html` — E inspector: curve drag, fx list
   - `session.py`, `mcp_server.py`, `api.py` — draft renders ahead (MCP only)
-  - `serve.py` — quiet routine connection-abort tracebacks
+  - `serve.py` — quiet connection aborts; 50 ms shutdown poll
+  - bench: `bench_look.py`, `bench_small_export.py` (where test time goes)
   - tests (director, studio), bench (fx_spike, ahead_session), SKILL/PLAN/ARCH, ADR-060
 - **Locked Invariants / Gotchas Discovered:**
   - An effect that is off adds NO command (segment keys unchanged); keep it that way.
@@ -42,8 +45,8 @@
 
 - **Exact Next 1–3 Steps:**
   1. B5 review in the Studio: the A1 sheet and lint findings as clickable markers.
-  2. Suite at the 150 s line: do ADR-055's Revisit (share one export across the 1-3 s
-     export tests, or xdist with a pinned GPU group) before adding more slow tests.
+  2. Suite 125-132 s: if it nears 150 again, the next lever is a fresh edit's tab (~290 ms
+     vs 170 ms open, ADR-061 Revisit); sharing exports is worth <= 12 s (measured).
   3. Taste (ADR-056 Revisit): scale each drop's hit with its strength; per-effect keyframes
      only when someone asks (ADR-060 Revisit).
 - **Open questions for the user:** none.

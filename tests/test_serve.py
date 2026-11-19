@@ -1,5 +1,6 @@
 """Loopback server: range requests, isolation headers, traversal safety."""
 
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -48,3 +49,16 @@ def test_blocks_path_traversal(tmp_path: Path) -> None:
     with serve(root=root) as server, pytest.raises(urllib.error.HTTPError) as excinfo:
         urllib.request.urlopen(server.url("%2e%2e/secret.txt"))
     assert excinfo.value.code == 404
+
+
+def test_closing_a_server_does_not_wait_out_a_poll() -> None:
+    # A session closes its oldest tab (and that tab's server) for every new edit it opens;
+    # at socketserver's default 0.5 s poll each close waited ~0.25 s (bench/bench_look.py).
+    closes = []
+    for _ in range(5):
+        with serve(routes={"/a": (b"x", "text/plain")}) as server:
+            with urllib.request.urlopen(server.url("a"), timeout=5) as reply:
+                assert reply.read() == b"x"
+            started = time.perf_counter()
+        closes.append(time.perf_counter() - started)
+    assert max(closes) < 0.15, closes

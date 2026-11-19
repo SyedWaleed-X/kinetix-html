@@ -92,7 +92,8 @@ of ~20-40 s each, final export running while the agent writes its summary).
       on every frame for all: one change 2.9-3.1 s vs 28-123 s (HyperFrames) and 44-241 s
       (Remotion); like-for-like full re-render 5.6-9x / 11-18x faster. Stress: 9:16 OK, odd
       sizes and offline now give exact fixes, 0 orphan processes after hard kills.
-- [~] **A8 Suite health** (ADR-055): 128 s (220 tests, budget 150). Whisper kept loaded
+- [~] **A8 Suite health** (ADR-055, ADR-061): 125-132 s (258 tests, budget 150) after a closed
+      tab stopped waiting out a 0.5 s server poll. Before: 128 s (220 tests). Whisper kept loaded
       across a draft (2 clips 3.46 -> 1.79 s), one spoken clip per session. Under 120 s
       needs a shared export across the 1-3 s tests or xdist with a pinned GPU group.
 - [x] **A9 Lean audit** (ADR-056): a real MCP session on cold clips (draft -> review ->
