@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
-from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -33,7 +32,7 @@ MIN_SHOT_FRAMES = 3  # a split, roll or delete never leaves a shot shorter than 
 ENERGY_POINTS = 2400  # the energy row: enough for a 2400 px wide timeline
 THUMB_WIDTH = 160
 STUDIO_PAGE = Path(__file__).parent / "runtime" / "studio.html"
-EDIT_KINDS = ("split", "roll", "delete", "marker")
+EDIT_KINDS = ("split", "roll", "delete", "marker", "apply")
 
 
 # --- edits as patch ops -------------------------------------------------------------------
@@ -173,6 +172,30 @@ def delete_ops(doc: Json, i: int) -> list[dict[str, Json]]:
     return ops
 
 
+def delete_many_ops(doc: Json, cuts: list[int]) -> list[dict[str, Json]]:
+    """Delete several cuts in one patch: the last first, each against the data the ones
+    before it left (so every guard and index names what is there when it applies)."""
+    ops: list[dict[str, Json]] = []
+    current = doc
+    for i in sorted(set(cuts), reverse=True):
+        step = delete_ops(current, i)
+        ops += step
+        current = timeline.apply(current, step)
+    return ops
+
+
+def apply_ops(select: str, field: str, value: Json) -> list[dict[str, Json]]:
+    """Set one field of every cut a selector names (B2): one replace op with a [selector]
+    path, which `patch` expands, checks and logs like any other op."""
+    field = field.strip().strip("/")
+    if not select.strip() or not field or "[" in field:
+        raise KinetixError(
+            f"apply needs a selector and a field, not {select!r} / {field!r}",
+            fix="e.g. drops whip=0, 2-5 speed/0/1=0.4, or select cuts and type whip=90",
+        )
+    return [{"op": "replace", "path": f"/cuts/[{select.strip()}]/{field}", "value": value}]
+
+
 def marker_ops(doc: Json, seconds: float) -> list[dict[str, Json]]:
     """Add a marker (edit seconds) to `markers`, creating the list on first use."""
     value = round(seconds, 3)
@@ -189,8 +212,12 @@ def ops_for(doc: Json, request: Json) -> list[dict[str, Json]]:
             return split_ops(doc, int(request["cut"]), int(request["frame"]))
         if kind == "roll":
             return roll_ops(doc, int(request["cut"]), int(request["frame"]))
+        if kind == "delete" and "cuts" in request:
+            return delete_many_ops(doc, [int(i) for i in request["cuts"]])
         if kind == "delete":
             return delete_ops(doc, int(request["cut"]))
+        if kind == "apply":
+            return apply_ops(str(request["select"]), str(request["field"]), request["value"])
         if kind == "marker":
             return marker_ops(doc, float(request["seconds"]))
     except (KeyError, TypeError, ValueError) as exc:
@@ -202,24 +229,6 @@ def ops_for(doc: Json, request: Json) -> list[dict[str, Json]]:
 
 
 # --- what the page draws ------------------------------------------------------------------
-
-
-def _music(file: Path) -> tuple[list[float], list[float], float]:
-    """(beats in seconds, energy curve, energy samples per second) of the music bed, from
-    the cached analysis ingest made: nothing is analysed twice."""
-    info = media.probe(file)
-    if info.video is not None:
-        seen = api.analyze(str(file))
-        full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
-        rate = Fraction(int(full["fps"][0]), int(full["fps"][1]))
-        audio = full.get("audio") or {}
-        beats = [round(b / float(rate), 4) for b in audio.get("beat_frames", [])]
-        return beats, list(audio.get("energy", [])), float(rate)
-    clip = api.audio_summary(file, file.name, [])
-    if not clip.analysis:
-        return [], [], 1.0
-    full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
-    return [round(b, 4) for b in full["beats_s"]], list(full["energy"]), float(full["grid_hz"])
 
 
 def _peaks(values: list[float], rate: float) -> tuple[list[float], float]:
@@ -254,7 +263,9 @@ def model(edit: Path) -> dict[str, Json]:
                      "src": cut["src"], "drop": bool(cut.get("drop")),
                      "section": cut.get("section", "")})  # fmt: skip
     music = str(doc.get("music") or "")
-    beats, energy, rate = _music((edit.parent / music).resolve()) if music else ([], [], 1.0)
+    beats, energy, rate = (
+        api.music_beats((edit.parent / music).resolve()) if music else ([], [], 1.0)
+    )
     peaks, peak_rate = _peaks(energy, rate)
     return {
         "key": data_key(edit),
@@ -294,6 +305,14 @@ def thumb(edit: Path, clip: str, at: str) -> Route:
     return out.read_bytes(), "image/jpeg"
 
 
+def selected(edit: Path, spec: str) -> list[int]:
+    """The cut indices a selector names (the apply bar's live preview): the same code the
+    patch runs, so what lights up is what changes."""
+    data = edit.parent / api.DATA_FILE
+    doc, _ = timeline.read(data)
+    return timeline.select(_cuts(doc), spec, lambda: api.timeline_beats(doc, data))
+
+
 def _json(value: Json) -> Route:
     return json.dumps(value, separators=(",", ":")).encode("utf-8"), "application/json"
 
@@ -310,7 +329,8 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         except json.JSONDecodeError as exc:
             raise KinetixError(f"studio request is not JSON: {exc}") from exc
         patched = api.patch(folder, json.dumps(ops_for(doc, request)))
-        return _json({"paths": patched.paths, "changed": patched.changed, "key": data_key(edit)})
+        return _json({"ops": patched.ops, "paths": patched.paths, "changed": patched.changed,
+                      "key": data_key(edit)})  # fmt: skip
 
     def undo_request(query: dict[str, str], _body: bytes) -> Route:
         done = api.undo(folder, redo=query.get("redo") == "1")
@@ -322,6 +342,9 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             "/__kinetix/studio": lambda _q: (STUDIO_PAGE.read_bytes(), "text/html; charset=utf-8"),
             "/__kinetix/studio/model": lambda _q: _json(model(edit)),
             "/__kinetix/studio/key": lambda _q: _json({"key": data_key(edit)}),
+            "/__kinetix/studio/select": lambda q: _json(
+                {"cuts": selected(edit, q.get("spec", ""))}
+            ),
             "/__kinetix/studio/thumb": lambda q: thumb(edit, q.get("clip", ""), q.get("t", "0")),
         },
         posts={"/__kinetix/studio/edit": edit_request, "/__kinetix/studio/undo": undo_request},

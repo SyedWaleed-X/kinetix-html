@@ -119,3 +119,107 @@ def test_variants_need_an_edit_that_reads_the_data(tmp_path: Path) -> None:
     (tmp_path / "timeline.json").write_bytes(timeline.dumps({"v": 1}).encode())
     with pytest.raises(KinetixError, match=r"never reads timeline.json"):
         api.variants(str(tmp_path), "/v", "[0, 1]", "0")
+
+
+SELECTED = {
+    "cuts": [
+        {"at": 0.0, "clip": "a.mp4", "section": "build", "drop": False, "whip": None},
+        {"at": 1.0, "clip": "b.mp4", "section": "run", "drop": True, "whip": None},
+        {"at": 1.5, "clip": "a.mp4", "section": "run", "drop": False, "whip": 90},
+        {"at": 2.02, "clip": "b.mp4", "section": "breath", "drop": True, "whip": None},
+        {"at": 3.0, "clip": "a.mp4", "section": "run", "drop": False, "whip": None},
+    ],
+    "drops": [1.0, 2.0],
+}
+BEATS = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]  # 120 BPM
+
+
+@pytest.mark.parametrize(
+    ("spec", "chosen"),
+    [
+        ("3", [3]),
+        ("1-3", [1, 2, 3]),
+        ("4,0,1-2", [0, 1, 2, 4]),
+        ("all", [0, 1, 2, 3, 4]),
+        ("every:2", [0, 2, 4]),
+        ("drops", [1, 3]),
+        ("section:run", [1, 2, 4]),
+        ("clip:a.mp4", [0, 2, 4]),
+        ("drops,clip:a.mp4", [0, 1, 2, 3, 4]),
+        # Beats 0, 2, 4, 6 = 0.0, 1.0, 2.0, 3.0 s; the cut at 2.02 s is one frame off: on it.
+        ("beats:2", [0, 1, 3, 4]),
+        ("beats:4", [0, 3]),
+    ],
+)
+def test_a_selector_names_the_items_it_should(spec: str, chosen: list[int]) -> None:
+    assert timeline.select(SELECTED["cuts"], spec, lambda: BEATS) == chosen
+
+
+def test_a_selector_op_becomes_one_op_per_item_and_removes_run_backwards() -> None:
+    asked = []
+    no_beats = lambda: asked.append(1) or []  # noqa: E731
+    ops = [{"op": "replace", "path": "/cuts/[drops]/whip", "value": 0}]
+    assert timeline.expand(SELECTED, ops, no_beats) == [
+        {"op": "replace", "path": "/cuts/1/whip", "value": 0},
+        {"op": "replace", "path": "/cuts/3/whip", "value": 0},
+    ]
+    gone = timeline.apply(
+        SELECTED, timeline.expand(SELECTED, [{"op": "remove", "path": "/cuts/[0,2,4]"}], no_beats)
+    )
+    assert [c["at"] for c in gone["cuts"]] == [1.0, 2.02], "each remove named its own item"
+    assert (
+        timeline.expand(
+            SELECTED, [{"op": "add", "path": "/cuts/[all]/note", "value": "x"}], no_beats
+        )[4]["path"]
+        == "/cuts/4/note"
+    )
+    assert not asked, "the music is read only for [beats:N]"
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [
+        ("/cuts/[9]/whip", r"outside 0\.\.4"),
+        ("/cuts/[section:outro]/whip", "selects nothing"),
+        ("/cuts/[wobble]/whip", "unknown selector part"),
+        ("/cuts/[all]/speed/[all]", r"one \[selector\] per path"),
+        ("/drops/[all]/x", r"/drops/0/x does not exist|is a value"),
+        ("/title/[all]", "not an array"),
+    ],
+)
+def test_a_bad_selector_says_what_is_wrong(path: str, message: str) -> None:
+    doc = {**SELECTED, "title": "T"}
+    with pytest.raises(KinetixError, match=message):
+        timeline.apply(
+            doc, timeline.expand(doc, [{"op": "replace", "path": path, "value": 0}], list)
+        )
+    with pytest.raises(KinetixError, match="needs a key after it"):
+        timeline.expand(doc, [{"op": "add", "path": "/cuts/[all]", "value": {}}], list)
+
+
+def test_patch_applies_a_selector_as_one_logged_patch(tmp_path: Path) -> None:
+    folder = tmp_path / "sel"
+    folder.mkdir()
+    (folder / "edit.html").write_text("<!doctype html>", encoding="utf-8")
+    data = folder / "timeline.json"
+    data.write_text(json.dumps(SELECTED), encoding="utf-8")
+    done = api.patch(
+        str(folder),
+        json.dumps([{"op": "replace", "path": "/cuts/[section:run]/whip", "value": 45}]),
+    )
+    assert done.ops == 3 and done.paths == ["/cuts/1/whip", "/cuts/2/whip", "/cuts/4/whip"]
+    assert [c["whip"] for c in json.loads(data.read_text(encoding="utf-8"))["cuts"]] == [
+        None,
+        45,
+        45,
+        None,
+        45,
+    ]
+    entry = timeline.log(folder)[-1]
+    assert [op["path"] for op in entry.ops] == done.paths, "the log holds concrete ops"
+    with pytest.raises(KinetixError, match="names no music"):
+        api.patch(
+            str(folder), json.dumps([{"op": "replace", "path": "/cuts/[beats:4]/whip", "value": 1}])
+        )
+    api.undo(str(folder))
+    assert json.loads(data.read_text(encoding="utf-8")) == SELECTED

@@ -87,6 +87,17 @@ def test_delete_lets_the_shot_before_play_on_and_the_next_one_open_the_edit() ->
         studio.delete_ops({**doc, "cuts": [doc["cuts"][0], {**doc["cuts"][1], "src": 0.5}]}, 0)
 
 
+def test_many_cuts_go_in_one_patch() -> None:
+    doc = _doc()
+    gone = timeline.apply(doc, studio.ops_for(doc, {"kind": "delete", "cuts": [0, 2]}))
+    assert [c["src"] for c in gone["cuts"]] == [pytest.approx(8.25 - 120 * 0.8 / 60)]
+    assert gone["cuts"][0]["at"] == 0.0, "cut 1 opens the edit, cut 2's time is its own"
+    ops = studio.ops_for(doc, {"kind": "apply", "select": "drops", "field": "whip", "value": 0})
+    assert ops == [{"op": "replace", "path": "/cuts/[drops]/whip", "value": 0}]
+    with pytest.raises(KinetixError, match="needs a selector and a field"):
+        studio.apply_ops("", "whip", 0)
+
+
 def test_requests_become_ops_or_say_what_is_wrong() -> None:
     doc = _doc()
     assert studio.ops_for(doc, {"kind": "marker", "seconds": 1.23456}) == [
@@ -175,4 +186,16 @@ def test_the_studio_page_edits_the_timeline_through_patches(clip: Path, tmp_path
             urllib.request.urlopen(bad, timeout=30)
         assert refused.value.code == 400 and b"fix:" in refused.value.read()
         assert _post(server.url("__kinetix/studio/undo?redo=1"), {})["done"]
+        with urllib.request.urlopen(
+            server.url("__kinetix/studio/select?spec=every:2"), timeout=30
+        ) as reply:
+            every = json.loads(reply.read())["cuts"]
+        assert every == list(range(0, len(cuts) + 1, 2))
+        applied = _post(
+            server.url("__kinetix/studio/edit"),
+            {"kind": "apply", "select": "every:2", "field": "whip", "value": 45},
+        )
+        assert applied["ops"] == len(every)
+        whips = [c["whip"] for c in json.loads(data.read_text(encoding="utf-8"))["cuts"]]
+        assert [i for i, w in enumerate(whips) if w == 45] == every
     assert len(json.loads(data.read_text(encoding="utf-8"))["cuts"]) == len(cuts) + 1

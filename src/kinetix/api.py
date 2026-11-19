@@ -1199,17 +1199,50 @@ def render_frames(edit: str, frames: str, columns: int = 6) -> FrameSheet:
 # --- edit data: patch, undo, variants ---------------------------------------------------
 
 DATA_FILE = "timeline.json"
+PATCH_PATHS = 40  # paths listed in a patch reply; `ops` counts them all
 MAX_VARIANTS = 4
 
 
 @dataclass(frozen=True, slots=True)
 class Patched:
     file: str  # the data file that changed
-    paths: list[str]  # the JSON pointers the ops touched, in order
+    ops: int  # concrete ops applied (a [selector] op counts once per item it selected)
+    paths: list[str]  # the JSON pointers they touched, in order (first 40)
     before: str  # content keys: `undo` returns to `before`
     after: str
     changed: bool  # False: the ops left the data as it was (nothing logged)
     seconds: float
+
+
+def music_beats(file: Path) -> tuple[list[float], list[float], float]:
+    """(beats in seconds, energy curve, energy samples per second) of a music bed, from the
+    cached analysis `ingest` made (not a capability: patch selectors and the Studio read it).
+    """
+    info = media.probe(file)
+    if info.video is not None:
+        full = json.loads(Path(analyze(str(file)).path).read_text(encoding="utf-8"))
+        rate = float(Fraction(int(full["fps"][0]), int(full["fps"][1])))
+        audio = full.get("audio") or {}
+        beats = [round(b / rate, 4) for b in audio.get("beat_frames", [])]
+        return beats, list(audio.get("energy", [])), rate
+    clip = audio_summary(file, file.name, [])
+    if not clip.analysis:
+        return [], [], 1.0
+    full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+    return [round(b, 4) for b in full["beats_s"]], list(full["energy"]), float(full["grid_hz"])
+
+
+def timeline_beats(doc: timeline.Json, data_file: Path) -> list[float]:
+    """The beats (seconds) of the music a timeline names, for [beats:N] selectors."""
+    music = doc.get("music") if isinstance(doc, dict) else None
+    if not isinstance(music, str) or not music:
+        raise KinetixError(
+            f"{data_file.name} names no music, so [beats:N] has no grid", fix='add "music"'
+        )
+    beats, _, _ = music_beats((data_file.parent / music).resolve())
+    if not beats:
+        raise KinetixError(f"no beats found in {music}", fix="select cuts by index instead")
+    return beats
 
 
 def _data_file(edit: str, file: str) -> Path:
@@ -1224,16 +1257,19 @@ def patch(edit: str, ops: str, file: str = DATA_FILE) -> Patched:
     """Change an edit's data instead of rewriting files: ops is a JSON Patch list,
     e.g. [{"op": "replace", "path": "/cuts/3/src", "value": 2.5}, {"op": "remove", "path":
     "/drops/2"}]; add/remove/replace (keeps the JSON type)/test (fails if the value is not
-    what you read). All ops apply or none. Paths point into `file` (default timeline.json).
-    Logged: `undo` walks back. ~10 ms; then `review` (only what changed re-renders).
+    what you read). Many items at once: a [selector] in the path, e.g. "/cuts/[drops]/whip",
+    "/cuts/[2-5,9]/speed/0/1", [all], [every:4], [section:run], [clip:x.mp4], [beats:4].
+    All ops apply or none; logged (`undo` walks back). ~10 ms; then `review`.
     """
     started = time.perf_counter()
     target = _data_file(edit, file)
-    parsed = timeline.parse_ops(ops)
-    before, after = timeline.patch_file(target, parsed)
+    doc, _ = timeline.read(target)
+    concrete = timeline.expand(doc, timeline.parse_ops(ops), lambda: timeline_beats(doc, target))
+    before, after = timeline.patch_file(target, concrete)
     return Patched(
         file=str(target),
-        paths=[str(op.get("path")) for op in parsed],
+        ops=len(concrete),
+        paths=[str(op.get("path")) for op in concrete[:PATCH_PATHS]],
         before=before,
         after=after,
         changed=before != after,

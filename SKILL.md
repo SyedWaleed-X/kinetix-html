@@ -24,7 +24,10 @@ and rewriting files. Today:
 2. Change the draft's data, not its engine: `timeline.json` holds the cuts (edit seconds,
    clip, source seconds, speed stops, whip), drops, title and look values. Change it with
    `patch` ops (`[{"op":"replace","path":"/cuts/4/speed/0/1","value":0.3}]`, ~10 ms,
-   `undo` walks back), not by rewriting files. Unsure between values? `variants` shows 2-4
+   `undo` walks back), not by rewriting files. Many cuts at once: a selector in the path,
+   `/cuts/[drops]/whip`, `/cuts/[2-5,9]/speed/0/1`, `[all]`, `[every:4]`, `[section:run]`,
+   `[clip:wolf.mp4]`, `[beats:4]` (cuts on every 4th beat): one op, one logged patch.
+   Unsure between values? `variants` shows 2-4
    of them side by side in one sheet; patch the winner.
 3. Loop on `review`: ONE call exports (changed segments only), lints, and returns a sheet
    of the moments that matter (findings framed red, drops, cuts, type in/out) and a map of

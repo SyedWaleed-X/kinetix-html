@@ -36,7 +36,7 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A5 director 4: flow/blur/match/voice/palette in drafts | done |
 | A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
 | **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
-| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1 done, B2 next)** |
+| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1-B2 done, B3 next)** |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
 
@@ -118,8 +118,12 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       36 ms, model 30 ms (67 cuts). Found on the way: DOM layers failed in every browser
       without HTML-in-Canvas (fixed in the runtime), the stage sat off-centre in windows
       under 1920 px. Title/voice/caption spans as tracks: with B4.
-- [ ] **B2 Multi-apply grammar**: select an effect/transition/SFX, type `1,2,4,6`, `2-5`,
-      `drops`, `all`, `beats:4` -> one patch.
+- [x] **B2 Multi-apply grammar** (ADR-058): a [selector] token in any patch path
+      (`/cuts/[drops]/whip`, `[2-5,9]`, `[all]`, `[every:4]`, `[section:run]`,
+      `[clip:x.mp4]`, `[beats:4]`) expands to one op per item: agents and the Studio share
+      it. Studio: Ctrl/Shift-click multi-select, X deletes them in one patch, A opens an
+      apply bar ("drops whip=0", or "whip=90" for the selection) that lights up what the
+      selector names as you type (the server's own code). SFX join when C2 makes them.
 - [ ] **B3 Directives**: click a cut, a time, or draw `[x,y,w,h]` on the frame and write
       intent in words; stored in `directives.json` with frame snapshots and nearest beat;
       MCP `directives` / `resolve_directive`; the agent patches, the Studio hot-reloads at

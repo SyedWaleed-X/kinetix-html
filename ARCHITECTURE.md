@@ -47,7 +47,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `captions` | pure: frame-timed words -> phrases (pauses, sentence ends, balanced lines by exact DP) in seconds |
 | `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
 | `serve`, `browser` | loopback server (routes, mounts, GET handlers, POST handlers, PUT sink, Range); Chrome launch/probe |
-| `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over `/__kinetix/studio/{model,key,thumb,edit,undo}`; split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057) |
+| `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over `/__kinetix/studio/{model,key,thumb,select,edit,undo}`; split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057) |
 | `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |
 | `runtime/kinetix.js` | SDK + clock + renderer + live player + export hooks (runs in the page) |
 | `runtime/glsl/*.glsl` | effect toolkit, 20 `kx_*` functions, auto-included by name with `// needs:` deps |

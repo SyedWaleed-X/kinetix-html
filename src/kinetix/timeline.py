@@ -5,6 +5,14 @@ JSON file next to edit.html (`timeline.json` for drafts), loaded by the page thr
 `/__kinetix/json`. Agents and the Studio change that data with the same small ops instead
 of rewriting files: `{"op": "replace", "path": "/cuts/7/speed/0/1", "value": 0.3}`.
 
+Selectors (B2, ADR-058): one path token may be a selector in brackets where the path
+reaches an array, and the op applies to every item it selects, as one patch:
+`{"op": "replace", "path": "/cuts/[drops]/whip", "value": 0}`. RFC 6901 array tokens are
+digits or "-", so a bracketed token can never be read as an index. Selectors join with
+commas: `3`, `2-5`, `all`, `every:N` (items 0, N, 2N, ...), and on cuts `drops`,
+`section:NAME`, `clip:NAME` and `beats:N` (cuts starting on every Nth beat of the music, the
+first beat being 0). The log records the concrete ops, so history and undo never see one.
+
 Ops: add, remove, replace, test (RFC 6902: `test` makes a patch fail when the data is not
 what the writer saw, so two writers never silently overwrite each other). A replace must
 keep the JSON type of what it replaces (a number stays a number; null <-> number is
@@ -22,7 +30,9 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -168,6 +178,97 @@ def apply(doc: Json, ops: list[dict[str, Json]]) -> Json:
             where = f"op {n} ({op.get('op')} {op.get('path')})"
             raise KinetixError(f"{where}: {exc}", fix=exc.fix) from exc
     return out
+
+
+_SELECTOR = re.compile(r"^\[(.*)\]$")
+_RANGE = re.compile(r"^(\d+)(?:-(\d+))?$")
+SELECT_FIX = (
+    "a selector is [3], [2-5], [1,4,7-9], [all], [every:4], and on cuts [drops], "
+    "[section:run], [clip:wolf.mp4], [beats:4]; join them with commas"
+)
+EDIT_FPS = 60  # the frame grid cut times live on (director.EDIT_FPS)
+
+
+def select(items: list[Json], spec: str, beats_s: Callable[[], list[float]]) -> list[int]:
+    """Indices of ``items`` a selector names, ascending. ``beats_s`` is called only for a
+    `beats:N` part (it reads the music analysis)."""
+    chosen: set[int] = set()
+    for part in (p.strip() for p in spec.split(",")):
+        found = _RANGE.match(part)
+        if found:
+            first = int(found[1])
+            last = int(found[2]) if found[2] else first
+            if not first <= last < len(items):
+                raise KinetixError(
+                    f"[{part}] is outside 0..{len(items) - 1}", fix="select items that exist"
+                )
+            chosen.update(range(first, last + 1))
+        elif part == "all":
+            chosen.update(range(len(items)))
+        elif part.startswith("every:") and part[6:].isdigit() and int(part[6:]) > 0:
+            chosen.update(range(0, len(items), int(part[6:])))
+        elif part == "drops":
+            chosen.update(i for i, item in enumerate(items) if _field(item, "drop") is True)
+        elif part.startswith(("section:", "clip:")):
+            key, _, want = part.partition(":")
+            chosen.update(i for i, item in enumerate(items) if _field(item, key) == want)
+        elif part.startswith("beats:") and part[6:].isdigit() and int(part[6:]) > 0:
+            step = int(part[6:])
+            grid = {round(b * EDIT_FPS) for b in beats_s()[::step]}
+            for i, item in enumerate(items):
+                at = _field(item, "at")
+                if isinstance(at, int | float) and any(
+                    round(at * EDIT_FPS) + d in grid for d in (-1, 0, 1)
+                ):
+                    chosen.add(i)
+        else:
+            raise KinetixError(f"unknown selector part {part!r}", fix=SELECT_FIX)
+    return sorted(chosen)
+
+
+def _field(item: Json, key: str) -> Json:
+    return item.get(key) if isinstance(item, dict) else None
+
+
+def expand(
+    doc: Json, ops: list[dict[str, Json]], beats_s: Callable[[], list[float]]
+) -> list[dict[str, Json]]:
+    """Ops with a [selector] token -> one concrete op per selected item. Removes run from
+    the last item back, so the indices they name stay valid while they apply."""
+    out: list[dict[str, Json]] = []
+    for op in ops:
+        pointer = op.get("path") if isinstance(op, dict) else None
+        if not isinstance(pointer, str):
+            out.append(op)  # apply() names the bad op
+            continue
+        parts = tokens(pointer)
+        marked = [(n, found[1]) for n, t in enumerate(parts) if (found := _SELECTOR.match(t))]
+        if not marked:
+            out.append(op)
+            continue
+        if len(marked) > 1:
+            raise KinetixError(f"{pointer}: one [selector] per path", fix="split the op in two")
+        at, spec = marked[0]
+        if op.get("op") == "add" and at == len(parts) - 1:
+            raise KinetixError(
+                f"{pointer}: add with a selector needs a key after it (/cuts/[drops]/note)",
+                fix="add to one index or '-', or add a key inside each selected item",
+            )
+        prefix, rest = _pointer(parts[:at]), _pointer(parts[at + 1 :])
+        container = get(doc, prefix)
+        if not isinstance(container, list):
+            raise KinetixError(f"{prefix or '/'} is not an array: nothing to select", fix=FIX)
+        chosen = select(container, spec, beats_s)
+        if not chosen:
+            raise KinetixError(f"{pointer}: [{spec}] selects nothing", fix=SELECT_FIX)
+        if op.get("op") == "remove":
+            chosen = chosen[::-1]
+        out += [{**op, "path": f"{prefix}/{i}{rest}"} for i in chosen]
+    return out
+
+
+def _pointer(parts: list[str]) -> str:
+    return "".join("/" + t.replace("~", "~0").replace("/", "~1") for t in parts)
 
 
 def parse_ops(text: str) -> list[dict[str, Json]]:
