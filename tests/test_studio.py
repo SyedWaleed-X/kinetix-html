@@ -273,6 +273,43 @@ def test_the_studio_page_edits_the_timeline_through_patches(clip: Path, tmp_path
         assert speed[0] == [0, 0.5, "linear"] and speed[1][0] == span - 2 and speed[1][1] < 0.9
         last = [(e.kind, e.file) for e in timeline.log(edit.parent)][-5:]
         assert last == [("patch", "timeline.json")] * 5, last
+        # B5: R runs the agent's own review; its findings become markers. Then known
+        # findings are written as a review keeps them, on known frames, for the page.
+        reviewed = _post(server.url("__kinetix/studio/review"), {})
+        with urllib.request.urlopen(server.url("__kinetix/studio/model"), timeout=30) as reply:
+            kept = json.loads(reply.read())["review"]
+        assert kept["score"] == reviewed["score"] and kept["stale"] is False
+        assert len(kept["findings"]) == reviewed["findings"]
+        with urllib.request.urlopen(
+            server.url("__kinetix/studio/review.png?which=sheet"), timeout=30
+        ) as reply:
+            assert reply.read()[:4] == b"\x89PNG"
+        file = edit.parent / api.LAST_REVIEW
+        written = json.loads(file.read_bytes())
+        written["findings"] = [
+            {"frame": 40, "rule": "off_beat_cut", "message": "cut 3 frames late", "fix": "move it"},
+            {"frame": 150, "rule": "low_contrast", "message": "2.1:1", "fix": "darken under it"},
+            {"frame": None, "rule": "code", "message": "Math.random", "fix": "K.random"},
+        ]
+        file.write_bytes(json.dumps(written).encode())
+        with chromium_page(server.url("__kinetix/studio"), width=1280, height=720) as (page, _):
+            page.evaluate("() => studio.ready")
+            page.evaluate("() => studio.seek(0)")
+            page.keyboard.press("f")
+            page.wait_for_function("() => studio.frame === 40")
+            assert "off_beat_cut: cut 3 frames late → move it" in page.inner_text("#where")
+            page.keyboard.press("f")
+            page.wait_for_function("() => studio.frame === 150")
+            page.keyboard.press("Shift+f")
+            page.wait_for_function("() => studio.frame === 40")
+            lint = f"lint {reviewed['score']} · 3 findings (1 in the code)"
+            assert lint in page.inner_text("#lint")
+            # A click on a marker goes to it too.
+            x = page.evaluate("() => studio.xOfFrame(150)")
+            box = page.locator("#tl").bounding_box()
+            assert box is not None
+            page.mouse.click(box["x"] + x, box["y"] + 176)
+            page.wait_for_function("() => studio.frame === 150")
     assert len(json.loads(data.read_text(encoding="utf-8"))["cuts"]) == len(cuts) + 1
 
 

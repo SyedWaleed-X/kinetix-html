@@ -36,8 +36,8 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A5 director 4: flow/blur/match/voice/palette in drafts | done |
 | A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
 | **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
-| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1-B4 done, B5 next)** |
-| Phase C — interactive roto, procedural SFX, stock fetch | after B |
+| **Phase B** — Kinetix Studio (human GUI over the same data) | done (B1-B5) |
+| **Phase C** — interactive roto, procedural SFX, stock fetch | **next (C1)** |
 | Phase D — power features + flagship showcase | after C |
 
 ## The speed-of-light loop (why Phase A starts where it does)
@@ -139,7 +139,12 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       drag speed stops and bezier handles on the runtime's own curve, one guarded patch per
       drag, refused past the clip's end; tick/1-9/menu for effects. MCP drafts render ahead:
       first review 8.9 s after a 10 s read (a full render alone is 20.5 s).
-- [ ] **B5 Review in the Studio**: the A1 sheet and lint findings as clickable markers.
+- [x] **B5 Review in the Studio** (ADR-062): `review` keeps its result in
+      `.kinetix/review.json` (findings on frames with message + fix, moments, sheet/map,
+      the files' state); the Studio draws findings as red markers (grey when stale), F /
+      Shift+F and clicks go to them with the fix in the footer, the header shows lint +
+      sheet/map links, R runs the same review (3.9 s on the 60 s draft). An agent's review
+      shows in an open Studio within 0.3 s; no new tool.
 
 ## Phase C — interactive roto, procedural SFX, stock fetch
 - [ ] **C1 Click roto**: positive/negative clicks (or a text prompt via SAM 3) on a Studio

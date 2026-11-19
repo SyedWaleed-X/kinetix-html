@@ -367,11 +367,12 @@ def _peaks(values: list[float], rate: float) -> tuple[list[float], float]:
 
 
 def data_key(edit: Path) -> str:
-    """Changes whenever timeline.json, the notes or edit.html do (size + mtime: no read,
-    polled ~3x a second): an agent's patch, its reply to a note and its code edits all
-    reach the open Studio."""
+    """Changes whenever timeline.json, the notes, edit.html or the last review do (size +
+    mtime: no read, polled ~3x a second): an agent's patch, its reply to a note, its code
+    edits and its reviews all reach the open Studio."""
     stamps = []
-    for file in (edit.parent / api.DATA_FILE, edit.parent / api.NOTES_FILE, edit):
+    files = (api.DATA_FILE, api.NOTES_FILE, edit.name, api.LAST_REVIEW)
+    for file in (edit.parent / name for name in files):
         stat = file.stat() if file.is_file() else None
         stamps.append(f"{stat.st_mtime_ns}-{stat.st_size}" if stat else "-")
     return "/".join(stamps)
@@ -390,6 +391,31 @@ def notes(edit: Path) -> list[dict[str, Json]]:
         for i, n in enumerate(found if isinstance(found, list) else [])
         if isinstance(n, dict)
     ]
+
+
+def last_review(edit: Path) -> dict[str, Json] | None:
+    """The edit's last review (api.LAST_REVIEW) for the timeline's findings row, or None.
+    `stale`: a file of the edit changed since it was judged (the markers may have moved)."""
+    file = edit.parent / api.LAST_REVIEW
+    if not file.is_file():
+        return None
+    kept = json.loads(file.read_bytes())
+    now = project.fingerprint(edit, exclude=edit.parent / "out.mp4")
+    keys = ("score", "counts", "findings", "moments")
+    return {**{k: kept.get(k) for k in keys}, "stale": kept.get("state") != now}
+
+
+def review_image(edit: Path, which: str) -> Route:
+    """The last review's sheet or map PNG (only those two: the paths come from the file)."""
+    if which not in ("sheet", "map"):
+        raise KinetixError(f"no review image {which!r}", fix="which=sheet or which=map")
+    file = edit.parent / api.LAST_REVIEW
+    if not file.is_file():
+        raise KinetixError("this edit has not been reviewed yet", fix="press R in the Studio")
+    image = Path(json.loads(file.read_bytes())[which])
+    if not image.is_file():
+        raise KinetixError("the review's images were cleared from the cache", fix="review again")
+    return image.read_bytes(), "image/png"
 
 
 def add_note(edit: Path, request: Json) -> api.Patched:
@@ -443,6 +469,7 @@ def model(edit: Path) -> dict[str, Json]:
         "drops": list(doc.get("drops", [])),
         "markers": list(doc.get("markers", [])),
         "notes": notes(edit),
+        "review": last_review(edit),
         # Clip lengths (s): the curve editor shows where a faster curve runs out of footage.
         "clips": {name: clip_seconds(edit, doc, name) for name in {str(c["clip"]) for c in cuts}},
         "beats": beats,
@@ -516,6 +543,13 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         return _json({"ops": patched.ops, "paths": patched.paths, "changed": patched.changed,
                       "key": data_key(edit)})  # fmt: skip
 
+    def review_request(_query: dict[str, str], _body: bytes) -> Route:
+        # The agent's own review (the same function, the same sheet): its findings land in
+        # LAST_REVIEW, which the page's poll picks up like any other change.
+        done = api.review(folder)
+        return _json({"score": done.score, "findings": sum(done.counts.values()),
+                      "seconds": done.seconds, "key": data_key(edit)})  # fmt: skip
+
     def undo_request(query: dict[str, str], _body: bytes) -> Route:
         done = api.undo(folder, redo=query.get("redo") == "1")
         return _json({"done": done.done, "key": data_key(edit)})
@@ -530,7 +564,12 @@ def hosted(edit: Path) -> Generator[LocalServer]:
                 {"cuts": selected(edit, q.get("spec", ""))}
             ),
             "/__kinetix/studio/thumb": lambda q: thumb(edit, q.get("clip", ""), q.get("t", "0")),
+            "/__kinetix/studio/review.png": lambda q: review_image(edit, q.get("which", "sheet")),
         },
-        posts={"/__kinetix/studio/edit": edit_request, "/__kinetix/studio/undo": undo_request},
+        posts={
+            "/__kinetix/studio/edit": edit_request,
+            "/__kinetix/studio/undo": undo_request,
+            "/__kinetix/studio/review": review_request,
+        },
     ) as server:
         yield server

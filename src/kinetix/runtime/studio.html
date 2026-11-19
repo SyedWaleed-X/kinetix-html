@@ -25,6 +25,10 @@
   header button { background: var(--line); color: var(--ink); border: 0; border-radius: 4px;
     padding: 4px 10px; font: inherit; cursor: pointer; }
   header button.on { background: var(--sel); color: #111; }
+  /* The last review (B5): its lint score, its sheet and map, R to run one. */
+  #lint { font-size: 12px; white-space: nowrap; }
+  #lint a { color: var(--ink); margin-left: 6px; }
+  #lint.stale { color: var(--dim); }
   #stage { min-height: 0; display: flex; justify-content: center; background: #000;
     position: relative; }
   /* Notes (B3): drag a box on the picture while the note bar is open. */
@@ -34,7 +38,7 @@
     pointer-events: none; display: none; }
   .box.done { border-color: #8b8a86; border-style: dashed; }
   #player { border: 0; width: 100%; height: 100%; }
-  #tl { width: 100%; height: 168px; display: block; background: var(--panel);
+  #tl { width: 100%; height: 192px; display: block; background: var(--panel);
     border-top: 1px solid var(--line); cursor: crosshair; }
   footer { display: flex; gap: 16px; padding: 5px 14px; color: var(--dim); font-size: 12px;
     border-top: 1px solid var(--line); }
@@ -68,8 +72,9 @@
   <b>Kinetix Studio</b>
   <span class="keys">Space play · ←/→ frame (Shift 10) · ↑/↓ cut · J/K/L shuttle · S split ·
     X delete · M marker · N note for the agent · B snap · drag a cut edge to roll ·
-    Ctrl/Shift-click select · A apply · E speed curve + effects ·
+    Ctrl/Shift-click select · A apply · E speed curve + effects · R review · F next finding ·
     Ctrl+Z/Y</span>
+  <span id="lint">not reviewed · R</span>
   <button id="snap" class="on" title="B: snap drags and markers to beats">snap</button>
   <button id="undo" title="Ctrl+Z">undo</button>
   <button id="redo" title="Ctrl+Y">redo</button>
@@ -91,7 +96,8 @@
   const player = document.getElementById('player');
   const statusEl = document.getElementById('status'), whereEl = document.getElementById('where');
   const snapBtn = document.getElementById('snap');
-  const ROW = { ruler: [0, 20], cuts: [22, 72], energy: [98, 40], markers: [142, 22] };
+  const ROW = { ruler: [0, 20], cuts: [22, 72], energy: [98, 40], markers: [142, 22],
+    findings: [166, 24] };
   const thumbs = new Map(); // "clip@src" -> Image (drawn when loaded)
   let model = null, key = '', frame = 0, snap = true;
   let selected = new Set(); // timeline indices (/cuts/i)
@@ -242,6 +248,13 @@
       }
       case 'KeyB': setSnap(!snap); break;
       case 'KeyE': toggleInspect(); break;
+      case 'KeyR': runReview(); break;
+      case 'KeyF': { // the next (Shift: previous) finding of the last review
+        const at = placed().map((f) => f.frame);
+        const to = e.shiftKey ? [...at].reverse().find((f) => f < frame) : at.find((f) => f > frame);
+        if (to !== undefined) { stopShuttle(); seek(to); } else say('no more findings that way');
+        break;
+      }
       case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5':
       case 'Digit6': case 'Digit7': case 'Digit8': case 'Digit9': {
         if (!inspectEl.classList.contains('open')) return;
@@ -266,6 +279,11 @@
   canvas.addEventListener('mousedown', (e) => {
     if (!model) return;
     const x = e.offsetX, y = e.offsetY;
+    if (y >= ROW.findings[0]) { // a finding: go to it (its words show in the footer)
+      const hit = placed().find((f) => Math.abs(xOf(f.frame / model.fps) - x) <= 6);
+      if (hit) { stopShuttle(); seek(hit.frame); }
+      return;
+    }
     if (y >= ROW.markers[0]) { // a note flag: go to it
       const hit = model.notes.find((n) => Math.abs(xOf(n.frame / model.fps) + 8 - x) <= 9);
       if (hit) { stopShuttle(); seek(hit.frame); return; }
@@ -403,21 +421,38 @@
       ctx.fillStyle = '#111';
       ctx.fillText(`${n.i}`, x + 3, my + 9);
     }
+    // Findings of the last review: red ticks on their frames (grey once a change made the
+    // review stale: they may have moved), the rule beside each when there is room.
+    const [fy, fh] = ROW.findings, review = model.review;
+    let lastLabel = -Infinity;
+    for (const f of placed()) {
+      const x = xOf(f.frame / model.fps);
+      if (x < -4 || x > w) continue;
+      ctx.fillStyle = review.stale ? css('--dim') : '#ff5a4a';
+      ctx.beginPath(); ctx.moveTo(x, fy + 2); ctx.lineTo(x + 5, fy + 11); ctx.lineTo(x - 5, fy + 11); ctx.fill();
+      if (x - lastLabel > 110) { ctx.fillText(f.rule, x + 7, fy + 11); lastLabel = x; }
+    }
     if (drag) { ctx.fillStyle = css('--sel'); ctx.fillRect(xOf(drag.t) - 1, cy - 4, 2, ch + 8); }
     ctx.fillStyle = css('--head');
     ctx.fillRect(xOf(frame / model.fps) - 1, 0, 2, h);
     const c = cutAt(frame);
     const near = model.notes.find((n) => Math.abs(n.frame - frame) <= 30);
+    const found = placed().find((f) => Math.abs(f.frame - frame) <= 3);
     whereEl.textContent = `frame ${frame} · ${(frame / model.fps).toFixed(2)} s · cut #${c.i} ${c.clip} @${c.src.toFixed(2)} s`
       + `${snap ? ' · snap' : ''}`
-      + (near ? ` · note #${near.i}${near.done ? ' (done)' : ''}: ${near.text}${near.reply ? ` → ${near.reply}` : ''}` : '');
+      + (near ? ` · note #${near.i}${near.done ? ' (done)' : ''}: ${near.text}${near.reply ? ` → ${near.reply}` : ''}` : '')
+      + (found ? ` · ${found.rule}: ${found.message} → ${found.fix}` : '');
+    showLint();
     showBox();
     drawInspect();
   }
 
   async function refresh(reloadEdit) {
     const next = await fetch('/__kinetix/studio/model').then((r) => r.json());
-    const changed = !model || next.key !== key;
+    // The key is timeline/notes/edit.html/review stamps: only the 1st and 3rd change pixels,
+    // so a note or a review refreshes the timeline without reloading the player.
+    const pixels = (k) => { const p = k.split('/'); return `${p[0]}/${p[2]}`; };
+    const changed = !model || pixels(next.key) !== pixels(key);
     model = next; key = next.key;
     const exists = new Set(model.cuts.map((c) => c.i));
     selected = new Set([...selected].filter((i) => exists.has(i)));
@@ -756,9 +791,38 @@
   });
   fxEl.addEventListener('keydown', (e) => e.stopPropagation()); // the menu's own keys
 
+  // ---- review (B5): the agent's own `review`, run here with R or by an agent anywhere; its
+  // findings (kept in .kinetix/review.json) are markers on their frames, F steps through
+  // them, the header links its sheet and map.
+  const placed = () => ((model && model.review && model.review.findings) || []).filter((f) => f.frame !== null);
+  const lintEl = document.getElementById('lint');
+  let reviewing = false;
+  function showLint() {
+    const r = model.review;
+    if (reviewing) return;
+    if (!r) { lintEl.textContent = 'not reviewed · R'; lintEl.className = ''; return; }
+    const n = r.findings.length, whole = r.findings.filter((f) => f.frame === null);
+    const text = `lint ${r.score} · ${n} finding${n === 1 ? '' : 's'}`
+      + (whole.length ? ` (${whole.length} in the code)` : '') + (r.stale ? ' · before your last change' : '');
+    const html = `${text}<a href="/__kinetix/studio/review.png?which=sheet" target="_blank">sheet</a>`
+      + '<a href="/__kinetix/studio/review.png?which=map" target="_blank">map</a>';
+    if (lintEl.innerHTML !== html) { lintEl.innerHTML = html; lintEl.className = r.stale ? 'stale' : ''; }
+  }
+  async function runReview() {
+    if (reviewing) return;
+    reviewing = true;
+    lintEl.textContent = 'reviewing…';
+    say('reviewing: exports what changed, then lints (the first review exports the whole edit)');
+    const answer = await post('/__kinetix/studio/review');
+    reviewing = false;
+    if (answer) say(`reviewed in ${answer.seconds.toFixed(1)} s: lint ${answer.score}, ${answer.findings} findings`);
+    draw();
+  }
+
   window.studio = {
     get model() { return model; }, get frame() { return frame; }, get key() { return key; },
     get selected() { return [...selected]; }, seek, edit, undo, onKey,
+    xOfFrame: (f) => xOf(f / model.fps), // timeline x of a frame (tests click markers)
     // Where the inspected cut's stops and ease handles are on the page (tests drive drags).
     curvePoints() {
       const c = inspected(), g = geometry(c, c.speed), box = curve.getBoundingClientRect();

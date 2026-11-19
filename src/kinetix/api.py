@@ -1046,6 +1046,9 @@ def _judge(source: Path) -> _Judged:
 
 REVIEW_FINDINGS = 8  # findings listed in a review; `counts` covers all of them
 REVIEW_TILE = 400  # px: 4 landscape tiles + gaps make a sheet ~1600 px wide
+# The last review of an edit, kept next to it for the Studio (B5): every finding with its
+# frame, message and fix, the sheet's moments, and the project's state when it was judged.
+LAST_REVIEW = f"{timeline.HIDDEN}/review.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1136,6 +1139,8 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     """
     started = time.perf_counter()
     source = project.locate(Path(edit))
+    # The files as judged: a change after this makes the kept review stale (LAST_REVIEW).
+    judged_state = project.fingerprint(source, exclude=source.parent / "out.mp4")
     judged = _judge(source)
     plan, picture = judged.plan, judged.seen.eyes
     frames, fps = plan.frames, float(plan.fps)
@@ -1217,6 +1222,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     notes = list(judged.lint.notes)
     if not before:
         notes.append("first review of this edit: `changed_s` starts with the next one")
+    _keep_review(source, judged_state, judged.lint, moments, fps, str(sheet_path), str(map_path))
     return Review(
         score=judged.lint.score,
         counts=judged.lint.counts,
@@ -1232,6 +1238,39 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         notes=notes,
         seconds=round(time.perf_counter() - started, 3),
     )
+
+
+def _keep_review(
+    source: Path,
+    state: str,
+    lint: Lint,
+    moments: list[review_pass.Moment],
+    fps: float,
+    sheet_path: str,
+    map_path: str,
+) -> None:
+    """Write LAST_REVIEW: what the Studio draws as markers (B5). Findings in time order
+    (the code's own, with no time, last), each on its frame, at most LINT_CAP of them."""
+    timed = sorted(lint.findings, key=lambda f: (f.time_s is None, f.time_s or 0.0))
+    kept = {
+        "state": state,
+        "score": lint.score,
+        "counts": lint.counts,
+        "findings": [
+            {
+                "frame": None if f.time_s is None else round(f.time_s * fps),
+                "rule": f.rule,
+                "message": f.message,
+                "fix": f.fix,
+            }
+            for f in timed
+        ],
+        "moments": [{"frame": m.frame, "why": m.why, "cut": m.cut} for m in moments],
+        "sheet": sheet_path,
+        "map": map_path,
+    }
+    with cache.atomic_output(source.parent / LAST_REVIEW) as tmp:
+        tmp.write_bytes(json.dumps(kept, separators=(",", ":")).encode("utf-8"))
 
 
 def render_frames(edit: str, frames: str, columns: int = 6) -> FrameSheet:

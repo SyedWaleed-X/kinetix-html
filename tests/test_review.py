@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from conftest import CLIP_FRAMES, FPS
-from kinetix import api, ears, export, exported, eyes, project, review, sheet
+from kinetix import api, ears, export, exported, eyes, project, review, sheet, studio
 from kinetix.capabilities import to_jsonable
 
 PAGE = """<!doctype html><meta charset="utf-8">
@@ -87,11 +87,22 @@ def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> N
     assert grid is not None and drawn is not None
     assert grid.shape[1] == 4 * api.REVIEW_TILE + 3 * 4  # 4 landscape tiles per row
     assert drawn.shape[1] == review.MAP_WIDTH
+    # B5: the review is kept next to the edit for the Studio: the same findings on their
+    # frames (the flagged tile's frame among them), with words and fixes; fresh until a
+    # file of the edit changes.
+    kept = studio.last_review(edit / "edit.html")
+    assert kept is not None and kept["score"] == first.score and not kept["stale"]
+    low = [f for f in kept["findings"] if f["rule"] == "low_contrast"]
+    assert flagged[0].frame in [f["frame"] for f in low] and low[0]["fix"]
+    assert [f["frame"] for f in kept["findings"]] == sorted(f["frame"] for f in kept["findings"])
+    assert len(kept["findings"]) == sum(first.counts.values())
 
     # Change only the word shown on frames 100-114: segment 3 (frames 90-119) re-renders.
     (edit / "edit.html").write_text(
         (edit / "edit.html").read_text(encoding="utf-8").replace(">TYPE<", ">WORD<"), "utf-8"
     )
+    stale = studio.last_review(edit / "edit.html")
+    assert stale is not None and stale["stale"], "edit.html changed after that review"
     second = api.review(str(edit))
     assert second.changed_s == [(0.0, 1.0), (3.0, 4.0)], second.changed_s  # 0-29 has it too
     third = api.review(str(edit))

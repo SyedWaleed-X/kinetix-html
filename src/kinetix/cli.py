@@ -229,7 +229,7 @@ def studio(
     change is a logged patch to timeline.json, shared with agents (Ctrl+C to stop)."""
     import time
 
-    from kinetix import api, project, timeline
+    from kinetix import api, project, session, timeline
     from kinetix import studio as studio_page
 
     try:
@@ -238,11 +238,12 @@ def studio(
     except (KinetixError, OSError) as exc:
         console.print(f"[red]error:[/] {exc}", highlight=False)
         raise typer.Exit(1) from exc
-    with studio_page.hosted(source) as server:
+    # One warm browser for the reviews R runs (each would otherwise start Chrome cold).
+    with session.activated(), studio_page.hosted(source) as server:
         console.print(f"studio: {server.url('__kinetix/studio')}", highlight=False)
         console.print(
             "space play, arrows step, J/K/L shuttle, S split, X delete, M marker, B snap, "
-            "Ctrl+Z/Ctrl+Y undo/redo, Ctrl+C stop",
+            "E curve + effects, R review, F next finding, Ctrl+Z/Ctrl+Y undo/redo, Ctrl+C stop",
             style="dim",
         )
         try:
