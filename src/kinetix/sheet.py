@@ -10,7 +10,7 @@ is seeked frame by frame instead: proxying a 20-minute export just to look at 9 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
@@ -26,6 +26,8 @@ from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy, decodable
 
 SHEET_VERSION = 2  # 2: labels on a dimmed strip
+NOTE_BGR = (40, 210, 255)  # a person's note region: amber, apart from the red findings
+Region = tuple[float, float, float, float]  # x, y, w, h in 0..1 of the frame
 TILE_WIDTH = 320
 MAX_TILES = 48
 _SPEC = re.compile(r"^(\d+)(?:-(\d+)(?::(\d+))?)?$")
@@ -160,11 +162,15 @@ def build(
     *,
     columns: int = 6,
     marked: frozenset[int] = frozenset(),
+    regions: Mapping[int, Sequence[Region]] | None = None,
 ) -> Path:
     """A labelled grid of the frames ``tiles()`` decodes, cached by ``source`` (a content
     key of the video) and the layout. Tiles at positions in ``marked`` get a red frame (a
-    lint finding sits there). Returns the PNG path."""
-    key = cache.key_of("sheet", SHEET_VERSION, source, frames, labels, columns, sorted(marked))
+    lint finding sits there); ``regions`` outlines a box (x, y, w, h in 0..1) on a tile
+    (where a person's note points). Returns the PNG path."""
+    boxes = {i: list(found) for i, found in (regions or {}).items() if found}
+    key = cache.key_of("sheet", SHEET_VERSION, source, frames, labels, columns, sorted(marked),
+                       sorted(boxes.items()))  # fmt: skip
     out = cache.entry("sheets", key, ".png")
     if out.is_file():
         return out
@@ -173,6 +179,10 @@ def build(
         _label(tile, text)
         if i in marked:
             cv2.rectangle(tile, (1, 1), (tile.shape[1] - 2, tile.shape[0] - 2), (40, 40, 230), 3)
+        th, tw = tile.shape[:2]
+        for x, y, w, h in boxes.get(i, []):
+            corner = (round(x * tw), round(y * th))
+            cv2.rectangle(tile, corner, (round((x + w) * tw), round((y + h) * th)), NOTE_BGR, 2)
     columns = max(1, min(columns, len(frames)))
     rows = -(-len(frames) // columns)
     height, width = grid_tiles.shape[1], grid_tiles.shape[2]

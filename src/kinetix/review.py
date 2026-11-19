@@ -9,6 +9,7 @@ which 1 s segments changed since the last review, and a map image of the whole e
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -26,6 +27,18 @@ class Moment:
     why: str  # "finding: off_beat_cut", "drop D2", "cut #7", "type in", "fill"
     flagged: bool  # a lint finding sits here: the tile gets a red frame
     cut: int = -1  # the timeline.json cut this frame plays in (/cuts/<cut>); -1: no timeline
+
+
+@dataclass(frozen=True, slots=True)
+class Directive:
+    """What a person asked for in the Studio (B3): do it, then mark it done with a patch to
+    directives.json: /notes/<i>/done = true, and /notes/<i>/reply = what you did."""
+
+    i: int  # /notes/i in directives.json
+    frame: int  # edit frame the person was looking at
+    cut: int  # /cuts/i in timeline.json at that frame when the note was written
+    text: str
+    region: tuple[float, float, float, float] | None  # x, y, w, h in 0..1; None = all
 
 
 def _thin(frames: list[int], keep: int) -> list[int]:
@@ -59,6 +72,7 @@ def pick_moments(
     cuts: list[int],
     cut_names: list[str],
     type_spans: list[tuple[int, int]],
+    directives: Sequence[Directive] = (),
     cap: int = MAX_MOMENTS,
 ) -> list[Moment]:
     """The frames worth looking at in [window), in priority order until ``cap``, then sorted
@@ -80,6 +94,11 @@ def pick_moments(
         chosen.append(Moment(frame, why, flagged))
 
     inside = lambda xs: [x for x in xs if lo <= x < hi]  # noqa: E731
+    by_frame: dict[int, list[Directive]] = {}
+    for note in directives:  # a person asked: on the sheet before anything a rule found
+        by_frame.setdefault(note.frame, []).append(note)
+    for at, asked in by_frame.items():  # notes on one frame share its tile
+        add(at, f"note {' '.join(f'#{n.i}' for n in asked)}: {asked[0].text[:28]}")
     # At most PER_RULE tiles per rule (spread over its findings): twelve dead drops are one
     # problem to understand, and the sheet should still show the rest of the edit.
     by_rule: dict[str, list[int]] = {}

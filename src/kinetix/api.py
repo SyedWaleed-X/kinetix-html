@@ -1053,6 +1053,7 @@ class Review:
     map: str  # PNG: the whole edit on one axis: shots, beats, drops, energy, motion, type,
     # findings, changed segments; ticks mark the sheet's moments
     changed_s: list[tuple[float, float]]  # [start, end) seconds re-rendered since last review
+    directives: list[review_pass.Directive]  # a person's pending notes from the Studio
     cuts: int  # cuts seen in the exported picture (whole edit)
     beats: int  # beats the rhythm rules used (0 = skipped: no steady pulse, see notes)
     export: str  # the MP4 that was judged
@@ -1062,6 +1063,43 @@ class Review:
 
 def _review_key(source: Path) -> Path:
     return cache.entry("reviews", cache.key_of("review", str(source.resolve())), ".json")
+
+
+NOTES_FILE = "directives.json"  # the Studio's notes for the agent (B3)
+DIRECTIVES_LISTED = 12
+
+
+def _box(value: object) -> tuple[float, float, float, float] | None:
+    """A note's region as (x, y, w, h), or None when it has none (or a malformed one)."""
+    if (
+        isinstance(value, list)
+        and len(value) == 4
+        and all(isinstance(v, int | float) for v in value)
+    ):
+        x, y, w, h = (float(v) for v in value)
+        return x, y, w, h
+    return None
+
+
+def _directives(source: Path) -> list[review_pass.Directive]:
+    """The notes a person left in the Studio that nobody has marked done yet, oldest first."""
+    file = source.parent / NOTES_FILE
+    if not file.is_file():
+        return []
+    doc, _ = timeline.read(file)
+    notes = doc.get("notes") if isinstance(doc, dict) else None
+    pending = [
+        review_pass.Directive(
+            i=i,
+            frame=int(n["frame"]),
+            cut=int(n.get("cut", -1)),
+            text=str(n.get("text", ""))[:300],
+            region=_box(n.get("region")),
+        )
+        for i, n in enumerate(notes if isinstance(notes, list) else [])
+        if isinstance(n, dict) and not n.get("done") and "frame" in n
+    ]
+    return pending[:DIRECTIVES_LISTED]
 
 
 def _timeline_starts(source: Path, fps: float) -> list[tuple[int, int]]:
@@ -1086,7 +1124,9 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     the MP4 (off-beat cuts, dead drops, unreadable type, type over faces, strobing; a fix
     per finding) and returns `sheet` (up to 24 frames that matter, findings framed red) and
     `map` (the whole edit on one axis): read both. "cut #i" and each moment's `cut` are
-    /cuts/i in timeline.json. `changed_s`: what re-rendered since the last review. start/
+    /cuts/i in timeline.json. `directives`: what a person asked for in the Studio (their
+    frame first on the sheet, their box outlined): do it, then patch file="directives.json"
+    /notes/<i>/done = true and /notes/<i>/reply. `changed_s`: what re-rendered. start/
     end: edit frames to focus on. Cost: first = a full export; after a patch ~2-6 s.
     """
     started = time.perf_counter()
@@ -1103,6 +1143,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     type_spans = review_pass.spans(type_frames, _type_step(frames, fps))
     starts = _timeline_starts(source, fps)
     names = review_pass.cut_names(picture.cuts, starts)
+    asked = _directives(source)
     moments = [
         replace(m, cut=review_pass.cut_at(m.frame, starts))
         for m in review_pass.pick_moments(
@@ -1113,6 +1154,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
             cuts=picture.cuts,
             cut_names=names,
             type_spans=type_spans,
+            directives=asked,
         )
     ]
     memo = _review_key(source)
@@ -1136,6 +1178,11 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         lambda: exported.tiles(plan, chosen, REVIEW_TILE),
         columns=columns,
         marked=frozenset(i for i, m in enumerate(moments) if m.flagged),
+        regions={
+            k: [n.region for n in asked if n.region and n.frame == m.frame]
+            for k, m in enumerate(moments)
+            if m.why.startswith("note ")
+        },
     )
     heard = judged.seen.ears
     image = review_pass.draw_map(
@@ -1173,6 +1220,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         sheet=str(sheet_path),
         map=str(map_path),
         changed_s=[(round(a / fps, 2), round(b / fps, 2)) for a, b in changed[:20]],
+        directives=asked,
         cuts=judged.lint.cuts,
         beats=judged.lint.beats,
         export=judged.lint.export,

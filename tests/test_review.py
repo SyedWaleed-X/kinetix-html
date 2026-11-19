@@ -160,3 +160,46 @@ def test_changed_ranges_merge_neighbours_and_skip_the_first_review() -> None:
     assert review.changed_ranges(before, after, 30, 100) == [(30, 90)]
     assert review.changed_ranges(before, ["a", "b", "c", "e"], 30, 100) == [(90, 100)]
     assert review.spans([0, 8, 16, 40], 8) == [(0, 16), (40, 40)]
+
+
+@pytest.mark.slow
+def test_a_persons_note_is_the_first_thing_review_shows(clip: Path, tmp_path: Path) -> None:
+    folder = make(tmp_path / "notes", clip)
+    asked = {"frame": 60, "cut": -1, "text": "brighter here", "region": [0.5, 0.5, 0.25, 0.25],
+             "done": False, "reply": ""}  # fmt: skip
+    old = {"frame": 90, "text": "already done", "done": True}
+    (folder / "directives.json").write_text(json.dumps({"notes": [asked, old]}), "utf-8")
+    first = api.review(str(folder))
+    assert [(d.i, d.frame, d.region) for d in first.directives] == [(0, 60, (0.5, 0.5, 0.25, 0.25))]
+    k = next(n for n, m in enumerate(first.moments) if m.why.startswith("note #0: brighter"))
+    assert first.moments[k].frame == 60
+    # The agent does it and says so; the next review no longer asks.
+    done = [{"op": "replace", "path": "/notes/0/done", "value": True},
+            {"op": "replace", "path": "/notes/0/reply", "value": "lifted the plate"}]  # fmt: skip
+    api.patch(str(folder), json.dumps(done), file="directives.json")
+    second = api.review(str(folder))
+    assert second.directives == [] and not any(m.why.startswith("note") for m in second.moments)
+
+
+def test_a_note_box_is_drawn_where_the_person_put_it() -> None:
+    tile = np.full((1, 200, 400, 3), 128, np.uint8)
+    path = sheet.build("box-test", [0], ["0"], lambda: tile, regions={0: [(0.5, 0.25, 0.25, 0.5)]})
+    grid = cv2.imread(str(path))
+    assert grid is not None
+    amber = np.array(sheet.NOTE_BGR)
+    assert (grid[50, 205:295] == amber).all(), "top edge at y = 0.25 x 200"
+    assert (grid[60:140, 200] == amber).all(), "left edge at x = 0.5 x 400"
+    assert (grid[100, 250] == 128).all(), "inside stays the picture"
+
+
+def test_notes_come_first_and_notes_on_one_frame_share_a_tile() -> None:
+    asked = [review.Directive(0, 400, 6, "bigger title", None),
+             review.Directive(1, 400, 6, "bigger title", (0.1, 0.6, 0.6, 0.2)),
+             review.Directive(2, 900, 9, "slower", None)]  # fmt: skip
+    picked = review.pick_moments(
+        frames=1200, window=(0, 1200), findings=[(401, "strobe")], drops=[], cuts=[],
+        cut_names=[], type_spans=[], directives=asked, cap=3,
+    )  # fmt: skip
+    notes = [(m.frame, m.why) for m in picked if m.why.startswith("note")]
+    assert notes == [(400, "note #0 #1: bigger title"), (900, "note #2: slower")]
+    assert all(m.frame != 401 for m in picked), "a finding a frame from a note adds no tile"

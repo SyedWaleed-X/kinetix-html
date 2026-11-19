@@ -17,7 +17,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font: 13px/1.35 system-ui, sans-serif; }
-  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; }
+  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; }
   header { display: flex; gap: 16px; align-items: center; padding: 8px 14px;
     border-bottom: 1px solid var(--line); background: var(--panel); }
   header b { font-weight: 650; letter-spacing: 0.02em; }
@@ -25,7 +25,14 @@
   header button { background: var(--line); color: var(--ink); border: 0; border-radius: 4px;
     padding: 4px 10px; font: inherit; cursor: pointer; }
   header button.on { background: var(--sel); color: #111; }
-  #stage { min-height: 0; display: flex; justify-content: center; background: #000; }
+  #stage { min-height: 0; display: flex; justify-content: center; background: #000;
+    position: relative; }
+  /* Notes (B3): drag a box on the picture while the note bar is open. */
+  #overlay { position: absolute; inset: 0; display: none; cursor: crosshair; }
+  #overlay.open { display: block; }
+  .box { position: absolute; border: 2px solid #ffd228; box-shadow: 0 0 0 1px #000;
+    pointer-events: none; display: none; }
+  .box.done { border-color: #8b8a86; border-style: dashed; }
   #player { border: 0; width: 100%; height: 100%; }
   #tl { width: 100%; height: 168px; display: block; background: var(--panel);
     border-top: 1px solid var(--line); cursor: crosshair; }
@@ -35,7 +42,12 @@
   /* The apply bar (B2): a selector and field=value, applied to every cut it names. */
   #apply { display: none; gap: 10px; align-items: center; padding: 6px 14px;
     background: var(--panel); border-top: 1px solid var(--line); }
-  #apply.open { display: flex; }
+  #apply.open, #note.open { display: flex; }
+  #note { display: none; gap: 10px; align-items: center; padding: 6px 14px;
+    background: var(--panel); border-top: 1px solid var(--line); }
+  #note input { flex: 1; background: #0b0b0c; color: var(--ink); border: 1px solid #6b5a14;
+    border-radius: 4px; padding: 6px 8px; font: inherit; }
+  #note span { color: var(--dim); font-size: 12px; white-space: nowrap; }
   #apply input { flex: 1; background: #0b0b0c; color: var(--ink); border: 1px solid var(--line);
     border-radius: 4px; padding: 6px 8px; font: 13px ui-monospace, monospace; }
   #apply span { color: var(--dim); font-size: 12px; white-space: nowrap; }
@@ -43,14 +55,19 @@
 <header>
   <b>Kinetix Studio</b>
   <span class="keys">Space play · ←/→ frame (Shift 10) · ↑/↓ cut · J/K/L shuttle · S split ·
-    X delete · M marker · B snap · drag a cut edge to roll · Ctrl/Shift-click select · A apply ·
+    X delete · M marker · N note for the agent · B snap · drag a cut edge to roll ·
+    Ctrl/Shift-click select · A apply ·
     Ctrl+Z/Y</span>
   <button id="snap" class="on" title="B: snap drags and markers to beats">snap</button>
   <button id="undo" title="Ctrl+Z">undo</button>
   <button id="redo" title="Ctrl+Y">redo</button>
 </header>
-<div id="stage"><iframe id="player" title="edit"></iframe></div>
+<div id="stage"><iframe id="player" title="edit"></iframe>
+  <div id="overlay"></div><div id="box" class="box"></div></div>
 <canvas id="tl"></canvas>
+<div id="note"><input id="note-text" spellcheck="true"
+  placeholder="what should change here? (drag on the picture to point at something)">
+  <span id="note-hint">Enter sends it to the agent · Esc closes</span></div>
 <div id="apply"><input id="apply-text" spellcheck="false"
   placeholder='drops whip=0 · 2-5,9 speed/0/1=0.4 · section:run whip=90 · beats:4 · whip=null (selected cuts)'>
   <span id="apply-hint">Enter applies (or selects, without =) · Esc closes</span></div>
@@ -93,8 +110,13 @@
   }
   const playing = () => (inPage('#k-toggle') || {}).textContent === 'pause';
   function togglePlay() { stopShuttle(); const t = inPage('#k-toggle'); if (t) t.click(); }
+  // While a reloaded player loads, its scrub bar reads 0: following it then threw the
+  // playhead back to 0 (a note written right after an edit landed on frame 0). The
+  // Studio's frame is the truth across a reload: the player is sent there once it is ready.
+  let reloading = false;
   function reloadPlayer() {
     const page = `/${model.page}`;
+    reloading = true;
     if (player.contentWindow && player.contentWindow.location.pathname === page) {
       // The edit page resumes at this frame after a reload (kinetix.js RESUME).
       player.contentWindow.sessionStorage.setItem(`kinetix:resume:${page}`,
@@ -105,14 +127,24 @@
     }
   }
   player.addEventListener('load', () => {
-    // Studio keys work while the player has focus too; its own Space/arrows stay its own.
-    player.contentWindow.addEventListener('keydown', (e) => {
-      if (!['Space', 'ArrowLeft', 'ArrowRight'].includes(e.code)) onKey(e);
-    });
-  });
-  function follow() { // the playhead follows the player while it plays or scrubs itself
+    player.contentWindow.__kinetix.ready.then(() => { reloading = false; seek(frame); },
+      () => { reloading = false; }); // a broken edit shows its own error; keep following
+    // Keys inside the player are the Studio's (captured before the page's own handler):
+    // one owner of the playhead, so nothing steps twice.
+    player.contentWindow.addEventListener('keydown', (e) => { e.stopImmediatePropagation(); onKey(e); }, true);
+    // A person dragging the player's own slider moves the playhead; the Studio's seeks
+    // dispatch untrusted input events and are already the playhead.
     const scrub = inPage('#k-scrub');
-    if (scrub && !shuttle && Number(scrub.value) !== frame) { frame = Number(scrub.value); draw(); }
+    if (scrub) scrub.addEventListener('input', (e) => { if (e.isTrusted) { frame = Number(scrub.value); draw(); } });
+  });
+  // The playhead follows the player only while it plays: a seek's latest-wins loop writes
+  // the frames it passes through into the slider (0 on the way to 12), and following those
+  // let a note written right after an edit land on frame 0.
+  function follow() {
+    const scrub = inPage('#k-scrub');
+    if (scrub && playing() && !shuttle && !reloading && Number(scrub.value) !== frame) {
+      frame = Number(scrub.value); draw();
+    }
     requestAnimationFrame(follow);
   }
 
@@ -188,6 +220,7 @@
         break;
       }
       case 'KeyA': case 'Slash': e.preventDefault(); openApply(); break;
+      case 'KeyN': e.preventDefault(); openNote(); break;
       case 'Escape': selected = new Set(); draw(); break;
       case 'KeyM': {
         const t = frame / model.fps;
@@ -212,6 +245,10 @@
   canvas.addEventListener('mousedown', (e) => {
     if (!model) return;
     const x = e.offsetX, y = e.offsetY;
+    if (y >= ROW.markers[0]) { // a note flag: go to it
+      const hit = model.notes.find((n) => Math.abs(xOf(n.frame / model.fps) + 8 - x) <= 9);
+      if (hit) { stopShuttle(); seek(hit.frame); return; }
+    }
     const edge = y >= ROW.cuts[0] && y < ROW.cuts[0] + ROW.cuts[1] ? boundaryNear(x) : null;
     if (edge) { drag = { cut: edge, t: edge.at }; return; }
     const t = Math.max(0, Math.min(duration(), tOf(x)));
@@ -333,12 +370,23 @@
       const x = xOf(m);
       ctx.beginPath(); ctx.moveTo(x - 5, my); ctx.lineTo(x + 5, my); ctx.lineTo(x, my + 8); ctx.fill();
     }
+    for (const n of model.notes) {
+      const x = xOf(n.frame / model.fps);
+      ctx.fillStyle = n.done ? css('--dim') : '#ffd228';
+      ctx.fillRect(x - 1, my, 2, mh);
+      ctx.fillRect(x, my, 16, 11);
+      ctx.fillStyle = '#111';
+      ctx.fillText(`${n.i}`, x + 3, my + 9);
+    }
     if (drag) { ctx.fillStyle = css('--sel'); ctx.fillRect(xOf(drag.t) - 1, cy - 4, 2, ch + 8); }
     ctx.fillStyle = css('--head');
     ctx.fillRect(xOf(frame / model.fps) - 1, 0, 2, h);
     const c = cutAt(frame);
+    const near = model.notes.find((n) => Math.abs(n.frame - frame) <= 30);
     whereEl.textContent = `frame ${frame} · ${(frame / model.fps).toFixed(2)} s · cut #${c.i} ${c.clip} @${c.src.toFixed(2)} s`
-      + `${snap ? ' · snap' : ''}`;
+      + `${snap ? ' · snap' : ''}`
+      + (near ? ` · note #${near.i}${near.done ? ' (done)' : ''}: ${near.text}${near.reply ? ` → ${near.reply}` : ''}` : '');
+    showBox();
   }
 
   async function refresh(reloadEdit) {
@@ -409,6 +457,72 @@
     try { value = JSON.parse(raw); } catch { applyHint.textContent = `${raw} is not JSON`; return; }
     const answer = await edit({ kind: 'apply', select, field, value }, `${field} on [${select}]`);
     if (answer) closeApply();
+  });
+
+  // ---- notes for the agent (B3): words at a frame, optionally a box on the picture. They
+  // go to directives.json as a logged patch; the agent's `review` shows them first, with the
+  // box drawn, and its reply comes back here.
+  const noteBar = document.getElementById('note'), noteText = document.getElementById('note-text');
+  const overlay = document.getElementById('overlay'), boxEl = document.getElementById('box');
+  let region = null, boxDrag = null;
+  function frameRect() { // the edit's picture on this page, in page pixels
+    const stage = inPage('#k-stage');
+    if (!stage) return null;
+    const outer = player.getBoundingClientRect(), inner = stage.getBoundingClientRect();
+    const host = document.getElementById('stage').getBoundingClientRect();
+    return { left: outer.left + inner.left - host.left, top: outer.top + inner.top - host.top,
+      width: inner.width, height: inner.height };
+  }
+  function placeBox(r, done) {
+    const f = frameRect();
+    if (!r || !f) { boxEl.style.display = 'none'; return; }
+    Object.assign(boxEl.style, { display: 'block', left: `${f.left + r[0] * f.width}px`,
+      top: `${f.top + r[1] * f.height}px`, width: `${r[2] * f.width}px`, height: `${r[3] * f.height}px` });
+    boxEl.classList.toggle('done', Boolean(done));
+  }
+  function showBox() { // the region of a note at this frame, or the one being drawn
+    if (noteBar.classList.contains('open')) { placeBox(region, false); return; }
+    const at = model.notes.find((n) => n.region && Math.abs(n.frame - frame) <= 6);
+    placeBox(at ? at.region : null, at && at.done);
+  }
+  const inFrame = (e) => {
+    const f = frameRect(), host = document.getElementById('stage').getBoundingClientRect();
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    return [clamp01((e.clientX - host.left - f.left) / f.width), clamp01((e.clientY - host.top - f.top) / f.height)];
+  };
+  overlay.addEventListener('mousedown', (e) => { if (frameRect()) boxDrag = inFrame(e); });
+  overlay.addEventListener('mousemove', (e) => {
+    if (!boxDrag) return;
+    const [x, y] = inFrame(e), [x0, y0] = boxDrag;
+    region = [Math.min(x, x0), Math.min(y, y0), Math.abs(x - x0), Math.abs(y - y0)];
+    placeBox(region, false);
+  });
+  addEventListener('mouseup', () => {
+    if (!boxDrag) return;
+    boxDrag = null;
+    if (region && (region[2] < 0.01 || region[3] < 0.01)) region = null; // a click, not a box
+    placeBox(region, false);
+    noteText.focus();
+  });
+  function openNote() {
+    if (playing()) togglePlay();
+    stopShuttle();
+    region = null;
+    noteBar.classList.add('open'); overlay.classList.add('open');
+    noteText.value = '';
+    noteText.focus();
+    say(`note at frame ${frame}: write it, drag on the picture to point`);
+  }
+  function closeNote() {
+    noteBar.classList.remove('open'); overlay.classList.remove('open');
+    region = null; noteText.blur(); draw();
+  }
+  noteText.addEventListener('keydown', async (e) => {
+    e.stopPropagation();
+    if (e.code === 'Escape') { closeNote(); return; }
+    if (e.code !== 'Enter' || !noteText.value.trim()) return;
+    const answer = await edit({ kind: 'note', frame, text: noteText.value, region }, 'note');
+    if (answer) closeNote();
   });
 
   window.studio = {

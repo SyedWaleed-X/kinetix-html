@@ -33,6 +33,9 @@ and rewriting files. Today:
    of the moments that matter (findings framed red, drops, cuts, type in/out) and a map of
    the whole edit; `changed_s` proves your last fix re-rendered where you meant. Read both
    images every time. ~2 s warm on a 5-minute edit; `start`/`end` (frames) to zoom in.
+   A person's notes from the Studio (`directives` in the review, their frame first on the
+   sheet with their box in amber) come before anything the lint found: do what they ask,
+   then `patch` file="directives.json" `/notes/<i>/done` true and `/notes/<i>/reply`.
    Cuts are numbered by the data: review's "cut #40", each moment's `cut: 40` and the
    draft's `cut_list` "#40" all mean `/cuts/40` (cuts the export shows that the timeline
    does not have, e.g. inside a clip's own footage, are unnumbered).
@@ -63,7 +66,7 @@ exists before `K.edit`, so it can size the edit).
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
-| Studio: player + timeline a person edits (same timeline.json + patch log) | `kinetix studio <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent | `kinetix studio <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and

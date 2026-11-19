@@ -204,6 +204,44 @@ def marker_ops(doc: Json, seconds: float) -> list[dict[str, Json]]:
     return [{"op": "add", "path": "/markers", "value": [value]}]
 
 
+def note_value(
+    doc: Json, frame: int, text: str, region: Json, beats_s: list[float]
+) -> dict[str, Json]:
+    """A note for the agent (B3) at edit frame `frame`: the words, an optional box on the
+    frame, and what was on screen when it was written (the cut, its clip and source
+    second, the nearest beat), so it still means the same after the cut moves."""
+    words = text.strip()
+    if not words:
+        raise KinetixError("a note needs words", fix="write what you want changed")
+    if not 0 <= frame < int(doc["frames"]):
+        raise KinetixError(f"frame {frame} is outside the edit", fix="seek inside it")
+    box = None
+    if region is not None:
+        ok = isinstance(region, list) and len(region) == 4
+        ok = ok and all(isinstance(v, int | float) for v in region)
+        x, y, w, h = (float(v) for v in region) if ok else (0.0, 0.0, 0.0, 0.0)
+        if not ok or not (x >= 0 and y >= 0 and w > 0.005 and h > 0.005):
+            raise KinetixError(f"bad region {region!r}", fix="[x, y, w, h] in 0..1 of the frame")
+        box = [round(x, 4), round(y, 4), round(min(w, 1 - x), 4), round(min(h, 1 - y), 4)]
+    order = _order(doc)
+    i = next(k for k in reversed(order) if round(float(doc["cuts"][k]["at"]) * FPS) <= frame)
+    cut = doc["cuts"][i]
+    local = frame - round(float(cut["at"]) * FPS)
+    t = frame / FPS
+    return {
+        "frame": frame,
+        "at": round(t, 3),
+        "beat": round(min(beats_s, key=lambda b: abs(b - t)), 3) if beats_s else None,
+        "cut": i,
+        "clip": cut["clip"],
+        "src": round(float(cut["src"]) + director.consumed_s(tuple(_stops(cut)), local), 3),
+        "region": box,
+        "text": words[:500],
+        "done": False,
+        "reply": "",
+    }
+
+
 def ops_for(doc: Json, request: Json) -> list[dict[str, Json]]:
     """A Studio request ({"kind": "split", "cut": 4, "frame": 310}, ...) as patch ops."""
     kind = request.get("kind") if isinstance(request, dict) else None
@@ -244,9 +282,51 @@ def _peaks(values: list[float], rate: float) -> tuple[list[float], float]:
 
 
 def data_key(edit: Path) -> str:
-    """Changes whenever timeline.json does (size + mtime: no read, polled ~4x a second)."""
-    stat = (edit.parent / api.DATA_FILE).stat()
-    return f"{stat.st_mtime_ns}-{stat.st_size}"
+    """Changes whenever timeline.json, the notes or edit.html do (size + mtime: no read,
+    polled ~3x a second): an agent's patch, its reply to a note and its code edits all
+    reach the open Studio."""
+    stamps = []
+    for file in (edit.parent / api.DATA_FILE, edit.parent / api.NOTES_FILE, edit):
+        stat = file.stat() if file.is_file() else None
+        stamps.append(f"{stat.st_mtime_ns}-{stat.st_size}" if stat else "-")
+    return "/".join(stamps)
+
+
+def notes(edit: Path) -> list[dict[str, Json]]:
+    """Every note in directives.json with its index (/notes/i), for the timeline."""
+    file = edit.parent / api.NOTES_FILE
+    if not file.is_file():
+        return []
+    doc, _ = timeline.read(file)
+    found = doc.get("notes") if isinstance(doc, dict) else None
+    keys = ("frame", "text", "region", "done", "reply", "cut")
+    return [
+        {"i": i, **{k: n.get(k) for k in keys}}
+        for i, n in enumerate(found if isinstance(found, list) else [])
+        if isinstance(n, dict)
+    ]
+
+
+def add_note(edit: Path, request: Json) -> api.Patched:
+    """Append a note to directives.json (created on the first one), as a logged patch."""
+    data = edit.parent / api.DATA_FILE
+    doc, _ = timeline.read(data)
+    try:
+        frame, text = int(request["frame"]), str(request["text"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise KinetixError(
+            f"a note needs frame and text: {exc}", fix='{"frame": 430, ...}'
+        ) from exc
+    try:
+        beats = api.timeline_beats(doc, data)
+    except KinetixError:
+        beats = []  # no music or no grid: the note just has no nearest beat
+    value = note_value(doc, frame, text, request.get("region"), beats)
+    file = edit.parent / api.NOTES_FILE
+    if not file.is_file():
+        file.write_bytes(timeline.dumps({"notes": []}).encode("utf-8"))
+    ops = [{"op": "add", "path": "/notes/-", "value": value}]
+    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE)
 
 
 def model(edit: Path) -> dict[str, Json]:
@@ -276,6 +356,7 @@ def model(edit: Path) -> dict[str, Json]:
         "cuts": cuts,
         "drops": list(doc.get("drops", [])),
         "markers": list(doc.get("markers", [])),
+        "notes": notes(edit),
         "beats": beats,
         "energy": peaks,
         "energy_rate": peak_rate,
@@ -328,7 +409,10 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             request = json.loads(body or b"{}")
         except json.JSONDecodeError as exc:
             raise KinetixError(f"studio request is not JSON: {exc}") from exc
-        patched = api.patch(folder, json.dumps(ops_for(doc, request)))
+        if isinstance(request, dict) and request.get("kind") == "note":
+            patched = add_note(edit, request)
+        else:
+            patched = api.patch(folder, json.dumps(ops_for(doc, request)))
         return _json({"ops": patched.ops, "paths": patched.paths, "changed": patched.changed,
                       "key": data_key(edit)})  # fmt: skip
 

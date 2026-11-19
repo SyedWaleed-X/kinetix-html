@@ -36,7 +36,7 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A5 director 4: flow/blur/match/voice/palette in drafts | done |
 | A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
 | **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
-| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1-B2 done, B3 next)** |
+| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1-B3 done, B4 next)** |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
 
@@ -124,10 +124,12 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       it. Studio: Ctrl/Shift-click multi-select, X deletes them in one patch, A opens an
       apply bar ("drops whip=0", or "whip=90" for the selection) that lights up what the
       selector names as you type (the server's own code). SFX join when C2 makes them.
-- [ ] **B3 Directives**: click a cut, a time, or draw `[x,y,w,h]` on the frame and write
-      intent in words; stored in `directives.json` with frame snapshots and nearest beat;
-      MCP `directives` / `resolve_directive`; the agent patches, the Studio hot-reloads at
-      your playhead.
+- [x] **B3 Directives** (ADR-059): in the Studio, N writes a note at the playhead and a
+      drag on the picture boxes what it means; `directives.json` keeps the words, box, cut,
+      clip + source second and nearest beat. No new tools: `review` shows pending notes
+      first (their tile labelled, boxes outlined in amber, `directives` in the reply); the
+      agent resolves them with `patch` (file="directives.json", done + reply), which shows
+      in the Studio's footer. The Studio reloads on timeline, notes or edit.html changes.
 - [ ] **B4 Effect stack + curve editor**: per-clip ordered, toggleable shader stack in
       timeline.json; drag cubic-bezier ease and speed curves (E).
 - [ ] **B5 Review in the Studio**: the A1 sheet and lint findings as clickable markers.

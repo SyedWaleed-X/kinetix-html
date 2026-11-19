@@ -98,6 +98,25 @@ def test_many_cuts_go_in_one_patch() -> None:
         studio.apply_ops("", "whip", 0)
 
 
+def test_a_note_keeps_what_was_on_screen_when_it_was_written() -> None:
+    doc = _doc()
+    note = studio.note_value(doc, 190, "  slower here ", [0.8, 0.1, 0.5, 0.2], [2.9, 3.2, 3.5])
+    assert (note["cut"], note["clip"], note["text"], note["done"]) == (
+        1,
+        "a.mp4",
+        "slower here",
+        False,
+    )
+    assert note["src"] == pytest.approx(8.25 + _consumed(RUN, 70), abs=1e-3)
+    assert note["beat"] == 3.2 and note["at"] == pytest.approx(190 / 60, abs=1e-3)
+    assert note["region"] == [0.8, 0.1, 0.2, 0.2], "a box past the frame's edge is clipped"
+    assert studio.note_value(doc, 0, "x", None, [])["beat"] is None
+    with pytest.raises(KinetixError, match="needs words"):
+        studio.note_value(doc, 10, "  ", None, [])
+    with pytest.raises(KinetixError, match="bad region"):
+        studio.note_value(doc, 10, "x", [0.1, 0.1, 0, 0.2], [])
+
+
 def test_requests_become_ops_or_say_what_is_wrong() -> None:
     doc = _doc()
     assert studio.ops_for(doc, {"kind": "marker", "seconds": 1.23456}) == [
@@ -176,9 +195,21 @@ def test_the_studio_page_edits_the_timeline_through_patches(clip: Path, tmp_path
             page.wait_for_function(f"() => studio.model.cuts.length === {len(cuts) + 1}")
             page.keyboard.press("Control+z")
             page.wait_for_function(f"() => studio.model.cuts.length === {len(cuts)}")
+            # N: a note for the agent at the playhead.
+            page.keyboard.press("n")
+            page.keyboard.type("hold this shot longer")
+            page.keyboard.press("Enter")
+            page.wait_for_function("() => studio.model.notes.length === 1")
         assert json.loads(data.read_text(encoding="utf-8"))["cuts"] == cuts, "undone exactly"
-        log = [entry.kind for entry in timeline.log(edit.parent)]
-        assert log[-2:] == ["patch", "undo"], log
+        note = json.loads((edit.parent / "directives.json").read_text(encoding="utf-8"))["notes"][0]
+        assert (note["frame"], note["text"], note["cut"]) == (
+            start + 12,
+            "hold this shot longer",
+            0,
+        )
+        log = [(entry.kind, entry.file) for entry in timeline.log(edit.parent)]
+        assert log[-3:] == [("patch", "timeline.json"), ("undo", "timeline.json"),
+                            ("patch", "directives.json")], log  # fmt: skip
         bad = urllib.request.Request(
             server.url("__kinetix/studio/edit"), data=b'{"kind": "split", "cut": 0, "frame": 0}'
         )

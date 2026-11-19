@@ -229,12 +229,12 @@ def studio(
     change is a logged patch to timeline.json, shared with agents (Ctrl+C to stop)."""
     import time
 
-    from kinetix import project
+    from kinetix import api, project, timeline
     from kinetix import studio as studio_page
 
     try:
         source = project.locate(edit)
-        studio_page.data_key(source)  # fails now, with a fix, when there is no timeline.json
+        timeline.read(source.parent / api.DATA_FILE)  # no timeline.json: fail now, with a fix
     except (KinetixError, OSError) as exc:
         console.print(f"[red]error:[/] {exc}", highlight=False)
         raise typer.Exit(1) from exc
