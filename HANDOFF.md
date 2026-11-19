@@ -33,7 +33,8 @@
   - Borderline drops: lint judges firm (>= 0.21), exempts soft (>= 0.19) (ADR-051).
 
 - **Exact Next 1–3 Steps:**
-  1. Phase B (Studio) per PLAN: B1 timeline over timeline.json + patch.
+  1. A9 lean audit (PLAN): real agent session timed end to end via MCP, tool-surface and
+     docstring review, director template out of the .py, cold-draft cost. Then Phase B.
   2. Rerun `bench/rivals/run.py` (all tools) with newer rival pins before quoting.
   3. A8 rest only if the suite nears 150 s (ADR-055 Revisit).
 - **Open questions for the user:** none.

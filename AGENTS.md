@@ -87,7 +87,9 @@ all can always be better, faster.
 | `review` / `lint_edit` unchanged, 5-min edit | < 0.5 s | 0.27 / 0.23 s |
 | Rotoscope / depth / flow pass at 720p | >= 8 / >= 20 / >= 15 fps | 10 / 22 / 19 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 123 s wall (195 tests) |
+| Draft, warm (10 s montage / 5-min one clip) | < 2 s / < 5 s | 1.3 / 3.2 s |
+| Draft, cold (flow + whisper + palette passes; 10 s / 5-min) | < 10 s / < 60 s | 6.7 / 40 s |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 128 s wall (220 tests) |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
