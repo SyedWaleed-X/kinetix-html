@@ -1,0 +1,329 @@
+"""Kinetix Studio: the human door onto an edit's data (PLAN B1, ADR-057).
+
+The Studio never edits code. It reads timeline.json and changes it with the same JSON
+Patch ops an agent sends (`api.patch`), so a person and an agent edit one file, every
+change is logged, and `undo` walks back either one's. This module holds the pure parts
+(the ops for a split, a roll, a delete or a marker, computed with the director's own speed
+math so a split shot plays exactly the source time it played before; the model the page
+draws) and `hosted`, which serves the page and its endpoints next to the edit.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Generator
+from contextlib import contextmanager
+from fractions import Fraction
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+from kinetix import api, cache, director, media, project, sheet, timeline
+from kinetix.errors import KinetixError
+from kinetix.proxy import build_proxy
+from kinetix.serve import LocalServer, Route
+
+Json = Any  # parsed timeline.json: user data
+Stop = tuple[int, float, str]  # [edit frame in the shot, speed, ease]
+FPS = director.EDIT_FPS
+MIN_SHOT_FRAMES = 3  # a split, roll or delete never leaves a shot shorter than this
+ENERGY_POINTS = 2400  # the energy row: enough for a 2400 px wide timeline
+THUMB_WIDTH = 160
+STUDIO_PAGE = Path(__file__).parent / "runtime" / "studio.html"
+EDIT_KINDS = ("split", "roll", "delete", "marker")
+
+
+# --- edits as patch ops -------------------------------------------------------------------
+
+
+def _stops(cut: Json) -> list[Stop]:
+    return [(int(f), float(v), str(e)) for f, v, e in cut["speed"]]
+
+
+def shift_stops(stops: list[Stop], by: int) -> list[list[Json]]:
+    """The same speed curve seen from `by` frames later. Keeps the last stop at or before
+    the new frame 0, at a negative frame: K.key interpolates across it, so the curve after
+    a split is the old curve exactly (re-anchoring a stop at 0 would bend an eased
+    segment). A curve that is constant from there on is one stop at 0."""
+    moved = [(f - by, v, e) for f, v, e in stops]
+    before = [s for s in moved if s[0] <= 0]
+    after = [s for s in moved if s[0] > 0]
+    if not after:
+        return [[0, before[-1][1], "linear"]]
+    return [list(s) for s in (before[-1:] + after)]
+
+
+def _cuts(doc: Json) -> list[Json]:
+    if not isinstance(doc, dict) or not isinstance(doc.get("cuts"), list) or not doc["cuts"]:
+        raise KinetixError("timeline.json has no cuts", fix="drafts write them: kinetix draft")
+    return doc["cuts"]
+
+
+def _order(doc: Json) -> list[int]:
+    """Cut indices in time order (the engine plays cuts sorted by `at`)."""
+    cuts = _cuts(doc)
+    return sorted(range(len(cuts)), key=lambda i: float(cuts[i]["at"]))
+
+
+def _span(doc: Json, i: int) -> tuple[int, int]:
+    """Edit frames [start, end) cut i covers."""
+    if not 0 <= i < len(_cuts(doc)):
+        raise KinetixError(f"no cut {i}", fix=f"cuts are 0..{len(doc['cuts']) - 1}")
+    order = _order(doc)
+    k = order.index(i)
+    start = round(float(doc["cuts"][i]["at"]) * FPS)
+    if k + 1 < len(order):
+        return start, round(float(doc["cuts"][order[k + 1]]["at"]) * FPS)
+    return start, int(doc["frames"])
+
+
+def _guard(doc: Json, i: int) -> dict[str, Json]:
+    """A test op: the edit fails instead of landing on a cut someone else just moved."""
+    return {"op": "test", "path": f"/cuts/{i}/at", "value": doc["cuts"][i]["at"]}
+
+
+def _on_grid(at: float, frames: int) -> float:
+    """Edit seconds of the frame `frames` after the frame `at` falls on (the engine plays
+    a cut from round(at * FPS)): new times land on the edit's frame grid."""
+    return round((round(at * FPS) + frames) / FPS, 6)
+
+
+def _later(cut: Json, local: int) -> Json:
+    """Cut `cut` as seen from `local` edit frames after its start: same footage and speed
+    curve, starting where it had got to by then."""
+    stops = _stops(cut)
+    return {
+        **cut,
+        "at": _on_grid(float(cut["at"]), local),
+        "src": float(cut["src"]) + director.consumed_s(tuple(stops), local),
+        "speed": shift_stops(stops, local),
+    }
+
+
+def _earlier(cut: Json, local: int, i: int) -> Json:
+    """Cut `cut` starting `local` frames earlier (local > 0), at its first speed."""
+    stops = _stops(cut)
+    src = float(cut["src"]) - local * stops[0][1] / FPS
+    if src < 0:
+        raise KinetixError(
+            f"cut {i} would start {-src:.2f} s before its clip does", fix="move it less far"
+        )
+    # Stops move later by `local`; before the first one K.key holds its speed, so the new
+    # opening frames play at it. (Pinning the first stop to 0 instead stretched its segment.)
+    shifted = [[f + local, v, e] for f, v, e in stops]
+    return {**cut, "at": _on_grid(float(cut["at"]), -local), "src": src,
+            "speed": shifted}  # fmt: skip
+
+
+def split_ops(doc: Json, i: int, frame: int) -> list[dict[str, Json]]:
+    """Split cut i at edit frame `frame`: the second half is a new cut right after it,
+    playing on from where the first half got to. What belongs to the moment a shot starts
+    (the drop punch, a whip into it, a match) stays with the first half."""
+    start, end = _span(doc, i)
+    local = frame - start
+    if not MIN_SHOT_FRAMES <= local <= end - start - MIN_SHOT_FRAMES:
+        raise KinetixError(
+            f"frame {frame} is not inside cut {i} ({start}..{end - 1}) with room on both sides",
+            fix=f"split between frames {start + MIN_SHOT_FRAMES} and {end - MIN_SHOT_FRAMES}",
+        )
+    second = {**_later(doc["cuts"][i], local), "drop": False, "whip": None, "match": None}
+    return [_guard(doc, i), {"op": "add", "path": f"/cuts/{i + 1}", "value": second}]
+
+
+def roll_ops(doc: Json, i: int, frame: int) -> list[dict[str, Json]]:
+    """Move cut i's start to edit frame `frame` (a roll edit): the shot before ends there,
+    cut i starts later in its footage (or earlier, at its first speed), and everything
+    after the cut plays as it did."""
+    order = _order(doc)
+    k = order.index(i) if 0 <= i < len(order) else -1
+    if k <= 0:
+        raise KinetixError(f"cut {i} opens the edit (or does not exist)", fix="roll a later cut")
+    start, end = _span(doc, i)
+    previous = round(float(doc["cuts"][order[k - 1]]["at"]) * FPS)
+    if not previous + MIN_SHOT_FRAMES <= frame <= end - MIN_SHOT_FRAMES:
+        raise KinetixError(
+            f"cut {i} can start between frames {previous + MIN_SHOT_FRAMES} and "
+            f"{end - MIN_SHOT_FRAMES}, not {frame}",
+            fix=f"keep both shots at least {MIN_SHOT_FRAMES} frames long",
+        )
+    cut = doc["cuts"][i]
+    moved = frame - start
+    rolled = _later(cut, moved) if moved >= 0 else _earlier(cut, -moved, i)
+    return [_guard(doc, i), {"op": "replace", "path": f"/cuts/{i}", "value": rolled}]
+
+
+def delete_ops(doc: Json, i: int) -> list[dict[str, Json]]:
+    """Remove cut i; the shot before it plays on over its time. Not a ripple: the music is
+    the timeline's clock, and closing the gap would pull every later cut off the beat.
+    Deleting the first cut makes the next one open the edit, reaching back at its first
+    speed so it still plays what it played after its old start."""
+    start, _ = _span(doc, i)
+    order = _order(doc)
+    if len(order) == 1:
+        raise KinetixError("an edit needs at least one cut", fix="split it first")
+    ops = [_guard(doc, i), {"op": "remove", "path": f"/cuts/{i}"}]
+    if order[0] == i:
+        nxt = order[1]
+        reach = round(float(doc["cuts"][nxt]["at"]) * FPS) - start
+        opened = _earlier(doc["cuts"][nxt], reach, nxt) if reach else doc["cuts"][nxt]
+        ops.append({"op": "replace", "path": f"/cuts/{nxt - (nxt > i)}", "value": opened})
+    return ops
+
+
+def marker_ops(doc: Json, seconds: float) -> list[dict[str, Json]]:
+    """Add a marker (edit seconds) to `markers`, creating the list on first use."""
+    value = round(seconds, 3)
+    if isinstance(doc, dict) and isinstance(doc.get("markers"), list):
+        return [{"op": "add", "path": "/markers/-", "value": value}]
+    return [{"op": "add", "path": "/markers", "value": [value]}]
+
+
+def ops_for(doc: Json, request: Json) -> list[dict[str, Json]]:
+    """A Studio request ({"kind": "split", "cut": 4, "frame": 310}, ...) as patch ops."""
+    kind = request.get("kind") if isinstance(request, dict) else None
+    try:
+        if kind == "split":
+            return split_ops(doc, int(request["cut"]), int(request["frame"]))
+        if kind == "roll":
+            return roll_ops(doc, int(request["cut"]), int(request["frame"]))
+        if kind == "delete":
+            return delete_ops(doc, int(request["cut"]))
+        if kind == "marker":
+            return marker_ops(doc, float(request["seconds"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise KinetixError(
+            f"studio {kind} request is missing or has a bad field: {exc}",
+            fix='e.g. {"kind": "split", "cut": 4, "frame": 310}',
+        ) from exc
+    raise KinetixError(f"unknown studio edit {kind!r}", fix=f"one of {', '.join(EDIT_KINDS)}")
+
+
+# --- what the page draws ------------------------------------------------------------------
+
+
+def _music(file: Path) -> tuple[list[float], list[float], float]:
+    """(beats in seconds, energy curve, energy samples per second) of the music bed, from
+    the cached analysis ingest made: nothing is analysed twice."""
+    info = media.probe(file)
+    if info.video is not None:
+        seen = api.analyze(str(file))
+        full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+        rate = Fraction(int(full["fps"][0]), int(full["fps"][1]))
+        audio = full.get("audio") or {}
+        beats = [round(b / float(rate), 4) for b in audio.get("beat_frames", [])]
+        return beats, list(audio.get("energy", [])), float(rate)
+    clip = api.audio_summary(file, file.name, [])
+    if not clip.analysis:
+        return [], [], 1.0
+    full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+    return [round(b, 4) for b in full["beats_s"]], list(full["energy"]), float(full["grid_hz"])
+
+
+def _peaks(values: list[float], rate: float) -> tuple[list[float], float]:
+    """At most ENERGY_POINTS values (max per bucket: peaks survive), 0..1, and their rate."""
+    if not values:
+        return [], rate
+    data = np.asarray(values, dtype=np.float64)
+    buckets = min(len(data), ENERGY_POINTS)
+    edges = np.linspace(0, len(data), buckets + 1).astype(int)
+    peaks = np.array([data[a : max(b, a + 1)].max() for a, b in pairwise(edges)])
+    top = float(np.percentile(peaks, 99)) or 1.0
+    return [round(float(v), 3) for v in np.clip(peaks / top, 0, 1)], rate * buckets / len(data)
+
+
+def data_key(edit: Path) -> str:
+    """Changes whenever timeline.json does (size + mtime: no read, polled ~4x a second)."""
+    stat = (edit.parent / api.DATA_FILE).stat()
+    return f"{stat.st_mtime_ns}-{stat.st_size}"
+
+
+def model(edit: Path) -> dict[str, Json]:
+    """Everything the timeline draws, in edit seconds: cuts in time order with their
+    timeline index `i` (= /cuts/i), drops, markers, the music's beats and energy."""
+    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    order = _order(doc)
+    frames = int(doc["frames"])
+    cuts = []
+    for k, i in enumerate(order):
+        cut = doc["cuts"][i]
+        end = doc["cuts"][order[k + 1]]["at"] if k + 1 < len(order) else frames / FPS
+        cuts.append({"i": i, "at": cut["at"], "end": end, "clip": cut["clip"],
+                     "src": cut["src"], "drop": bool(cut.get("drop")),
+                     "section": cut.get("section", "")})  # fmt: skip
+    music = str(doc.get("music") or "")
+    beats, energy, rate = _music((edit.parent / music).resolve()) if music else ([], [], 1.0)
+    peaks, peak_rate = _peaks(energy, rate)
+    return {
+        "key": data_key(edit),
+        "page": edit.name,
+        "fps": FPS,
+        "frames": frames,
+        "title": doc.get("title", ""),
+        "cuts": cuts,
+        "drops": list(doc.get("drops", [])),
+        "markers": list(doc.get("markers", [])),
+        "beats": beats,
+        "energy": peaks,
+        "energy_rate": peak_rate,
+    }
+
+
+def thumb(edit: Path, clip: str, at: str) -> Route:
+    """A small JPEG of a clip's frame at `at` seconds, from its cached proxy."""
+    try:
+        seconds = float(at)
+    except ValueError as exc:
+        raise KinetixError(f"t={at!r} is not seconds", fix="e.g. t=2.5") from exc
+    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    entry = (doc.get("clips") or {}).get(clip) if isinstance(doc, dict) else None
+    if not entry:
+        raise KinetixError(f"no clip {clip!r} in timeline.json", fix="use a name from `clips`")
+    proxy = build_proxy(media.probe((edit.parent / entry[0]).resolve()))
+    frame = min(max(0, round(seconds * proxy.fps_num / proxy.fps_den)), proxy.frames - 1)
+    out = cache.entry("thumbs", cache.key_of("thumb", proxy.path, frame, THUMB_WIDTH), ".jpg")
+    if not out.is_file():
+        tile = sheet.proxy_tiles(proxy, [frame], THUMB_WIDTH)[0]
+        ok, encoded = cv2.imencode(".jpg", tile, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if not ok:
+            raise KinetixError(f"could not encode a thumbnail of {clip}")
+        with cache.atomic_output(out) as tmp:
+            tmp.write_bytes(encoded.tobytes())
+    return out.read_bytes(), "image/jpeg"
+
+
+def _json(value: Json) -> Route:
+    return json.dumps(value, separators=(",", ":")).encode("utf-8"), "application/json"
+
+
+@contextmanager
+def hosted(edit: Path) -> Generator[LocalServer]:
+    """Serve the edit with the Studio at /__kinetix/studio."""
+    folder = str(edit.parent)
+
+    def edit_request(_query: dict[str, str], body: bytes) -> Route:
+        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+        try:
+            request = json.loads(body or b"{}")
+        except json.JSONDecodeError as exc:
+            raise KinetixError(f"studio request is not JSON: {exc}") from exc
+        patched = api.patch(folder, json.dumps(ops_for(doc, request)))
+        return _json({"paths": patched.paths, "changed": patched.changed, "key": data_key(edit)})
+
+    def undo_request(query: dict[str, str], _body: bytes) -> Route:
+        done = api.undo(folder, redo=query.get("redo") == "1")
+        return _json({"done": done.done, "key": data_key(edit)})
+
+    with project.hosted(
+        edit,
+        handlers={
+            "/__kinetix/studio": lambda _q: (STUDIO_PAGE.read_bytes(), "text/html; charset=utf-8"),
+            "/__kinetix/studio/model": lambda _q: _json(model(edit)),
+            "/__kinetix/studio/key": lambda _q: _json({"key": data_key(edit)}),
+            "/__kinetix/studio/thumb": lambda q: thumb(edit, q.get("clip", ""), q.get("t", "0")),
+        },
+        posts={"/__kinetix/studio/edit": edit_request, "/__kinetix/studio/undo": undo_request},
+    ) as server:
+        yield server

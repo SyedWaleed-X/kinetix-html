@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TypedDict
@@ -19,7 +19,7 @@ from typing import TypedDict
 from kinetix import cache, media, vendor
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
-from kinetix.serve import LocalServer, Route, serve
+from kinetix.serve import Handler, LocalServer, PostHandler, Route, serve
 from kinetix.timeline import HIDDEN
 
 RUNTIME_JS = Path(__file__).parent / "runtime" / "kinetix.js"
@@ -178,8 +178,15 @@ def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
 
 
 @contextmanager
-def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
-    """Serve an edit project. Yields the server; the page is at ``server.url(EDIT_FILE)``."""
+def hosted(
+    edit: Path,
+    *,
+    sink: Path | None = None,
+    handlers: Mapping[str, Handler] | None = None,
+    posts: Mapping[str, PostHandler] | None = None,
+) -> Generator[LocalServer]:
+    """Serve an edit project. Yields the server; the page is at ``server.url(EDIT_FILE)``.
+    ``handlers`` / ``posts``: more endpoints next to the edit (the Studio's)."""
 
     def asset(query: dict[str, str]) -> Route:
         height = query.get("height", "")
@@ -206,7 +213,9 @@ def hosted(edit: Path, *, sink: Path | None = None) -> Generator[LocalServer]:
             "/__kinetix/asset": asset,
             "/__kinetix/media": original,
             "/__kinetix/json": data_script,
+            **(handlers or {}),
         },
+        posts=posts,
         sink=sink,
     ) as server:
         yield server

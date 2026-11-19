@@ -6,6 +6,7 @@ from fractions import Fraction
 from pathlib import Path
 from shutil import which
 
+import cv2
 import numpy as np
 import pytest
 
@@ -170,3 +171,29 @@ def test_a_4k60_edit_exports(tmp_path: Path) -> None:
     info = media.probe(Path(made.path))
     assert info.video is not None
     assert (info.video.width, info.video.height, info.video.frames) == (3840, 2160, 30)
+
+
+def test_a_browser_without_html_in_canvas_draws_the_same_dom_layer(
+    tmp_path: Path, cold: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The fallback path (foreignObject) used to fail every DOM layer with "zero size": the
+    # element sat inside the <canvas>, where a browser without HTML-in-Canvas lays nothing
+    # out. Any plain preview (or the Studio) outside the export's Chrome hit it.
+    folder = tmp_path / "dom"
+    folder.mkdir()
+    (folder / "edit.html").write_text(
+        '<!doctype html><meta charset="utf-8"><style>#t { width: 200px; padding: 10px;'
+        " font: 800 40px/1 sans-serif; color: #fff; background: #c33; }</style>"
+        '<div id="t">HI</div><script src="/kinetix.js"></script><script>'
+        "const k = Kinetix.edit({ size: [320, 180], fps: 30, frames: 10 });"
+        "const t = k.html('#t');"
+        "k.scene('a', 0, 10, (s) => s.draw(t, { x: 160, y: 90 }));</script>",
+        encoding="utf-8",
+    )
+    native = cv2.imread(api.render_frames(str(folder), "3").path)
+    monkeypatch.setenv("KINETIX_BROWSER_ARGS", "--disable-blink-features=CanvasDrawElement")
+    fallback = cv2.imread(api.render_frames(str(folder), "3").path)
+    assert native is not None and fallback is not None
+    red = (fallback[:, :, 2] > 150) & (fallback[:, :, 1] < 90)
+    assert red.sum() > 200 * 40, "the layer is drawn"
+    assert np.abs(native.astype(int) - fallback.astype(int)).mean() < 1.0

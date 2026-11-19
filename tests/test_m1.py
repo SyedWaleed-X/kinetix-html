@@ -155,15 +155,17 @@ def test_cache_key_is_order_and_value_sensitive(tmp_path: Path) -> None:
 
 def test_cli_json_equals_registry_call(clip: Path) -> None:
     runner = CliRunner()
+    named = {c.name: c for c in CAPABILITIES}
     for capability, extra, kwargs in (
-        (CAPABILITIES[0], [], {}),
-        (CAPABILITIES[1], ["--height", "180"], {"height": 180}),
+        (named["probe"], [], {}),
+        (named["analyze"], ["--height", "180"], {"height": 180}),
     ):
         outcome = runner.invoke(app, [capability.cli_name, str(clip), *extra, "--json"])
         assert outcome.exit_code == 0, outcome.output
         from_cli = json.loads(outcome.stdout)
         from_api = call(capability, src=str(clip), **kwargs)
-        from_cli.pop("cache_hit", None), from_api.pop("cache_hit", None)
+        for timing in ("cache_hit", "seconds"):  # the first call may build, the second not
+            from_cli.pop(timing, None), from_api.pop(timing, None)
         assert from_cli == from_api
 
 

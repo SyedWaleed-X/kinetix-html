@@ -24,6 +24,7 @@ import bisect
 import itertools
 import json
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -85,10 +86,27 @@ SPEEDS: dict[str, tuple[tuple[float, float, str], ...]] = {
 }
 # The runtime's eases (kinetix.js `ease`) that SPEEDS uses, mirrored so the planner integrates
 # the same curve the edit plays.
-EASES = {
+# The runtime's K.key eases (kinetix.js `ease`), so speed math here is what the page plays:
+# the Studio splits shots whose stops an agent or a person may have given any of them.
+EASES: dict[str, Callable[[float], float]] = {
     "linear": lambda t: t,
+    "inQuad": lambda t: t * t,
+    "outQuad": lambda t: 1 - (1 - t) ** 2,
     "inCubic": lambda t: t**3,
+    "outCubic": lambda t: 1 - (1 - t) ** 3,
+    "inOutCubic": lambda t: 4 * t**3 if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2,
+    "inQuint": lambda t: t**5,
+    "outQuint": lambda t: 1 - (1 - t) ** 5,
     "inExpo": lambda t: 0.0 if t <= 0 else 2 ** (10 * t - 10),
+    "outExpo": lambda t: 1.0 if t >= 1 else 1 - 2 ** (-10 * t),
+    "outBack": lambda t: 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2,
+    "outElastic": lambda t: (
+        0.0
+        if t <= 0
+        else 1.0
+        if t >= 1
+        else 2 ** (-10 * t) * math.sin((t * 10 - 0.75) * 2.0944) + 1
+    ),
 }
 
 
@@ -265,7 +283,8 @@ def key(f: float, stops: tuple[tuple[int, float, str], ...]) -> float:
         return stops[0][1]
     for (fa, va, _), (fb, vb, ease) in itertools.pairwise(stops):
         if f < fb:
-            return va + (vb - va) * EASES[ease]((f - fa) / (fb - fa))
+            # An unknown name is linear, as in the runtime.
+            return va + (vb - va) * EASES.get(ease, EASES["linear"])((f - fa) / (fb - fa))
     return stops[-1][1]
 
 

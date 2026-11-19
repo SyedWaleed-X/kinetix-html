@@ -436,7 +436,9 @@ def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
     return FrameSheet(str(path), chosen, columns, *sheet.png_size(path))
 
 
-def _audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
+def audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
+    """`ingest` of one audio file (not a capability: the Studio reads a music bed's
+    beats with it). Cached; appends a note when the audio tier is missing."""
     info = media.probe(source)
     full: dict[str, Any] | None = None
     key = cache.key_of("audio-analysis", ANALYZER_VERSION, info.sha256)
@@ -545,9 +547,7 @@ def ingest(folder: str, words: bool = False) -> Ingest:
         try:
             has_video = media.probe(file).video is not None
             clips.append(
-                _video_summary(file, name, words)
-                if has_video
-                else _audio_summary(file, name, notes)
+                _video_summary(file, name, words) if has_video else audio_summary(file, name, notes)
             )
         except KinetixError as exc:
             # One unreadable file must not hide the rest of the folder from the agent.

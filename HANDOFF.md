@@ -1,52 +1,49 @@
-# HANDOFF (Last Updated: 2026-11-19 13:40)
+# HANDOFF (Last Updated: 2026-11-19 15:20)
 
-- **Phase / Milestone:** Phase A done (A8 rest on demand). **A9 lean audit done** (ADR-056).
-  Phase B started: **B1 Studio timeline** next (design below).
-- **Active Goal:** the speed-of-light loop: a 5-min edit in ~3-5 min of agent time; now a
-  human door (Studio) over the same timeline.json + patch.
+- **Phase / Milestone:** Phase A done (A9 lean audit, ADR-056). Phase B: **B1 Studio
+  timeline done** (ADR-057). Next: B2 multi-apply grammar.
+- **Active Goal:** two equal doors over one timeline.json + patch log: agents (MCP/CLI) and
+  people (`kinetix studio`), each seeing the other's changes live.
 
 - **Environment Status:** doctor OK (whisper CUDA). Dogfood folders (gitignored):
-  `bench/media/a9/` (clips, clips2 = cold copies of voice60 + pan_left; session1/2.jsonl =
-  timed MCP call logs; clips-draft, clips2-draft). No server or worktree left running.
+  `bench/media/a9/` (clips, clips2 = cold copies; session1/2.jsonl = timed MCP call logs;
+  clips2-draft = the Studio dogfood edit, has a split, a roll and an agent title patch in
+  its log). No server or worktree left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest **222 passed, 127 s** gate wall (budget 150).
-  - A9 session through MCP, same 10 calls on cold clips: tool time **114 -> 64.9 s**
-    (draft 38.6 -> 18.5, first review 36.3 -> 29.2, look/punch review 25.9 -> 5.6).
-  - `bench/bench_draft.py examples/montage/clips <scratch>`: passes cold 9.1 -> 4.2 s,
-    all warm 2.72 -> 0.15 s; 60 s six clips 7.7 / 0.33 s.
-  - Tool list + instructions 16.4K -> 12.7K chars; 22 -> 18 tools.
+  - Gate: ruff + format + ty clean; pytest **229 passed, 133 s** gate wall (budget 150).
+  - Studio on the 60 s draft (67 cuts): model 30 ms, edit + undo 36 ms, key poll 2.6 ms;
+    S / M / Ctrl+Z / Ctrl+Y / drag-roll driven in the built-in browser, all logged patches;
+    a CLI patch showed in the open Studio at the same playhead. Frames looked at.
+  - A9: agent session tool time 114 -> 64.9 s; drafts warm 2.72 -> 0.15 s; 22 -> 18 tools.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/api.py` — merged tools, draft overlap, docstrings
-  - `src/kinetix/review.py` — cuts named by timeline index
-  - `src/kinetix/capabilities.py` — 18 tools; Git Bash paths
-  - `src/kinetix/media.py` — in-process probe memo
-  - `src/kinetix/runtime/draft.html` — draft engine (was director string)
-  - `src/kinetix/mcp_server.py` — instructions describe the loop
-  - `bench/mcp_call.py` (KINETIX_MCP_LOG), `bench/bench_draft.py` — session + pass timing
-  - tests (call sites, cut naming, MSYS path, punch dirty segments), SKILL/README/AGENTS/
-    ARCHITECTURE/PLAN, DECISIONS ADR-056
+  - `src/kinetix/studio.py` — Studio ops, model, hosting
+  - `src/kinetix/runtime/studio.html` — player + Canvas2D timeline page
+  - `src/kinetix/serve.py` (POST handlers), `project.py` (extra endpoints), `cli.py` (studio)
+  - `src/kinetix/runtime/kinetix.js` — fallback DOM layers; stage centring
+  - `src/kinetix/director.py` — full runtime ease table
+  - `src/kinetix/api.py` — `audio_summary` public (Studio beats)
+  - `tests/test_studio.py`, `test_chaos.py` (fallback layer), `test_m1.py` (order-proof),
+    docs, ADR-057
 - **Locked Invariants / Gotchas Discovered:**
-  - A value that changes no pixels on a frame must not reach that frame's draw commands
-    (they are the segment cache key): the engine passes `reach` only where punch > 0.01.
-  - Review "cut #i" / moment `cut` / draft `cut_list` "#i" = `/cuts/i` (array index, not
-    time order). Without a timeline.json cuts are numbered #1.. as seen.
-  - `inspect_frames` / `render_frames` with ONE frame return it alone at full size.
-  - `media.probe` is memoized in process on (path, size, mtime_ns).
-  - Heredocs with nested quotes break in this shell: write patch scripts with the Write tool.
+  - The Studio never edits code: every edit is `api.patch` ops (+ a `test` op on the cut's
+    `at`); delete is NOT a ripple (music is the clock).
+  - Split/roll keep the speed curve exactly: shifted stops keep the last stop before the
+    cut at a NEGATIVE frame; never pin a stop to 0 (bends eased segments).
+  - New cut times land on the 60 fps grid (`studio._on_grid`).
+  - Browsers without HTML-in-Canvas (the app's built-in browser, plain Chrome) now draw
+    DOM layers via an off-screen box; force that path with
+    `KINETIX_BROWSER_ARGS=--disable-blink-features=CanvasDrawElement`.
+  - The draft engine restarts its slow push-in per shot, so a split is visible as a tiny
+    scale step: by design (source time is what a split preserves).
+  - Built-in browser screenshots crop an emulated viewport: use preset "desktop" to look.
 
 - **Exact Next 1–3 Steps:**
-  1. B1 Studio: `kinetix studio <edit>` hosts `/__kinetix/studio` (one vanilla page: the
-     edit in an iframe driven through its own player controls + Canvas2D timeline: cuts
-     #i with proxy thumbs, drops D1.., beat grid, energy, markers, playhead). Edits are
-     POSTs that become `api.patch` ops (split/roll/delete computed in `studio.py` with the
-     director's speed math: shifted stops keep the curve exact), undo/redo via `api.undo`;
-     the page polls a stat key (~4 Hz) and reloads keeping the playhead. Keys: Space,
-     arrows, J/K/L, S split, X delete (previous cut covers it: keeps the beat grid), M
-     marker, B snap, Ctrl+Z/Y. Tests: split/roll ops exact vs consumed_s; pixels equal
-     across a split; page loads, S/X land as patches.
+  1. B2 multi-apply grammar: select an effect/transition/SFX, type `1,2,4,6`, `2-5`,
+     `drops`, `all`, `beats:4` -> one patch (Studio + a pure `studio` function + tests).
   2. ADR-056 Revisit: start the first export in the background when `draft` returns.
   3. Director taste: scale each drop's hit with its strength (16 equal hits read monotone).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-043 (timeline/patch), ADR-056 | `PLAN.md` Phase B
+- **Read On Demand:** `DECISIONS.md` ADR-043 (patch), ADR-056 (A9), ADR-057 (Studio) |
+  `PLAN.md` Phase B

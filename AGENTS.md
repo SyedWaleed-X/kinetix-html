@@ -91,7 +91,7 @@ all can always be better, faster.
 | Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
 | Agent session, 60 s edit: draft -> review -> 3 patches -> export, tool time (A9) | < 90 s | 64.9 s |
 | Tool list + instructions an agent loads (18 tools) | < 15K chars | 12.7K |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 127 s gate wall (222 tests) |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 133 s gate wall (229 tests) |
 
 ## One capability, three doors (humans and agents are both first-class)
 - Every capability (`probe`, `analyze`, `ingest`, `inspect_frames`, `rotoscope`, `depth`,

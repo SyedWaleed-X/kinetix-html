@@ -222,6 +222,37 @@ def preview(
 
 
 @app.command()
+def studio(
+    edit: Annotated[Path, typer.Argument(help="Edit folder (with timeline.json) or edit.html.")],
+) -> None:
+    """Open the Studio: the edit's player over a timeline you edit with the keyboard; every
+    change is a logged patch to timeline.json, shared with agents (Ctrl+C to stop)."""
+    import time
+
+    from kinetix import project
+    from kinetix import studio as studio_page
+
+    try:
+        source = project.locate(edit)
+        studio_page.data_key(source)  # fails now, with a fix, when there is no timeline.json
+    except (KinetixError, OSError) as exc:
+        console.print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(1) from exc
+    with studio_page.hosted(source) as server:
+        console.print(f"studio: {server.url('__kinetix/studio')}", highlight=False)
+        console.print(
+            "space play, arrows step, J/K/L shuttle, S split, X delete, M marker, B snap, "
+            "Ctrl+Z/Ctrl+Y undo/redo, Ctrl+C stop",
+            style="dim",
+        )
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            console.print("stopped", style="dim")
+
+
+@app.command()
 def watch(
     edit: Annotated[Path, typer.Argument(help="Edit folder or edit.html.")],
     out: Annotated[

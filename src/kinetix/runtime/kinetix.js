@@ -260,8 +260,9 @@
     const style = document.createElement('style');
     style.textContent = `
       html, body { margin: 0; height: 100%; background: #0b0b0c; overflow: hidden; }
-      #k-fit { position: fixed; inset: 0 0 44px 0; display: grid; place-items: center; overflow: hidden; }
-      #k-stage { width: ${WIDTH}px; height: ${HEIGHT}px; flex: none; transform-origin: center; }
+      #k-fit { position: fixed; inset: 0 0 44px 0; overflow: hidden; }
+      #k-stage { position: absolute; left: 50%; top: 50%; width: ${WIDTH}px; height: ${HEIGHT}px;
+        transform-origin: center; }
       #k-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 44px; display: flex; gap: 14px;
         align-items: center; padding: 0 14px; color: #c9c9c4; background: #0b0b0c;
         font: 12px/1 ui-monospace, "Cascadia Mono", Menlo, monospace; }
@@ -285,7 +286,9 @@
     // only visually scaled to fit the window.
     const refit = () => {
       const s = Math.min(fit.clientWidth / WIDTH, fit.clientHeight / HEIGHT, 1);
-      canvas.style.transform = `scale(${s})`;
+      // Centred by translate, not grid centring: a stage wider than the window grew its
+      // grid track and scaled about a centre off to the right (any window under 1920 px).
+      canvas.style.transform = `translate(-50%, -50%) scale(${s})`;
     };
     // A script in <head>, or a page with no body markup, runs before <body> exists; the
     // stage is mounted once the document is parsed. DOM layers wait for this (see ready).
@@ -309,6 +312,14 @@
     const SOFTWARE_GL = /swiftshader|llvmpipe|software|basic render/i.test(RENDERER);
     if (!gl) throw new Error('WebGL2 is not available');
     const HTML_IN_CANVAS = typeof gl.texElementSubImage2D === 'function' && typeof canvas.requestPaint === 'function';
+    // Without HTML-in-Canvas a canvas's children are fallback content and get no layout:
+    // every layer measured 0x0 and its frame failed (any browser but the export's Chrome,
+    // e.g. a plain preview or the Studio, B1). They live in an invisible box the canvas's
+    // size instead: laid out exactly as inside the canvas, never painted on the page.
+    const offstage = document.createElement('div');
+    offstage.style.cssText = `position: fixed; left: 0; top: 0; width: ${WIDTH}px; height: ${HEIGHT}px; `
+      + 'visibility: hidden; pointer-events: none; overflow: hidden; z-index: -1;';
+    if (!HTML_IN_CANVAS) fit.append(offstage);
 
     // ---- GPU plumbing ------------------------------------------------------------------
     const VERTEX = `#version 300 es
@@ -629,7 +640,7 @@
       const el = typeof target === 'string' ? document.querySelector(target) : target;
       if (!el) throw new Error(`html(${JSON.stringify(target)}): no such element`);
       el.setAttribute('drawable', '');
-      canvas.append(el);
+      (HTML_IN_CANVAS ? canvas : offstage).append(el);
       const resource = { kind: 'html', id: nextId++, el, texture: null, uploaded: null, naturalSize: [0, 0] };
       resources.push(resource);
       return resource;

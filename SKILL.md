@@ -60,6 +60,7 @@ exists before `K.edit`, so it can size the edit).
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log) | `kinetix studio <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and

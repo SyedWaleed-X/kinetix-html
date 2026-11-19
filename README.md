@@ -36,6 +36,7 @@ uv run kinetix analyze clip.mp4 --start 0 --end 900 --json   # exact beats/shots
 uv run kinetix inspect-frames clip.mp4 "40-60:4,90"          # look at frames as one grid
 uv run kinetix new-edit my-edit                    # scaffold edit.html
 uv run kinetix preview my-edit                     # live player with audio
+uv run kinetix studio my-draft                     # player + timeline: S split, X delete, drag to roll
 uv run kinetix render-frames my-edit 120           # one frame as PNG (a list: one grid)
 uv run kinetix export my-edit                      # GPU render to MP4; re-run after edits
 uv run kinetix review my-edit                      # score 0-100 + timed fixes + sheet + map

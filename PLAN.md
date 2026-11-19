@@ -36,7 +36,7 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A5 director 4: flow/blur/match/voice/palette in drafts | done |
 | A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
 | **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
-| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1)** |
+| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1 done, B2 next)** |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
 
@@ -109,9 +109,15 @@ dependencies. **Architecture decision: the GUI never edits code. It edits `timel
 through the same `patch` ops an agent uses**, and edit.html renders from it. Bidirectional
 sync is then trivial: both sides change one file, the server pushes a reload (SSE) and the
 player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
-- [ ] **B1 Timeline**: tracks, cuts, waveform, beat grid, drops, thumbnails from the proxy
-      thumb; numbered cuts and drops (#1, #2 ... D1, D2); keys: M marker, B snap to beat,
-      S split, X ripple delete, J/K/L shuttle, arrows step.
+- [x] **B1 Timeline** (ADR-057): `kinetix studio <edit>`: the edit's own player in an
+      iframe over a Canvas2D timeline: cuts #i (= /cuts/i) with proxy thumbnails, drops
+      D1.., beat grid, music energy, markers, playhead; wheel zoom. Keys: Space, arrows,
+      up/down cut to cut, J/K/L, S split, X delete (the shot before plays on: no ripple, the
+      music is the clock), M marker, B snap, Ctrl+Z/Y; drag a cut edge to roll. Every edit is
+      a logged patch; an agent's patch shows within 0.3 s, playhead kept. Edit round trip
+      36 ms, model 30 ms (67 cuts). Found on the way: DOM layers failed in every browser
+      without HTML-in-Canvas (fixed in the runtime), the stage sat off-centre in windows
+      under 1920 px. Title/voice/caption spans as tracks: with B4.
 - [ ] **B2 Multi-apply grammar**: select an effect/transition/SFX, type `1,2,4,6`, `2-5`,
       `drops`, `all`, `beats:4` -> one patch.
 - [ ] **B3 Directives**: click a cut, a time, or draw `[x,y,w,h]` on the frame and write

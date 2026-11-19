@@ -37,6 +37,9 @@ Route = tuple[bytes, str]  # (body, content-type)
 # A handler answers GET <path>?<query>. It returns a body, or a file to stream (with
 # Range support). Raising KinetixError becomes a 400 whose body is the message + fix.
 Handler = Callable[[dict[str, str]], Route | Path]
+# A post handler answers POST <path>?<query> with the request body (the Studio's edits).
+PostHandler = Callable[[dict[str, str], bytes], Route]
+_MAX_POST = 1 << 20  # edits are a few hundred bytes of JSON
 
 
 def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
@@ -64,10 +67,12 @@ class _Server(ThreadingHTTPServer):
         sink: Path | None,
         mounts: Mapping[str, Path],
         handlers: Mapping[str, Handler],
+        posts: Mapping[str, PostHandler],
     ) -> None:
         super().__init__((LOOPBACK, 0), _Handler)
         self.routes = dict(routes)
         self.handlers = dict(handlers)
+        self.posts = dict(posts)
         self.root = root.resolve() if root else None
         self.sink = sink.resolve() if sink else None
         self.mounts = {f"/{name.strip('/')}/": folder.resolve() for name, folder in mounts.items()}
@@ -88,6 +93,24 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         self._respond(send_body=False)
+
+    def do_POST(self) -> None:
+        split = urlsplit(self.path)
+        handler = self._app.posts.get(unquote(split.path))
+        length = int(self.headers.get("Content-Length") or 0)
+        if handler is None or not 0 <= length <= _MAX_POST:
+            self._send_text(HTTPStatus.NOT_FOUND, "not found", send_body=True)
+            return
+        body = self.rfile.read(length)
+        query = {k: v[-1] for k, v in parse_qs(split.query).items()}
+        try:
+            payload, ctype = handler(query, body)
+        except KinetixError as exc:
+            message = f"{exc} (fix: {exc.fix})" if exc.fix else str(exc)
+            self._send_text(HTTPStatus.BAD_REQUEST, message, send_body=True)
+            return
+        self._head(HTTPStatus.OK, ctype, len(payload), {})
+        self.wfile.write(payload)
 
     def do_PUT(self) -> None:
         url_path = unquote(urlsplit(self.path).path)
@@ -235,14 +258,16 @@ def serve(
     sink: Path | None = None,
     mounts: Mapping[str, Path] | None = None,
     handlers: Mapping[str, Handler] | None = None,
+    posts: Mapping[str, PostHandler] | None = None,
 ) -> Generator[LocalServer]:
     """Serve ``routes`` and/or files under ``root`` on an ephemeral loopback port.
 
     ``sink``: directory that receives `PUT /__sink/<name>` uploads (must already exist).
     ``mounts``: URL prefix -> directory, e.g. {"assets": proxy_dir} serves /assets/<file>.
     ``handlers``: exact path -> function(query) for dynamic GET endpoints.
+    ``posts``: exact path -> function(query, body) for POST endpoints (Studio edits).
     """
-    server = _Server(routes or {}, root, sink, mounts or {}, handlers or {})
+    server = _Server(routes or {}, root, sink, mounts or {}, handlers or {}, posts or {})
     thread = threading.Thread(target=server.serve_forever, name="kinetix-serve", daemon=True)
     thread.start()
     try:
