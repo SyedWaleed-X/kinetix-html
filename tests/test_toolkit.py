@@ -60,7 +60,7 @@ def test_library_is_consistent() -> None:
 
 @pytest.mark.slow
 def test_every_toolkit_function_compiles_and_renders(tmp_path: Path) -> None:
-    shot = api.render_frame(str(make(tmp_path / "all", ALL_EFFECTS)), 10)
+    shot = api.render_frames(str(make(tmp_path / "all", ALL_EFFECTS)), "10")
     assert Path(shot.path).stat().st_size > 1000
 
 
@@ -71,7 +71,7 @@ def test_unknown_toolkit_function_names_the_alternatives(tmp_path: Path) -> None
         " k.scene('a', 0, 30, (s) => s.fill(fx));"
     )
     with pytest.raises(KinetixError, match=r"no function kx_blur; available: .*kx_dirblur"):
-        api.render_frame(str(make(tmp_path / "bad", body)), 0)
+        api.render_frames(str(make(tmp_path / "bad", body)), "0")
 
 
 @pytest.mark.slow
@@ -81,7 +81,7 @@ def test_page_without_body_markup_still_mounts(tmp_path: Path) -> None:
         "const fx = k.shader('vec4 pixel(vec2 uv) { return vec4(1.0); }');"
         " k.scene('a', 0, 30, (s) => s.fill(fx));"
     )
-    shot = api.render_frame(str(make(tmp_path / "bare", body)), 0)
+    shot = api.render_frames(str(make(tmp_path / "bare", body)), "0")
     assert shot.width == 320
 
 

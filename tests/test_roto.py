@@ -7,9 +7,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from kinetix import api, eyes, roto
+from kinetix import api, eyes, media, roto
 from kinetix.errors import KinetixError
 from kinetix.proc import run, which
+from kinetix.proxy import build_proxy
 
 
 @pytest.mark.parametrize(
@@ -82,7 +83,7 @@ def test_extra_textures_are_sampled_and_hashed(clip: Path, tmp_path: Path) -> No
     page.write_text(page_for(clip, 10), encoding="utf-8")
     first = api.export(str(folder), bitrate_mbps=2.0)
     shown = [float(f.astype(np.float64).mean()) for f in eyes.gray_frames(Path(first.path))]
-    proxy = Path(api.preview_proxy(str(clip)).path)
+    proxy = Path(build_proxy(media.probe(clip)).path)
     truth = [float(f.astype(np.float64).mean()) for f in eyes.gray_frames(proxy)]
     assert max(abs(v - truth[10]) for v in shown) < 6, "every frame shows source frame 10"
 
@@ -99,4 +100,4 @@ def test_undeclared_texture_sampler_is_named_in_the_error(clip: Path, tmp_path: 
     page = page_for(clip, 0, shader="vec4 pixel(vec2 uv) { return vec4(1.0); }")
     (folder / "edit.html").write_text(page, encoding="utf-8")
     with pytest.raises(KinetixError, match="uniform sampler2D other"):
-        api.render_frame(str(folder), 0)
+        api.render_frames(str(folder), "0")

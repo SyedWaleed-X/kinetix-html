@@ -56,7 +56,7 @@ def write(folder: Path, *, family: str, face: str = "", head: str = "") -> Path:
 
 
 def text_ink(folder: Path) -> float:
-    shot = api.render_frame(str(folder), 25)
+    shot = api.render_frames(str(folder), "25")
     gray = next(iter(eyes.gray_frames(Path(shot.path)))).astype(np.float64)
     rows = gray.shape[0] * 250 // 360  # the text block; the box lives below row 300 of 360
     return float((gray[:rows] > 128).mean())
@@ -81,14 +81,14 @@ def test_a_font_file_in_the_edit_folder_is_loaded_before_text_appears(tmp_path: 
 def test_a_missing_font_file_names_the_family_and_the_fix(tmp_path: Path) -> None:
     folder = write(tmp_path / "missing", family='"Brand", serif', face=FACE)
     with pytest.raises(KinetixError, match=r'"Brand".*type/brand\.ttf'):
-        api.render_frame(str(folder), 0)
+        api.render_frames(str(folder), "0")
 
 
 def test_a_js_library_in_the_edit_folder_runs_on_the_frame_clock(tmp_path: Path) -> None:
     folder = write(tmp_path / "lib", family="serif", head='<script src="js/slider.js"></script>')
     (folder / "js").mkdir()
     (folder / "js" / "slider.js").write_text(SLIDER, encoding="utf-8")
-    shot = api.render_frame(str(folder), 15)  # 0.5 s in -> left = 150 px
+    shot = api.render_frames(str(folder), "15")  # 0.5 s in -> left = 150 px
     gray = next(iter(eyes.gray_frames(Path(shot.path)))).astype(np.float64)
     scale = 640 / gray.shape[1]  # eyes reads the small gray thumb, not the full frame
     columns = gray[int(300 / scale) :].mean(axis=0)

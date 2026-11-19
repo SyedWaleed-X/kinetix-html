@@ -37,7 +37,7 @@ def test_a_phone_held_upright_is_portrait_everywhere(tmp_path: Path) -> None:
     info = api.probe(str(rotated))
     assert info.video is not None
     assert (info.video.width, info.video.height, info.video.rotation) == (360, 640, 90)
-    shot = api.inspect_frame(str(rotated), 10)
+    shot = api.inspect_frames(str(rotated), "10")
     assert (shot.width, shot.height) == (360, 640)
     # ffmpeg's own reading of the display matrix is the reference for which way is up.
     reference = tmp_path / "reference.png"
@@ -58,7 +58,7 @@ def test_dropped_frames_hold_on_the_capture_rate_grid(tmp_path: Path) -> None:
     assert info.video is not None and info.video.vfr
     assert info.video.fps == Fraction(30), "the capture rate, not the 22.5 fps average"
     assert abs(info.video.frames - 60) <= 1
-    levels = [gray(Path(api.inspect_frame(str(vfr), k).path)).mean() for k in (5, 6, 7)]
+    levels = [gray(Path(api.inspect_frames(str(vfr), str(k)).path)).mean() for k in (5, 6, 7)]
     # Frame 6 was dropped: the grid holds frame 5 there, then frame 7 arrives on time.
     assert abs(levels[1] - levels[0]) < 1.0 and levels[2] - levels[1] > 8, levels
 
@@ -127,7 +127,7 @@ def test_declaring_a_clip_inside_a_scene_says_how_to_fix_it(tmp_path: Path) -> N
         encoding="utf-8",
     )
     with pytest.raises(KinetixError, match=r"k\.video\('clip\.mp4'\) was called after the edit"):
-        api.render_frame(str(folder), 0)
+        api.render_frames(str(folder), "0")
 
 
 def test_without_a_gpu_the_edit_is_the_same_and_the_export_says_why_it_is_slow(
@@ -145,9 +145,9 @@ def test_without_a_gpu_the_edit_is_the_same_and_the_export_says_why_it_is_slow(
         "k.scene('a', 0, 30, (s) => s.fill(fx));</script>",
         encoding="utf-8",
     )
-    on_gpu = gray(Path(api.render_frame(str(folder), 12).path))
+    on_gpu = gray(Path(api.render_frames(str(folder), "12").path))
     monkeypatch.setenv("KINETIX_BROWSER_ARGS", "--disable-gpu")
-    on_cpu = gray(Path(api.render_frame(str(folder), 12).path))
+    on_cpu = gray(Path(api.render_frames(str(folder), "12").path))
     assert np.abs(on_gpu - on_cpu).mean() < 1.0, "same picture on SwiftShader"
     made = api.export(str(folder), bitrate_mbps=2.0)
     assert made.frames == 30

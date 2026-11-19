@@ -56,12 +56,12 @@ def test_lint_reports_strobing_and_unreadable_type(tmp_path: Path) -> None:
     # every 2 frames (7.5 flashes a second), well past WCAG's 3.
     plate = "s.fill(plate, { v: s.frame < 30 ? 221 / 255 : (Math.floor(s.frame / 2) % 2) });"
     folder = write(tmp_path / "bad", plate)
-    judged = api.lint_edit(str(folder))
+    judged = api.review(str(folder))
     assert judged.counts.get("strobe") == 1 and judged.counts.get("low_contrast") == 1, judged
     strobe = next(f for f in judged.findings if f.rule == "strobe")
     assert 0.9 <= (strobe.time_s or 0) <= 1.2, strobe
     assert judged.score <= 100 - 30 - 6, judged
-    again = api.lint_edit(str(folder))
+    again = api.review(str(folder))
     assert again.findings == judged.findings and again.seconds < judged.seconds, "cached"
 
 
@@ -94,7 +94,7 @@ def test_type_over_faces_is_caught_and_type_below_them_is_not(tmp_path: Path) ->
         )
         return folder
 
-    over = api.lint_edit(str(edit("over", 170)))
-    below = api.lint_edit(str(edit("below", 540)))
+    over = api.review(str(edit("over", 170)))
+    below = api.review(str(edit("below", 540)))
     assert over.counts.get("type_over_face") == 1, over
     assert "type_over_face" not in below.counts, below

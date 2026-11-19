@@ -31,6 +31,12 @@ MAX_TILES = 48
 _SPEC = re.compile(r"^(\d+)(?:-(\d+)(?::(\d+))?)?$")
 
 
+def png_size(path: Path) -> tuple[int, int]:
+    """(width, height) from a PNG's header, without decoding it."""
+    head = path.read_bytes()[:24]
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
 def parse_frames(spec: str, frames: int) -> list[int]:
     """'12,40-60:5,90' -> [12, 40, 45, 50, 55, 60, 90]. Ranges are inclusive."""
     chosen: list[int] = []

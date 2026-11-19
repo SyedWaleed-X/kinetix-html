@@ -106,7 +106,7 @@ def test_render_frames_is_the_same_picture_as_render_frame(edit: Path) -> None:
     grid = api.render_frames(str(edit), "50,10")
     assert grid.frames == [50, 10]
     image = cv2.imread(grid.path)
-    single = cv2.imread(api.render_frame(str(edit), 50).path)
+    single = cv2.imread(api.render_frames(str(edit), "50").path)
     assert image is not None and single is not None
     tile = image[:120, :320].astype(int)  # tile 0 = frame 50, above its label strip
     small = cv2.resize(single, (320, 180), interpolation=cv2.INTER_AREA)[:120].astype(int)
@@ -132,6 +132,7 @@ def test_moments_put_findings_first_and_cap_each_rule() -> None:
         findings=[(f, "drop_mid_shot") for f in range(100, 1300, 100)] + [(2500, "strobe")],
         drops=[100, 200, 900],
         cuts=[50, 400, 800, 1600, 2400],
+        cut_names=["#1", "#2", "#3", "#4", "#5"],
         type_spans=[(10, 90)],
         cap=12,
     )
@@ -140,6 +141,17 @@ def test_moments_put_findings_first_and_cap_each_rule() -> None:
     assert "finding: strobe" in rules
     assert len(picked) == 12 and [m.frame for m in picked] == sorted(m.frame for m in picked)
     assert {m.why for m in picked} >= {"cut #1", "type in"}
+
+
+def test_cuts_are_named_by_the_timeline_index_an_agent_patches() -> None:
+    # Timeline cuts at edit frames 0, 60, 150 and one appended out of order (/cuts/3 at 100).
+    # The export shows cuts at 61 (= /cuts/1, a frame late), 100 (/cuts/3), 130 (inside
+    # /cuts/3's own footage: no timeline cut) and 150 (/cuts/2).
+    starts = sorted([(0, 0), (60, 1), (150, 2), (100, 3)])
+    assert review.cut_names([61, 100, 130, 150], starts) == ["#1", "#3", "", "#2"]
+    assert [review.cut_at(f, starts) for f in (0, 99, 100, 149, 400)] == [0, 1, 3, 3, 2]
+    assert review.cut_names([61, 100], []) == ["#1", "#2"], "no timeline: numbered in order"
+    assert review.cut_at(10, []) == -1
 
 
 def test_changed_ranges_merge_neighbours_and_skip_the_first_review() -> None:

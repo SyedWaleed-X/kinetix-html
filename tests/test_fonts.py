@@ -38,7 +38,7 @@ def ink(tmp_path: Path, name: str, family: str, weight: int = 400) -> float:
     folder.mkdir()
     page = PAGE.format(family=family, weight=weight)
     (folder / "edit.html").write_text(page, encoding="utf-8")
-    shot = api.render_frame(str(folder), 25)
+    shot = api.render_frames(str(folder), "25")
     gray = next(iter(eyes.gray_frames(Path(shot.path)))).astype(np.float64)
     return float((gray > 128).mean())
 

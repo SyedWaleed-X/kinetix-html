@@ -98,7 +98,7 @@ def main(names: list[str]) -> None:
         seen = stage("analyze", lambda src=src: api.analyze(str(src)))
         if seen is not None:
             print(f"     analysed frames {seen.frames} shots {seen.shot_count} notes {seen.notes}")
-        shot = stage("inspect", lambda src=src: api.inspect_frame(str(src), 1))
+        shot = stage("inspect", lambda src=src: api.inspect_frames(str(src), "1"))
         if shot is not None:
             print(f"     frame {shot.width}x{shot.height}")
         edit = folder / f"edit-{name}"

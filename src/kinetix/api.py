@@ -102,13 +102,10 @@ class FrameImage:
 
 
 def probe(src: str) -> MediaInfo:
-    """Inspect a media file: codec, size, exact rational fps, frame count, VFR flag, audio."""
+    """Codec, size, exact rational fps, frame count, VFR flag and audio of one media file.
+    When: checking a file you did not ingest (an export, a downloaded asset). ~50 ms.
+    """
     return media.probe(Path(src))
-
-
-def preview_proxy(src: str, height: int = 720) -> Proxy:
-    """Build the all-intra constant-frame-rate scrub proxy (every frame a keyframe). Cached."""
-    return proxy_pass.build_proxy(media.probe(Path(src)), height=height)
 
 
 def _period(beats: list[int]) -> float | None:
@@ -158,11 +155,11 @@ def _summary(
 def analyze(
     src: str, words: bool = False, height: int = 720, start: int = 0, end: int = 0
 ) -> Analysis:
-    """Analyse footage once: shots/cuts, motion, optical-flow direction, impact frames, tempo,
-    beats, energy drops, optional word timestamps (words=True). All positions are frame indices.
-    Lists cover clip frames [start, end) (end 0 = to the end) and stop at 400 items
-    (`truncated` says so): on long footage, analyse the section you are cutting. Counts and
-    the beat period always describe the whole clip. Cached: windows cost nothing extra.
+    """Exact numbers for one clip: shots, impacts, tempo, beat and drop frames, word
+    count (words=True transcribes). When: you cut a section of one clip and need its exact
+    frames; `ingest` already gives the overview. All positions are clip frames; lists cover
+    [start, end) (end 0 = to the end), cap at 400 (`truncated`): window long footage. Cost:
+    cached (ms); cold = the ingest pass (~70 s for 20 min). `path` has per-frame curves.
     """
     started = time.perf_counter()
     info = media.probe(Path(src))
@@ -250,8 +247,9 @@ def _look_source(src: str, height: int = 720) -> tuple[MediaInfo, VideoStream, P
     return info, info.video, proxy
 
 
-def inspect_frame(src: str, frame: int, height: int = 720) -> FrameImage:
-    """Write one exact frame as a PNG and return its path, so you can look before you cut."""
+def _frame_png(src: str, frame: int, height: int = 720) -> FrameImage:
+    """One exact frame of a video as a PNG at its proxy size (or the file's own size when
+    it is read by seeking)."""
     info, video, proxy = _look_source(src, height)
     count = proxy.frames if proxy else video.frames
     if not 0 <= frame < count:
@@ -307,16 +305,6 @@ class NewEdit:
     notes: list[str]  # libraries or fonts that could not be fetched, with the fix
 
 
-@dataclass(frozen=True, slots=True)
-class RenderedFrame:
-    path: str
-    frame: int
-    time_s: float
-    width: int
-    height: int
-    html_mode: str  # how DOM layers were rasterised: "html-in-canvas" or "foreignObject"
-
-
 def _font_menu() -> list[str]:
     """One line per family: what an agent needs to pick type (axes it can animate)."""
     lines: list[str] = []
@@ -336,8 +324,10 @@ def _font_menu() -> list[str]:
 
 
 def new_edit(folder: str) -> NewEdit:
-    """Create a new edit project: a folder with an edit.html you write freely in HTML, CSS,
-    JS and GLSL against the Kinetix SDK. Read SKILL.md for the SDK.
+    """An empty edit to write by hand: a folder with edit.html (HTML/CSS/JS/GLSL
+    against the Kinetix SDK; SKILL.md is the reference). Returns the pinned libraries'
+    <script src> paths and the type library by family name. For footage cut to music,
+    `draft` is faster to start from. ~ms.
     """
     path = project.create(Path(folder))
     notes = vendor.ensure_assets()
@@ -355,29 +345,14 @@ def new_edit(folder: str) -> NewEdit:
 
 
 def export(edit: str, out: str = "", bitrate_mbps: float = 12.0) -> Export:
-    """Render an edit (folder or edit.html) to MP4 on the GPU, with its audio. Only segments
-    whose draw commands changed since the last export re-render; the rest is spliced from
-    cache, so re-exporting after a small change is fast.
+    """Render the final MP4 (H.264 on the GPU, with its audio) to `out` (default
+    out.mp4 next to edit.html). Only 1 s segments whose draw commands changed re-render;
+    `review` already exports, so after a review this is ~0.1 s. Cost cold: ~150-290
+    frames/s at 1080p. When: the deliverable, or a different bitrate/path.
     """
     source = project.locate(Path(edit))
     target = Path(out) if out else source.parent / "out.mp4"
     return export_pass.export(source, target, bitrate=round(bitrate_mbps * 1_000_000))
-
-
-def render_frame(edit: str, frame: int) -> RenderedFrame:
-    """Render one frame of an edit to a PNG and return its path, so you can look at your
-    own work before exporting.
-    """
-    source = project.locate(Path(edit))
-    path, info = export_pass.render_frame(source, frame)
-    return RenderedFrame(
-        path=str(path),
-        frame=frame,
-        time_s=round(frame * info["fps"][1] / info["fps"][0], 4),
-        width=info["width"],
-        height=info["height"],
-        html_mode=str(info["htmlMode"]),
-    )
 
 
 # --- seeing footage: contact sheets and whole-folder ingest -------------------------------
@@ -389,9 +364,11 @@ AUDIO_GRID = Fraction(100)  # audio-only analysis runs on a 10 ms grid, reported
 
 @dataclass(frozen=True, slots=True)
 class FrameSheet:
-    path: str  # one PNG: the frames in a labelled grid (frame number + time)
+    path: str  # PNG: the frames in a labelled grid; ONE frame: that frame alone, full size
     frames: list[int]
     columns: int
+    width: int  # the PNG's size in px (one frame: the frame's own size, for positions)
+    height: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,12 +402,17 @@ class Ingest:
 
 
 def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
-    """Look at many frames at once: one labelled grid image. frames: '12,40-60:5,90' (ranges
-    inclusive, optional step, max 48). Works on any video, including an exported edit, so
-    you can check motion and timing around a hit, not just single stills.
+    """Look at frames of any video (a clip or an export) as one labelled grid
+    PNG. frames: '12,40-60:5,90' (clip frames; ranges inclusive, optional step, max 48). ONE
+    frame comes back alone at full size, unlabelled, with its width/height: read positions
+    off it (rotoscope points, where a face is). Use it to choose in-points and check motion
+    around a hit before cutting. ~0.4 s, cached.
     """
     info, video, proxy = _look_source(src)
     chosen = sheet.parse_frames(frames, proxy.frames if proxy else video.frames)
+    if len(chosen) == 1:
+        shot = _frame_png(src, chosen[0])
+        return FrameSheet(shot.path, chosen, 1, shot.width, shot.height)
     rate = float(video.fps)
     labels = [f"{k}  {k / rate:.2f}s" for k in chosen]
     if proxy is not None:
@@ -451,7 +433,7 @@ def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
             lambda: sheet.seek_tiles(Path(src), video.fps, size, chosen),
             columns=columns,
         )
-    return FrameSheet(path=str(path), frames=chosen, columns=columns)
+    return FrameSheet(str(path), chosen, columns, *sheet.png_size(path))
 
 
 def _audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
@@ -502,7 +484,7 @@ def _audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
 
 def _video_summary(source: Path, name: str, words: bool) -> ClipSummary:
     result = analyze(str(source), words=words)
-    proxy = preview_proxy(str(source))
+    proxy = proxy_pass.build_proxy(media.probe(source))
     rate = result.fps_num / result.fps_den
     picks = sheet.overview_frames(result.shots, result.frames)
     starts = {shot.start for shot in result.shots}
@@ -536,9 +518,11 @@ def _video_summary(source: Path, name: str, words: bool) -> ClipSummary:
 
 
 def ingest(folder: str, words: bool = False) -> Ingest:
-    """Drop clips in a folder, then call this once: every video and audio file in it is
-    probed, proxied and analysed (cached), and you get one overview — per clip: shots,
-    impacts, tempo, beats and drops in seconds, and a contact sheet PNG to look at.
+    """Start here with a folder of clips: probes, proxies and analyses every video and
+    audio file (cached by content) and returns per clip: shots, impacts, tempo, beat grid
+    and drops in seconds, plus a contact sheet PNG to look at. Cost: cold ~1-8 s per short
+    clip (~70 s for 20 minutes), cached ~50 ms. Clip `name`s are the k.video()/k.audio()
+    paths relative to the folder; `analysis` holds the full curves.
     """
     started = time.perf_counter()
     root = Path(folder)
@@ -579,11 +563,11 @@ def ingest(folder: str, words: bool = False) -> Ingest:
 def rotoscope(
     src: str, include: str, start: int = 0, end: int = 0, exclude: str = "", out: str = ""
 ) -> Matte:
-    """Cut a subject out of a clip: click it, get an alpha matte video for a range. include /
-    exclude: points on / off the subject in frame `start`, 'x,y;x,y' as 0..1 fractions (read
-    them off an inspect-frame image). start/end are clip frames (end 0 = to the end). Slow
-    (~8 fps at 720p) but cached. out: also copy the matte there (e.g. next to edit.html).
-    In the edit: k.video(matte) and sample it with `textures: { matte: [m, f - start] }`.
+    """Alpha matte of a subject over a clip range, for type behind a person or
+    effects on the background. include/exclude: points on/off the subject in frame `start`,
+    'x,y;x,y' as 0..1 fractions (read them off a one-frame inspect_frames). start/end: clip
+    frames (end 0 = to the end). Cost: ~10 fps at 720p (GPU), cached. out: copy next to
+    edit.html. In the edit: k.video(matte); `textures: { matte: [m, f - start] }`.
     """
     matte = roto.rotoscope(
         Path(src), start, end, roto.parse_points(include), roto.parse_points(exclude)
@@ -592,12 +576,11 @@ def rotoscope(
 
 
 def depth_pass(src: str, start: int = 0, end: int = 0, out: str = "") -> Depth:
-    """Depth video for a range of a clip: white = near, black = far, steady over time (no
-    per-frame shimmer) and reset at every shot cut. start/end are clip frames (end 0 = to
-    the end). ~22 fps at 720p, cached. out: also copy it there (e.g. next to edit.html).
-    In the edit: k.video(depth) and sample it with `textures: { depth: [d, f - start] }`;
-    use it for depth fog, focus pulls (blur by distance from a focus depth), or splitting
-    the frame into near/far layers for parallax.
+    """Depth video of a clip range (white = near), steady over time, reset at cuts.
+    When: depth fog, focus pulls (blur by distance from a focus depth), near/far parallax
+    layers. start/end: clip frames (end 0 = to the end). Cost: ~22 fps at 720p (GPU),
+    cached. out: copy next to edit.html. In the edit: k.video(depth) and
+    `textures: { depth: [d, f - start] }`.
     """
     analysis = analyze(src)
     cuts = [shot.start for shot in analysis.shots[1:]]
@@ -606,15 +589,11 @@ def depth_pass(src: str, start: int = 0, end: int = 0, out: str = "") -> Depth:
 
 
 def flow(src: str, start: int = 0, end: int = 0, out: str = "") -> Flow:
-    """Optical flow for a range of a clip, so slow motion WARPS frames into the in-betweens
-    instead of cross-fading them (a cross-fade is a double exposure: two ghosts of anything
-    moving). Use it for any slow motion below ~0.5x or a ramp that dwells there. start/end
-    are clip frames (end 0 = to the end); cover the source frames the slow part reads.
-    ~20 frames/s at 720p (CPU), cached; pairs across a shot cut fall back to a blend.
-    out: also copy it there (e.g. next to edit.html).
-    In the edit: `const fl = k.video('clip.flow.mp4')`, then on the clip's draw
-    `s.draw(clip, { frame: x, flow: [fl, START] })` with START = this result's `start`;
-    fractional `frame`s inside the range are warped, everything else draws as before.
+    """Optical flow for a clip range so slow motion below ~0.5x WARPS frames into the
+    in-betweens instead of cross-fading (ghosts). Drafts already do this for their own slow
+    parts; use it for slow motion you write. Cover the source frames the slow part reads.
+    Cost: ~20 fps at 720p (CPU), cached. In the edit: `const fl = k.video('x.flow.mp4')`;
+    `s.draw(clip, { frame: x, flow: [fl, START] })` with START = this result's `start`.
     """
     analysis = analyze(src)
     cuts = [shot.start for shot in analysis.shots[1:]]
@@ -638,12 +617,13 @@ class Draft:
     drops_s: list[float]
     big_drop_s: float  # colour floods in and the title lands (0 = no drops found)
     cuts: int
-    cut_list: list[str]  # "edit_s section clip @src_s (len)", first 60 shots
+    cut_list: list[str]  # "#i edit_s section clip @src_s (len)": #i is /cuts/i; first 60
     export: str  # the command that renders it
     seconds: float
     notes: list[str]
 
 
+DRAFT_LISTED = 60  # cut_list lines (~45 chars each): a 5-minute draft has ~300 cuts
 GENERIC_FOLDER_NAMES = frozenset({"clips", "footage", "media", "video", "videos", "src", "input"})
 
 
@@ -690,14 +670,12 @@ class MatchCuts:
 
 
 def match_cuts(folder: str, top: int = 12) -> MatchCuts:
-    """Match cuts between the clips in a folder: where to leave one clip and enter another
-    so a move carries across the cut (a pan right into a pan right, a fall into a fall).
-    Uses the cached analysis (ingests the folder if needed): moves of ~0.5 s inside one
-    shot, steady in direction; a pair scores cos(angle) x slower/faster speed (1 = same
-    direction and speed; >= 0.5 listed). In the edit: end the
-    outgoing shot at `out_s` and start the incoming one at `in_s` (source seconds); keep
-    both at the same speed across the cut. Directions: 0 = content moving right, 90 = down.
-    Each pair of clips is listed once (its best match).
+    """Where to cut from one clip into another so a move carries across (a pan
+    right into a pan right, a fall into a fall), best first, one per clip pair; drafts
+    place some already. Score = cos(angle) x slower/faster speed (1 = same move; >= 0.5
+    listed); directions in degrees, 0 = content moving right, 90 = down. Cost: ~0.5 s for
+    20 clips (ingests if needed). In the edit: end the outgoing shot at `out_s`, enter the
+    incoming at `in_s` (source seconds), same speed across the cut.
     """
     started = time.perf_counter()
     ingested = ingest(folder)
@@ -717,15 +695,26 @@ def palette(sources: list[Path]) -> tuple[Rgb, Rgb]:
     """Chroma (rgb / luma - 1, RGB order) of the footage's darkest and brightest quarter,
     from PALETTE_FRAMES small frames of each clip's proxy (cached decodes, ~0.1 s a clip).
     Near-black and clipped pixels carry no hue and are left out."""
+    built = [proxy_pass.build_proxy(media.probe(src)) for src in sources]
+    memo = cache.entry("palette", cache.key_of("palette", 1, PALETTE_FRAMES,
+                                               [b.path for b in built]), ".json")  # fmt: skip
+    if memo.is_file():
+        (r0, g0, b0), (r1, g1, b1) = json.loads(memo.read_text(encoding="utf-8"))
+        return (r0, g0, b0), (r1, g1, b1)
     samples: list[np.ndarray] = []
-    for src in sources:
-        built = proxy_pass.build_proxy(media.probe(src))
+    for proxy in built:
         picks = sorted(
-            {round(i * (built.frames - 1) / (PALETTE_FRAMES - 1)) for i in range(PALETTE_FRAMES)}
+            {round(i * (proxy.frames - 1) / (PALETTE_FRAMES - 1)) for i in range(PALETTE_FRAMES)}
         )
-        tiles = sheet.proxy_tiles(built, picks, 160)
+        tiles = sheet.proxy_tiles(proxy, picks, 160)
         samples.append(tiles[..., ::-1].reshape(-1, 3).astype(np.float64) / 255)  # BGR -> RGB
-    rgb = np.concatenate(samples)
+    found = _palette_of(np.concatenate(samples))
+    with cache.atomic_output(memo) as tmp:
+        tmp.write_text(json.dumps(found), encoding="utf-8")
+    return found
+
+
+def _palette_of(rgb: np.ndarray) -> tuple[Rgb, Rgb]:
     luma = rgb @ np.array([0.2126, 0.7152, 0.0722])
     usable = (luma > 0.03) & (luma < 0.97)
     rgb, luma = rgb[usable], luma[usable]
@@ -774,15 +763,48 @@ def _voice(
     return director.Voice(clip.name, start, length), inside, ""
 
 
+def _faces_under_title(
+    root: Path, made: director.Plan, footage: list[director.Footage]
+) -> list[faces_pass.Face]:
+    """Faces in the frames the title sits over: one `faces` call per clip."""
+    wanted: dict[str, set[int]] = {}
+    for clip, at_s in director.title_looks(made):
+        shot = next(f for f in footage if f.name == clip)
+        wanted.setdefault(clip, set()).add(min(round(at_s * float(shot.fps)), shot.frames - 1))
+    return [
+        face
+        for clip, frames in wanted.items()
+        for seen in faces(str(root / clip), ",".join(map(str, sorted(frames)))).frames
+        for face in seen.faces
+    ]
+
+
+def _draft_flows(
+    root: Path, edit_dir: Path, made: director.Plan, footage: list[director.Footage]
+) -> dict[str, tuple[str, list[tuple[int, int, int]]]]:
+    """One flow video per clip over the source frames the draft plays below 0.5x, copied
+    into the edit's flow/ folder: clip -> (path relative to the edit, ranges)."""
+    spans = director.slow_spans(made, {f.name: f.fps for f in footage})
+    flows: dict[str, tuple[str, list[tuple[int, int, int]]]] = {}
+    for clip in dict.fromkeys(name for name, _, _ in spans):
+        cuts_of = [shot.start for shot in analyze(str(root / clip)).shots[1:]]
+        ranges = [(a, b) for name, a, b in spans if name == clip]
+        made_flow = flow_pass.flow_ranges(root / clip, ranges, cuts_of, fast=True)
+        stem = Path(clip).with_suffix("").as_posix().replace("/", "__")
+        flow_out = edit_dir / "flow" / f"{stem}.flow.mp4"
+        flow_out.parent.mkdir(exist_ok=True)
+        _copied(made_flow.path, str(flow_out))
+        flows[clip] = (flow_out.relative_to(edit_dir).as_posix(), made_flow.ranges)
+    return flows
+
+
 def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> Draft:
-    """Clips in, first-draft edit out. Ingests the folder (cached), cuts the footage to the
-    music: cuts on beats, every drop a cut, a calm build, fast runs, a breath before later
-    drops, calm footage for calm sections and motion for runs, a real impact on each drop,
-    monochrome until the big drop where colour floods in and the title lands. Writes
-    timeline.json (the edit's data: cuts, speed stops, whips, drops, title, look values) and
-    edit.html (plain SDK code that reads it) to `out` (default: a sibling folder named
-    <folder>-draft). Then `review` it, change data with `patch`, compare with `variants`.
-    seconds: cap the length (0 = the whole music). title: default from the folder name.
+    """First edit from a folder of clips in one call: ingests (cached), cuts to the
+    music's beats and drops, ramps, whips, flow slow motion, a voice moment if someone talks
+    (GPU whisper), the footage's own palette, a title off faces. Writes timeline.json (the
+    data you `patch`) and edit.html (plain SDK code) to `out` (default <folder>-draft).
+    Cost: the ingest, then ~4-8 s cold, ~0.3 s cached. `cut_list` "#i" is /cuts/i. Next:
+    `review`. seconds: cap the length (0 = all the music); title: default the folder name.
     """
     started = time.perf_counter()
     root = Path(folder).resolve()
@@ -801,49 +823,35 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     if page.exists():
         raise KinetixError(f"{page} already exists", fix="pass out= a new folder, or delete it")
     footage = [_footage(c) for c in videos]
-    voice, voice_phrases, voice_note = _voice(root, videos, music.name)
+    edit_dir = page.parent
+    edit_dir.mkdir(parents=True, exist_ok=True)
+    # The passes overlap where they are independent (A9: 9.1 s -> see ADR-056): the palette
+    # (ffmpeg decodes) with whisper (GPU), then the flow (DIS on 8 CPU threads) with the
+    # faces under the title (one ffmpeg + YuNet call per clip). The plan needs the voice;
+    # flow and faces need the plan.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kinetix-draft") as pool:
+        toning = pool.submit(palette, [root / c.name for c in videos])
+        voice, voice_phrases, voice_note = _voice(root, videos, music.name)
+        made = director.plan(footage, music, seconds, voice)
+        flowing = pool.submit(_draft_flows, root, edit_dir, made, footage)
+        band = director.title_band(_faces_under_title(root, made, footage))
+        flows = flowing.result()
+        shadow, highlight = toning.result()
     if voice_note:
         notes.append(voice_note)
-    made = director.plan(footage, music, seconds, voice)
-    edit_dir = page.parent
+    if band != "low":
+        notes.append("title in the upper third: faces fill the lower third under it")
 
     def rel(name: str) -> str:
         return Path(os.path.relpath(root / name, edit_dir)).as_posix()
 
     named = root.name if root.name.lower() not in GENERIC_FOLDER_NAMES else root.parent.name
     clips = {f.name: (rel(f.name), f.fps) for f in footage}
-    under_title: list[faces_pass.Face] = []
-    fps_of = {f.name: f.fps for f in footage}
-    for clip, at_s in director.title_looks(made):
-        frame = min(
-            round(at_s * float(fps_of[clip])), next(f.frames for f in footage if f.name == clip) - 1
-        )
-        under_title += faces(str(root / clip), str(frame)).frames[0].faces
-    band = director.title_band(under_title)
-    if band != "low":
-        notes.append("title in the upper third: faces fill the lower third under it")
-    spans = director.slow_spans(made, fps_of)
-    edit_dir.mkdir(parents=True, exist_ok=True)
-
-    flows: dict[str, tuple[str, list[tuple[int, int, int]]]] = {}
-    for clip in dict.fromkeys(name for name, _, _ in spans):  # one flow video per clip
-        cuts_of = [shot.start for shot in analyze(str(root / clip)).shots[1:]]
-        ranges = [(a, b) for name, a, b in spans if name == clip]
-        made_flow = flow_pass.flow_ranges(root / clip, ranges, cuts_of, fast=True)
-        flow_out = (
-            edit_dir
-            / "flow"
-            / f"{Path(clip).with_suffix('').as_posix().replace('/', '__')}.flow.mp4"
-        )
-        flow_out.parent.mkdir(exist_ok=True)
-        _copied(made_flow.path, str(flow_out))
-        flows[clip] = (flow_out.relative_to(edit_dir).as_posix(), made_flow.ranges)
     captions_file = ""
     if made.voice is not None and voice is not None:
         captions_file = "captions.json"
         chosen = [asdict(p) for p in voice_phrases if p.start_s < voice.src_s + voice.length_s]
         (edit_dir / captions_file).write_bytes(json.dumps(chosen, separators=(",", ":")).encode())
-    shadow, highlight = palette([root / c.name for c in videos])
     tone = director.palette_look(shadow, highlight)
     data = director.timeline_json(
         made, clips, rel(music.name), title or named, band, flows, captions_file, tone
@@ -851,12 +859,15 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.
     (edit_dir / DATA_FILE).write_bytes(data.encode("utf-8"))
-    page.write_bytes(director.EDIT_HTML.encode("utf-8"))
+    page.write_bytes(director.DRAFT_HTML.read_text(encoding="utf-8").encode("utf-8"))
     listed = [
-        f"{c.at_s:7.2f}s {c.section:6s} {c.clip} @{c.src_s:.2f}s ({c.length_s:.2f}s)"
+        f"#{i} {c.at_s:.2f}s {c.section} {c.clip} @{c.src_s:.2f}s ({c.length_s:.2f}s)"
         + (" DROP" if c.on_drop else "")
-        for c in made.cuts[:60]
+        for i, c in enumerate(made.cuts[:DRAFT_LISTED])
     ]
+    if len(made.cuts) > DRAFT_LISTED:
+        notes.append(f"cut_list shows {DRAFT_LISTED} of {len(made.cuts)} cuts: the rest are "
+                     f"/cuts/{DRAFT_LISTED}.. in {DATA_FILE}")  # fmt: skip
     return Draft(
         path=str(page.resolve()),
         duration_s=made.duration_s,
@@ -885,7 +896,6 @@ class Lint:
     beats: int  # beats the rhythm rules used (0: skipped: no steady pulse, see notes)
     export: str  # the MP4 that was judged
     notes: list[str]
-    seconds: float
 
 
 TYPE_SAMPLES = 240  # type-contrast frames measured per lint, spread over the edit
@@ -956,22 +966,6 @@ def _type_samples(source: Path, plan: export_pass.Plan) -> list[dict[str, Any]]:
     return samples
 
 
-def lint_edit(edit: str) -> Lint:
-    """Judge an edit like a picky editor: exports it (cached: free when nothing changed),
-    analyses the MP4 the viewer will get, and flags cuts off the beat grid, drops that land
-    mid-shot, runs of equal shot lengths, frozen picture, default UI fonts, one easing for
-    every move, fade-only entrances, type below 3:1 contrast with the picture under it,
-    type over a face (YuNet on the picture under the type),
-    and flashing that fails WCAG 2.3.1 (a seizure risk: costs 30). Each finding has a time
-    and a fix. Use it on every draft: fix the worst rule, re-run (only changed segments
-    re-render). Score 0-100.
-    """
-    started = time.perf_counter()
-    source = project.locate(Path(edit))
-    judged = _judge(source)
-    return replace(judged.lint, seconds=round(time.perf_counter() - started, 3))
-
-
 @dataclass(frozen=True, slots=True)
 class _Judged:
     lint: Lint
@@ -984,7 +978,7 @@ class _Judged:
 
 def _judge(source: Path) -> _Judged:
     """Export (dirty segments only), analyse the export piecewise (only changed segments
-    are decoded) and run every taste rule. Shared by lint_edit and review."""
+    are decoded) and run every taste rule."""
     done = export_pass.render(source, source.parent / "out.mp4")
     plan = done.plan
     # Three independent jobs overlap: the MP4 splice (ffmpeg; nothing here reads the file:
@@ -1039,7 +1033,6 @@ def _judge(source: Path) -> _Judged:
         beats=len(beats),
         export=made.path,
         notes=notes,
-        seconds=0.0,
     )
     return _Judged(lint, seen, plan, samples, beats, drops)
 
@@ -1060,6 +1053,8 @@ class Review:
     map: str  # PNG: the whole edit on one axis: shots, beats, drops, energy, motion, type,
     # findings, changed segments; ticks mark the sheet's moments
     changed_s: list[tuple[float, float]]  # [start, end) seconds re-rendered since last review
+    cuts: int  # cuts seen in the exported picture (whole edit)
+    beats: int  # beats the rhythm rules used (0 = skipped: no steady pulse, see notes)
     export: str  # the MP4 that was judged
     notes: list[str]
     seconds: float
@@ -1069,16 +1064,30 @@ def _review_key(source: Path) -> Path:
     return cache.entry("reviews", cache.key_of("review", str(source.resolve())), ".json")
 
 
+def _timeline_starts(source: Path, fps: float) -> list[tuple[int, int]]:
+    """(edit frame, index) of the timeline's cuts (`cuts[i].at` seconds), sorted by frame;
+    [] when the edit has no timeline.json with cuts (free-form code)."""
+    data = source.parent / DATA_FILE
+    if not data.is_file():
+        return []
+    doc, _ = timeline.read(data)
+    cuts = doc.get("cuts") if isinstance(doc, dict) else None
+    if not isinstance(cuts, list):
+        return []
+    return sorted(
+        (round(float(c["at"]) * fps), i)
+        for i, c in enumerate(cuts)
+        if isinstance(c, dict) and "at" in c
+    )
+
+
 def review(edit: str, start: int = 0, end: int = 0) -> Review:
-    """Judge an edit and look at it in ONE call: exports (only changed 1 s segments render),
-    lints it (see lint_edit), and returns two images to look at: `sheet` (up to 24 frames
-    that matter, in priority order: lint findings framed in red, drops D1.., cuts #1..,
-    type in/out, then even fill; each labelled frame, seconds and why) and `map` (the whole
-    edit on one time axis). `changed_s` lists what re-rendered since the previous review of
-    this edit, so you can check your last fix landed. start/end: edit frames to focus the
-    sheet and findings on (end 0 = to the end); score, counts and map cover the whole edit.
-    Warm cost after a small change: ~2-4 s on a 5-minute edit. Use this instead of
-    export + lint_edit + inspect_frames; read the sheet, fix the worst thing, review again.
+    """Judge and look in ONE call: exports (only changed 1 s segments render), lints
+    the MP4 (off-beat cuts, dead drops, unreadable type, type over faces, strobing; a fix
+    per finding) and returns `sheet` (up to 24 frames that matter, findings framed red) and
+    `map` (the whole edit on one axis): read both. "cut #i" and each moment's `cut` are
+    /cuts/i in timeline.json. `changed_s`: what re-rendered since the last review. start/
+    end: edit frames to focus on. Cost: first = a full export; after a patch ~2-6 s.
     """
     started = time.perf_counter()
     source = project.locate(Path(edit))
@@ -1092,14 +1101,20 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     every = [(round(f.time_s * fps), f.rule) for f in judged.lint.findings if f.time_s is not None]
     type_frames = [int(sample["frame"]) for sample in judged.samples]
     type_spans = review_pass.spans(type_frames, _type_step(frames, fps))
-    moments = review_pass.pick_moments(
-        frames=frames,
-        window=(lo, hi),
-        findings=every,
-        drops=judged.drops,
-        cuts=picture.cuts,
-        type_spans=type_spans,
-    )
+    starts = _timeline_starts(source, fps)
+    names = review_pass.cut_names(picture.cuts, starts)
+    moments = [
+        replace(m, cut=review_pass.cut_at(m.frame, starts))
+        for m in review_pass.pick_moments(
+            frames=frames,
+            window=(lo, hi),
+            findings=every,
+            drops=judged.drops,
+            cuts=picture.cuts,
+            cut_names=names,
+            type_spans=type_spans,
+        )
+    ]
     memo = _review_key(source)
     before: list[str] = []
     if memo.is_file():
@@ -1127,6 +1142,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         frames=frames,
         fps=fps,
         cuts=picture.cuts,
+        cut_names=names,
         beats=judged.beats,
         drops=judged.drops,
         energy=list(heard.energy) if heard else [],
@@ -1136,8 +1152,9 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         changed=changed,
         moments=moments,
     )
-    map_path = cache.entry("sheets", cache.key_of("map", picture_key, plan.audio, every,
-                                                  changed, chosen, type_spans), ".png")  # fmt: skip
+    drawn = (every, changed, chosen, type_spans, names)
+    map_key = cache.key_of("map", picture_key, plan.audio, *drawn)
+    map_path = cache.entry("sheets", map_key, ".png")
     if not map_path.is_file():
         ok, encoded = cv2.imencode(".png", image)
         if not ok:
@@ -1156,6 +1173,8 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         sheet=str(sheet_path),
         map=str(map_path),
         changed_s=[(round(a / fps, 2), round(b / fps, 2)) for a, b in changed[:20]],
+        cuts=judged.lint.cuts,
+        beats=judged.lint.beats,
         export=judged.lint.export,
         notes=notes,
         seconds=round(time.perf_counter() - started, 3),
@@ -1163,14 +1182,18 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
 
 
 def render_frames(edit: str, frames: str, columns: int = 6) -> FrameSheet:
-    """Look at many frames of an edit WITHOUT exporting: renders them straight from the
-    page (the same render path as export and the player) into one labelled grid image.
-    frames: '12,40-60:5,90' (edit frames, ranges inclusive, optional step, max 48). ~70 ms
-    a frame warm. Use it while writing; use `review` once the edit exports.
+    """Look at an edit's frames WITHOUT exporting, from the same render path as
+    export. frames: '12,40-60:5,90' (edit frames, max 48) -> one labelled grid; ONE frame
+    comes back alone at full output size. When: while writing code, before an export
+    exists; once it exports, `review` shows the frames that matter. ~70 ms a frame warm.
     """
     source = project.locate(Path(edit))
+    asked = sheet.parse_frames(frames, 1 << 30)  # the page checks the range
+    if len(asked) == 1:
+        png, info = export_pass.render_frame(source, asked[0])
+        return FrameSheet(str(png), asked, 1, int(info["width"]), int(info["height"]))
     path, chosen = export_pass.render_sheet(source, frames, columns)
-    return FrameSheet(path=str(path), frames=chosen, columns=columns)
+    return FrameSheet(str(path), chosen, columns, *sheet.png_size(path))
 
 
 # --- edit data: patch, undo, variants ---------------------------------------------------
@@ -1198,13 +1221,11 @@ def _data_file(edit: str, file: str) -> Path:
 
 
 def patch(edit: str, ops: str, file: str = DATA_FILE) -> Patched:
-    """Change an edit's DATA with small JSON Patch ops instead of rewriting files: ops is a
-    JSON list like [{"op": "replace", "path": "/cuts/3/speed/0/1", "value": 0.3}, {"op":
-    "add", "path": "/cuts/-", "value": {...}}, {"op": "remove", "path": "/drops/2"}]. Ops:
-    add, remove, replace (keeps the value's JSON type), test (fails if the value is not what
-    you read: safe with a person editing in the Studio). All ops apply or none. Paths are
-    JSON pointers into `file` (default timeline.json, which drafts write). Every patch is
-    logged in the edit's .kinetix/ folder: `undo` walks back. ~ms; then `review`.
+    """Change an edit's data instead of rewriting files: ops is a JSON Patch list,
+    e.g. [{"op": "replace", "path": "/cuts/3/src", "value": 2.5}, {"op": "remove", "path":
+    "/drops/2"}]; add/remove/replace (keeps the JSON type)/test (fails if the value is not
+    what you read). All ops apply or none. Paths point into `file` (default timeline.json).
+    Logged: `undo` walks back. ~10 ms; then `review` (only what changed re-renders).
     """
     started = time.perf_counter()
     target = _data_file(edit, file)
@@ -1229,9 +1250,9 @@ class Undone:
 
 
 def undo(edit: str, file: str = DATA_FILE, redo: bool = False) -> Undone:
-    """Undo the latest patch to an edit's data file (default timeline.json); again to go
-    further back. redo=True reverses the latest undo. History lives in the edit's .kinetix/
-    folder (content-addressed snapshots), shared by agents and the Studio.
+    """Undo the latest patch to an edit's data file (default timeline.json); call again
+    to go further back; redo=True reverses the latest undo. History is shared with the
+    Studio. ~ms; then `review`.
     """
     target = _data_file(edit, file)
     moved = timeline.step_back(target, redo=redo)
@@ -1263,11 +1284,11 @@ def _variant_page(source: Path, file: str, data_path: str) -> str:
 
 
 def variants(edit: str, path: str, values: str, frames: str, file: str = DATA_FILE) -> Variants:
-    """Decide once instead of iterating: render 2-4 values of ONE data path side by side.
-    path: a JSON pointer into `file` (e.g. "/look/grain" or "/cuts/4/speed/0/1"); values: a
-    JSON list (e.g. "[0.02, 0.06, 0.12]"); frames: edit frames like '120,300-360:30'
-    (values x frames <= 48). Nothing is written to the edit: pick a row, then `patch` it.
-    ~0.3 s per value + ~70 ms per tile, warm.
+    """Decide in one look instead of patching and reviewing in turn: renders 2-4
+    values of ONE data path side by side. path: a JSON pointer ("/look/grain",
+    "/cuts/4/src"); values: a JSON list ("[0.02, 0.06]"); frames: edit frames ('120,300')
+    (values x frames <= 48). Writes nothing: `patch` the row you pick. ~0.3 s a value +
+    ~70 ms a tile, warm.
     """
     started = time.perf_counter()
     source = project.locate(Path(edit))
@@ -1342,17 +1363,12 @@ class Captions:
 def captions(
     src: str, out: str = "", start: int = 0, end: int = 0, max_chars: int = 32
 ) -> Captions:
-    """What is said in a clip as caption phrases: words grouped where speech pauses or a
-    sentence ends, long runs split into balanced lines of <= max_chars that break at
-    punctuation and never end on a weak word ("and", "the"), each word with its time.
-    Emphasis is yours to choose from the text: style words by meaning in CSS.
-    Times are SECONDS of the clip (add your edit's offset); `until_s` keeps a phrase up for
-    reading time without overlapping the next. Every phrase goes to a JSON file (`out`, e.g.
-    "my-edit/captions.json", else the cache); the response previews the first few, so a
-    20-minute talk costs the same context as a 20-second one. start/end window in clip
-    frames (0 = to the end). First call transcribes (whisper, ~1x real time on CPU), then
-    cached. In the edit: const lines = k.data('captions.json'); per frame
-    K.captionInto(el, K.caption(seconds, lines.value)) and style the words with CSS.
+    """What a clip says, as readable caption phrases (balanced lines <= max_chars,
+    no line ending on "and"/"the"), each word timed in clip SECONDS. All phrases go to a
+    JSON file (`out`, e.g. "my-edit/captions.json"); the reply previews a few. start/end:
+    clip frames. Cost: whisper, ~1 min of speech/s on the GPU (~1x real time on CPU), then
+    cached. In the edit: `const lines = k.data('captions.json')`; per frame
+    `K.captionInto(el, K.caption(seconds, lines.value))`; style words by meaning in CSS.
     """
     started = time.perf_counter()
     seen = analyze(src, words=True)
@@ -1399,10 +1415,10 @@ class Faces:
 
 
 def faces(src: str, frames: str) -> Faces:
-    """Where faces are in chosen frames of any video (a clip or an exported edit): boxes in
-    0..1 of the frame (x, y = top-left), largest first, with a confidence. frames uses the
-    inspect_frames spec ('0-300:30,450'), at most 60. Use it to keep titles and captions off
-    faces and to frame punch-ins on them. Cached per frame; ~30 ms a frame on the CPU.
+    """Where faces are in chosen frames of any video: boxes in 0..1 (x, y = top-left),
+    largest first, with a confidence. frames: '0-300:30,450' (max 60). When: keeping titles
+    and captions off faces (review flags type over a face), framing a punch-in on one.
+    ~30 ms a frame (CPU), cached.
     """
     started = time.perf_counter()
     info, video, proxy = _look_source(src, 720)
@@ -1422,7 +1438,7 @@ def faces(src: str, frames: str) -> Faces:
         if memo.is_file():
             boxes = [faces_pass.Face(**f) for f in json.loads(memo.read_text(encoding="utf-8"))]
         else:
-            shot = inspect_frame(src, frame)
+            shot = _frame_png(src, frame)
             image = cv2.imread(shot.path)
             if image is None:
                 raise KinetixError(f"cannot read frame {frame} of {Path(src).name}")

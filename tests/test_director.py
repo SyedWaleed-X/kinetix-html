@@ -140,9 +140,18 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     assert abs(result.frames - made.duration_s * 60) <= 1
     # The linter judges the exported picture and sound, not the plan: a draft cut on the beat
     # grid must read as on the beat after rendering (whips and punches included).
-    judged = api.lint_edit(str(Path(made.path).parent))
+    judged = api.review(str(Path(made.path).parent))
     assert judged.beats >= taste.MIN_BEATS and judged.cuts >= made.cuts - 2, judged
     assert judged.score == 100, judged
+    # The drop punch's strength shows only around drops: patching it re-renders those
+    # segments, not the whole edit (it used to be in every frame's draw commands, A9).
+    folder_of = str(Path(made.path).parent)
+    hit = data["cuts"][1]["at"]
+    api.patch(folder_of, json.dumps([{"op": "add", "path": "/drops/-", "value": hit}]))
+    api.export(folder_of, bitrate_mbps=2.0)
+    api.patch(folder_of, json.dumps([{"op": "replace", "path": "/look/punch", "value": 0.05}]))
+    again = api.export(folder_of, bitrate_mbps=2.0)
+    assert 0 < again.segments_rendered <= 2 < again.segments, (hit, again)
     with pytest.raises(KinetixError, match="already exists"):
         api.draft(str(folder))
 
@@ -302,3 +311,4 @@ def test_palette_reads_the_shadow_and_highlight_hues_of_real_frames(tmp_path: Pa
     shadow, highlight = api.palette([clip])
     assert shadow[2] > 0.3 > shadow[0], shadow
     assert highlight[0] > 0.1 > highlight[2], highlight
+    assert api.palette([clip]) == (shadow, highlight), "cached: the same tones, no decode"

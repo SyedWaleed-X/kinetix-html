@@ -67,7 +67,7 @@ def main() -> None:
             page = PAGE.format(frames=FRAMES, clip=json.dumps(str(clip)), body=body)
             (folder / "edit.html").write_text(page, encoding="utf-8")
             result = api.export(str(folder), bitrate_mbps=12.0)
-            shot = api.render_frame(str(folder), 100)
+            shot = api.render_frames(str(folder), "100")
             report[name] = {"render_fps": result.render_fps, "frame": shot.path}
             print(name, result.render_fps, file=sys.stderr, flush=True)
     print(json.dumps(report, indent=2))

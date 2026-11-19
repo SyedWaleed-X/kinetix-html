@@ -9,9 +9,10 @@ import numpy as np
 import pytest
 
 from conftest import CLIP_FRAMES, in_page
-from kinetix import api, export, eyes, project
+from kinetix import api, export, eyes, media, project
 from kinetix.errors import KinetixError
 from kinetix.proc import run, which
+from kinetix.proxy import build_proxy
 
 pytestmark = pytest.mark.slow  # every test here drives a real headless browser
 
@@ -142,7 +143,7 @@ def test_video_layer_is_frame_exact_and_audio_is_muxed(clip: Path, tmp_path: Pat
     result = api.export(str(edit), bitrate_mbps=4.0)
     assert result.frames == frames and result.audio_tracks == 1
 
-    truth = brightness(Path(api.preview_proxy(str(clip)).path))
+    truth = brightness(Path(build_proxy(media.probe(clip)).path))
     exported = brightness(Path(result.path))
     # Edit frame f must show source frame f // 2, including across the clip's hard cuts.
     worst = max(abs(exported[f] - truth[f // 2]) for f in range(frames))
@@ -158,11 +159,11 @@ def test_video_layer_is_frame_exact_and_audio_is_muxed(clip: Path, tmp_path: Pat
 @pytest.mark.usefixtures("cold")
 def test_render_frame_lets_an_agent_look(tmp_path: Path) -> None:
     edit = make_edit(tmp_path / "e", basic())
-    shot = api.render_frame(str(edit), SWITCH)
+    shot = api.render_frames(str(edit), str(SWITCH))
     assert (shot.width, shot.height) == (320, 180) and Path(shot.path).stat().st_size > 100
     assert float(next(iter(eyes.gray_frames(Path(shot.path)))).mean()) > 200
     with pytest.raises(KinetixError, match="outside"):
-        api.render_frame(str(edit), FRAMES)
+        api.render_frames(str(edit), str(FRAMES))
 
 
 @pytest.mark.parametrize(
@@ -235,4 +236,4 @@ def test_an_odd_size_names_the_even_sizes_to_use(tmp_path: Path) -> None:
     page = (folder / "edit.html").read_text(encoding="utf-8")
     (folder / "edit.html").write_text(page.replace("size: [320, 180]", "size: [321, 181]"), "utf-8")
     with pytest.raises(KinetixError, match=r"use size: \[320,180\] or \[322,182\]"):
-        api.render_frame(str(folder), 0)
+        api.render_frames(str(folder), "0")

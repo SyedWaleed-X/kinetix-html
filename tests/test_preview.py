@@ -173,7 +173,7 @@ def test_colours_survive_the_round_trip(clip: Path, tmp_path: Path) -> None:
     # Edit frame 7 at 0.4x from frame 0 is source frame ~2.8; the bars do not move, so any
     # frame works. Sample plain bars near the bottom: the gradient band moves, the box and
     # the checkers sit higher.
-    shot = cv2.imread(api.render_frame(str(edit), 7).path)
+    shot = cv2.imread(api.render_frames(str(edit), "7").path)
     source = cv2.imread(str(reference))
     assert shot is not None and source is not None
     for x in (50, 160, 270, 600):

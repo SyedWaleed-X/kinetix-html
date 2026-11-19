@@ -48,7 +48,7 @@ agent experience (AX), without breaking anything.
    byte-level segment checks, position-per-frame. Tolerances come from measured noise.
 6. **Dogfood through MCP and the CLI** exactly as an agent would, on long footage too.
    Measure response size and wall time; a confusing error or a 50K-character reply is a bug.
-7. **Look at frames** (`inspect-frames`, `render-frame`) and judge taste like an editor.
+7. **Look at frames** (`inspect-frames`, `render-frames`) and judge taste like an editor.
 8. Gate green -> docs/ADR -> `HANDOFF.md` -> commit with the attribution trailer.
 
 all can always be better, faster.
@@ -84,25 +84,29 @@ all can always be better, faster.
 | Proxies per 20-min 1080p clip (720p + 1080p) | < 2 GB | 1.86 GB |
 | Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |
 | `review` after one change, 5-min edit, warm (`bench/bench_review.py`) | < 3 s | 2.30 s |
-| `review` / `lint_edit` unchanged, 5-min edit | < 0.5 s | 0.27 / 0.23 s |
+| `review` unchanged, 5-min edit | < 0.5 s | 0.27 s |
 | Rotoscope / depth / flow pass at 720p | >= 8 / >= 20 / >= 15 fps | 10 / 22 / 19 fps |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Draft, warm (10 s montage / 5-min one clip) | < 2 s / < 5 s | 1.3 / 3.2 s |
-| Draft, cold (flow + whisper + palette passes; 10 s / 5-min) | < 10 s / < 60 s | 6.7 / 40 s |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 128 s wall (220 tests) |
+| Draft, warm (10 s montage / 60 s six clips) | < 1 s | 0.15 / 0.33 s |
+| Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
+| Agent session, 60 s edit: draft -> review -> 3 patches -> export, tool time (A9) | < 90 s | 64.9 s |
+| Tool list + instructions an agent loads (18 tools) | < 15K chars | 12.7K |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 127 s gate wall (222 tests) |
 
 ## One capability, three doors (humans and agents are both first-class)
-- Every capability (`probe`, `preview_proxy`, `analyze`, `ingest`, `inspect_frame(s)`,
-  `rotoscope`, `depth`, `flow`, `draft`, `match_cuts`, `new_edit`, `render_frame(s)`, `export`, `lint_edit`, `review`, `patch`, `undo`, `variants`,
-  `captions`, `faces`) is ONE
+- Every capability (`probe`, `analyze`, `ingest`, `inspect_frames`, `rotoscope`, `depth`,
+  `flow`, `draft`, `match_cuts`, `new_edit`, `render_frames`, `export`, `review`, `patch`,
+  `undo`, `variants`, `captions`, `faces`: 18, ADR-056) is ONE
   pure typed function in `kinetix.api`, registered once in `kinetix.capabilities`, which
   generates the CLI command (`--json` = stable output) and the MCP tool. Never hand-write a
   CLI-only or MCP-only feature.
 - Primitives in, frozen dataclass out, no printing, idempotent via the cache. Errors are
   `KinetixError(message, fix=...)`; the fix is a command or an exact line, never prose.
-- **AX rules**: the docstring IS the agent's documentation (say units, ranges, cost, how to
-  use the result in an edit). Responses stay small however long the footage. Commands we
-  hand back must paste-run (quote paths). Keep `mcp_server.INSTRUCTIONS` describing the real
+- **AX rules**: the docstring IS the agent's documentation: when to use it, what it costs,
+  how to use the result, in ~6 lines (units and ranges included). A new tool must earn its
+  place in every agent's context: merge it into an existing one when it can (ADR-056).
+  Responses stay small however long the footage. Commands we hand back must paste-run
+  (quote paths). Keep `mcp_server.INSTRUCTIONS` describing the real
   workflow. A likely mistake gets a specific fix (e.g. "gsap is not defined" -> the script tag).
 
 ## Code: no slop (concrete bans)
@@ -153,8 +157,8 @@ all can always be better, faster.
   find it (`-vv`, `--durations`), don't wait it out.
 
 ## Taste and creative license
-- `SKILL.md` holds the craft rules and bans; they are requirements. `lint-edit` enforces
-  the measurable ones on the exported MP4 (ADR-031): run it on every edit you make, and
+- `SKILL.md` holds the craft rules and bans; they are requirements. The lint enforces
+  the measurable ones on the exported MP4 (ADR-031, run by `review`): run it on every edit, and
   when it flags something a viewer would not, fix the rule with a measurement, not the
   edit. Look at frames before calling anything done.
 - Be ambitious where it is a real visual win: type behind the subject, rack focus, optical-

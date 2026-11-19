@@ -30,8 +30,11 @@ and rewriting files. Today:
    of the moments that matter (findings framed red, drops, cuts, type in/out) and a map of
    the whole edit; `changed_s` proves your last fix re-rendered where you meant. Read both
    images every time. ~2 s warm on a 5-minute edit; `start`/`end` (frames) to zoom in.
-4. While writing, before an export: `render_frames` (many frames in one grid, ~70 ms each)
-   beats `render_frame` (a page load per frame). `inspect_frames` still reads any video.
+   Cuts are numbered by the data: review's "cut #40", each moment's `cut: 40` and the
+   draft's `cut_list` "#40" all mean `/cuts/40` (cuts the export shows that the timeline
+   does not have, e.g. inside a clip's own footage, are unnumbered).
+4. While writing, before an export: `render_frames` (many frames in one grid, ~70 ms each;
+   ONE frame comes back alone at full size). `inspect_frames` reads any video the same way.
 5. Batch your fixes per review: one review per idea, not per line.
 Your own edits can use the same loop: keep tweakable values in a JSON file and load it
 with `<script src="/__kinetix/json?src=timeline.json&as=TIMELINE"></script>` (the data
@@ -43,19 +46,17 @@ exists before `K.edit`, so it can size the edit).
 | **See all footage at once** | `kinetix ingest <folder>` | `ingest` |
 | **First draft from the clips** | `kinetix draft <folder> [--title T] [--seconds S]` | `draft` |
 | Inspect / analyze one clip | `kinetix probe <clip>`, `kinetix analyze <clip> [--words]` | `probe`, `analyze` |
-| Look at frames (grid, any video) | `kinetix inspect-frames <clip> "40-60:4,90"` | `inspect_frames` |
+| Look at frames (grid, any video; one frame = full size) | `kinetix inspect-frames <clip> "40-60:4,90"` | `inspect_frames` |
 | Start an edit | `kinetix new-edit <folder>` | `new_edit` |
 | Cut a subject out (alpha matte) | `kinetix rotoscope <clip> "x,y;x,y" --start a --end b --out m.mp4` | `rotoscope` |
 | Depth video (white = near) | `kinetix depth <clip> --start a --end b --out d.mp4` | `depth` |
 | Flow for slow motion (warp, not blend) | `kinetix flow <clip> --start a --end b --out f.mp4` | `flow` |
 | Match cuts (a move carried across a cut) | `kinetix match-cuts <folder> [--top 12]` | `match_cuts` |
-| Look at YOUR frame | `kinetix render-frame <folder> <frame>` | `render_frame` |
-| Look at YOUR frames (no export) | `kinetix render-frames <folder> "0-300:30"` | `render_frames` |
-| **Judge + look in one call** | `kinetix review <folder> [--start a --end b]` | `review` |
+| Look at YOUR frames (no export; one frame = full size) | `kinetix render-frames <folder> "0-300:30"` | `render_frames` |
+| **Judge + look in one call** (score, fixes, sheet, map) | `kinetix review <folder> [--start a --end b]` | `review` |
 | Change edit data (JSON Patch) / undo | `kinetix patch <folder> '<ops>'`, `kinetix undo <folder>` | `patch`, `undo` |
 | Compare 2-4 values side by side | `kinetix variants <folder> /look/grain "[0,0.05]" "120,300"` | `variants` |
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
-| **Judge it like an editor** (score + fixes) | `kinetix lint-edit <folder>` | `lint_edit` |
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
@@ -80,7 +81,7 @@ exists before `K.edit`, so it can size the edit).
    title, the footage choices, the look. A draft is a floor.
 2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
    Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
-3. Write `edit.html`. `render-frame` the frames that matter; for motion and timing,
+3. Write `edit.html`. `render-frames` the frames that matter; for motion and timing,
    `export` then `inspect-frames out.mp4 "<hit-6>-<hit+20>:2"` and **look**.
 4. Re-export after every change: only the 1-second segments whose draw commands changed
    re-render. Through MCP (or `kinetix watch`) the browser stays warm: a one-change re-export
@@ -88,7 +89,7 @@ exists before `K.edit`, so it can size the edit).
    Long footage is fine: 20 minutes ingests in ~75 s and a full 1080p30 export of it
    renders at ~150 fps (~4.5 min). Look at any export with `inspect-frames` right away:
    a video without a proxy is read by seeking, not proxied first.
-5. `lint-edit` before calling it done (0.3 s warm). It judges the MP4 the viewer gets, so it
+5. `review` before calling it done (0.3 s when unchanged). Its lint judges the MP4 the viewer gets, so it
    holds however you wrote the edit: cuts off the beat grid (beats, half-beats and drops
    count), drops where nothing happens (no cut and no visual hit: punch, flash, slam), 4+
    equal shot lengths, 1.5 s+ of frozen picture, default UI fonts, one easing for every
@@ -341,7 +342,7 @@ Colour, type, layout
     until the big drop, whip cuts, lower-third title, comedic punch-in.
 
 ## 5. Self-check before showing an edit
-- `render-frame` every hit and every title landing; look at each image.
+- `render-frames` every hit and every title landing; look at each image.
 - Type never sits over a face; check the frames where it is on screen.
 - Mute it: does the rhythm still read? Solo the audio: do cuts land on what you hear?
 - Pause on 5 random frames: is each one a composed image?

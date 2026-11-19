@@ -108,7 +108,7 @@ def test_raf_code_is_exact_in_any_render_order(tmp_path: Path) -> None:
     steps = np.diff(exported[:20])
     assert np.all(np.abs(steps - 4) < 2), f"one rAF tick per frame: {steps}"
     # A single frame rendered on a fresh page replays the ticks before it.
-    alone = api.render_frame(str(folder), 40)
+    alone = api.render_frames(str(folder), "40")
     shown = next(iter(eyes.gray_frames(Path(alone.path)))).astype(np.float64).mean()
     assert abs(shown - exported[40]) < 3
 

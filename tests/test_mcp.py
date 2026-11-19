@@ -11,7 +11,7 @@ import pytest
 from mcp import Client
 
 from kinetix import mcp_server
-from kinetix.capabilities import CAPABILITIES, call
+from kinetix.capabilities import CAPABILITIES, call, native_path
 
 
 def test_tools_are_exactly_the_registry() -> None:
@@ -72,3 +72,13 @@ def test_streamable_http_transport_serves_the_same_tools() -> None:
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="MSYS paths only exist on Windows")
+def test_a_git_bash_path_reaches_the_capability_as_the_windows_path(clip: Path) -> None:
+    resolved = clip.resolve()
+    msys = f"/{resolved.drive[0].lower()}{resolved.as_posix()[2:]}"  # /c/Users/.../clip.mp4
+    assert native_path(msys) == resolved.as_posix()
+    assert call(CAPABILITIES[0], src=msys) == call(CAPABILITIES[0], src=str(clip))
+    assert native_path("/zz/not-a-drive") == "/zz/not-a-drive", "only drives that exist"
+    assert native_path("relative/clip.mp4") == "relative/clip.mp4"

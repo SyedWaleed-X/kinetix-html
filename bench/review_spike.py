@@ -66,17 +66,17 @@ def main() -> None:
     value = 200 + int(time.time()) % 19
     with session.activated() as warm:
         timed("export (seed / warm-up)", api.export, str(edit))
-        timed("lint (seed)", api.lint_edit, str(edit))
-        timed("lint unchanged", api.lint_edit, str(edit))
+        timed("review (seed)", api.review, str(edit))
+        timed("review unchanged", api.review, str(edit))
         edit.write_text(PATTERN.sub(f"[{value}, 1], [240, 0]", text, count=1), "utf-8")
         try:
             made = timed("export after one change", api.export, str(edit))
             print(f"  segments rendered {made.segments_rendered}/{made.segments}")
             timed("analyze(export)", api.analyze, made.path)
             # (type samples were timed here: 2.44 s; now cached per segment, see bench_review.py)
-            timed("lint after change (all cached)", api.lint_edit, str(edit))
+            timed("review after change", api.review, str(edit))
             for _ in range(2):
-                each = lambda: [api.render_frame(str(edit), f) for f in FRAMES]  # noqa: E731
+                each = lambda: [api.render_frames(str(edit), str(f)) for f in FRAMES]  # noqa: E731
                 timed(f"savePng x{len(FRAMES)}", each)
                 jpegs = timed(f"one page call x{len(FRAMES)}", warm.run, grab, edit)
             print(f"  jpeg bytes {sum(map(len, jpegs)) // 1024} KB")

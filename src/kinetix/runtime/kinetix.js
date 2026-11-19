@@ -88,7 +88,7 @@
     seed = (Math.imul(f + 1, 0x9e3779b1) ^ 0x2545f491) | 0;
   }
   // True when the edit runs rAF-driven code. Planning never runs rAF ticks and every
-  // export / render_frame opens a freshly loaded page, so renders only ever move forward
+  // export / render_frames opens a freshly loaded page, so renders only ever move forward
   // from a clean state. Going backwards cannot un-run code: the live player reloads and
   // replays from frame 0, and the host API refuses (tests/test_preview.py measured the
   // player showing other frames than the export when it did neither).
@@ -1120,7 +1120,7 @@
         if (target < pumped && stateful()) {
           throw new Error(`frame ${target} is behind frame ${pumped}, and this edit runs requestAnimationFrame code `
             + 'that carries state, which cannot run backwards: render it from a freshly loaded page (export and '
-            + 'render_frame do), or keep its state a function of the frame');
+            + 'render_frames do), or keep its state a function of the frame');
         }
         await renderFrame(target);
         currentFrame = target;
@@ -1178,7 +1178,7 @@ R${fingerprint}.${f}`;
         const bounded = (promise, what) => new Promise((resolve, reject) => {
           const timer = real.timeout(() => reject(new Error(`${what} stalled for ${STALL_MS / 1000} s `
             + '(a video decode or the GPU stopped answering): render that frame alone with '
-            + 'kinetix render-frame to see its error')), STALL_MS);
+            + 'kinetix render-frames <edit> <frame> to see its error')), STALL_MS);
           promise.then((value) => { real.clear(timer); resolve(value); },
             (error) => { real.clear(timer); reject(error); });
         });
@@ -1324,7 +1324,7 @@ R${fingerprint}.${f}`;
       },
       // Many frames from one loaded page, scaled to `width`, as base64 JPEGs in the order
       // given (ascending: rAF state only runs forward). One page load for the batch: a page
-      // load per frame (savePng via render_frame) measured 550 ms a frame, this ~70 ms.
+      // load per frame (savePng, one page per frame) measured 550 ms a frame, this ~70 ms.
       async snapshots(frames, width) {
         const w = Math.max(16, Math.round(width)), h = Math.max(16, Math.round((w * HEIGHT) / WIDTH / 2) * 2);
         const small = new OffscreenCanvas(w, h);

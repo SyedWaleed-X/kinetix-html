@@ -24,7 +24,7 @@ def main(clips: list[str]) -> None:
         info = api.probe(src)
         n = info.video.frames if info.video else 0
         for frame in (round(n * f) for f in (0.1, 0.35, 0.6, 0.85)):
-            image = cv2.imread(api.inspect_frame(src, frame).path)
+            image = cv2.imread(api.inspect_frames(src, str(frame)).path)
             if image is None:
                 raise SystemExit(f"cannot read frame {frame} of {src}")
             h, w = image.shape[:2]

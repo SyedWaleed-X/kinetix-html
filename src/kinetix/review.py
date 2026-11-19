@@ -8,7 +8,7 @@ which 1 s segments changed since the last review, and a map image of the whole e
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -25,6 +25,7 @@ class Moment:
     frame: int
     why: str  # "finding: off_beat_cut", "drop D2", "cut #7", "type in", "fill"
     flagged: bool  # a lint finding sits here: the tile gets a red frame
+    cut: int = -1  # the timeline.json cut this frame plays in (/cuts/<cut>); -1: no timeline
 
 
 def _thin(frames: list[int], keep: int) -> list[int]:
@@ -56,12 +57,14 @@ def pick_moments(
     findings: list[tuple[int, str]],
     drops: list[int],
     cuts: list[int],
+    cut_names: list[str],
     type_spans: list[tuple[int, int]],
     cap: int = MAX_MOMENTS,
 ) -> list[Moment]:
     """The frames worth looking at in [window), in priority order until ``cap``, then sorted
     by time. A frame already chosen for a stronger reason is not repeated; frames closer
-    than a few frames to a chosen one add nothing a viewer could see and are skipped."""
+    than a few frames to a chosen one add nothing a viewer could see and are skipped.
+    ``cut_names[i]`` labels ``cuts[i]`` ("#7", or "" for a cut nothing numbers)."""
     lo, hi = window
     near = max(2, (hi - lo) // 400)  # ~0.25 % of the window: adjacent frames look alike
     chosen: list[Moment] = []
@@ -88,9 +91,9 @@ def pick_moments(
     numbered = {d: i + 1 for i, d in enumerate(drops)}
     for d in _thin(inside(drops), max(0, cap - len(chosen)) // 2 or 1):
         add(d, f"drop D{numbered[d]}")
-    cut_number = {c: i + 1 for i, c in enumerate(cuts)}
+    name_of = dict(zip(cuts, cut_names, strict=True))
     for c in _thin(inside(cuts), max(0, cap - len(chosen)) * 2 // 3):
-        add(c, f"cut #{cut_number[c]}")
+        add(c, f"cut {name_of[c]}".rstrip())
     edges = [(a, "type in") for a, _ in type_spans] + [(b, "type out") for _, b in type_spans]
     for f, why in sorted(edges)[: max(0, cap - len(chosen))]:
         add(f, why)
@@ -155,6 +158,7 @@ def draw_map(
     frames: int,
     fps: float,
     cuts: list[int],
+    cut_names: list[str],
     beats: list[int],
     drops: list[int],
     energy: list[float],
@@ -165,9 +169,10 @@ def draw_map(
     moments: list[Moment],
 ) -> np.ndarray:
     """The whole edit on one time axis, ``MAP_WIDTH`` px wide (BGR image). Rows: shots
-    (numbered when wide enough), beats + drops (D1..), audio energy, picture motion, type
-    on screen, lint findings (red), segments changed since the last review; the sheet's
-    moments are marked with ticks on the axis so the two images cross-reference."""
+    (labelled with ``cut_names`` when wide enough), beats + drops (D1..), audio energy,
+    picture motion, type on screen, lint findings (red), segments changed since the last
+    review; the sheet's moments are marked with ticks on the axis so the two images
+    cross-reference."""
     w = MAP_WIDTH - _LABEL_W - _PAD
     height = sum(h for _, h in _ROWS) + _PAD * (len(_ROWS) + 1) + 26
     img = np.full((height, MAP_WIDTH, 3), _BG, np.uint8)
@@ -186,8 +191,8 @@ def draw_map(
     starts = [0, *cuts, frames]
     for i, (a, b) in enumerate(pairwise(starts)):
         cv2.rectangle(img, (x(a), y0), (max(x(a), x(b) - 1), y0 + h), _SHOT[i % 2], -1)
-        if x(b) - x(a) > 22 and i > 0:
-            _text(img, f"#{i}", x(a) + 3, y0 + h - 8, _INK)
+        if x(b) - x(a) > 22 and i > 0 and cut_names[i - 1]:
+            _text(img, cut_names[i - 1], x(a) + 3, y0 + h - 8, _INK)
     y0, h = tops["beats"]
     for b in beats:
         cv2.line(img, (x(b), y0 + 6), (x(b), y0 + h - 6), _BEAT, 1)
@@ -220,3 +225,25 @@ def draw_map(
     for m in moments:
         cv2.line(img, (x(m.frame), axis - 5), (x(m.frame), axis), _BAD if m.flagged else _INK, 2)
     return img
+
+
+def cut_names(cuts: list[int], starts: list[tuple[int, int]], near: int = 2) -> list[str]:
+    """Labels for the cuts seen in an export. With the edit's own cuts (timeline.json
+    `cuts[i].at` as (edit frame, i), sorted by frame), a seen cut within ``near`` frames of
+    one is "#i", the index an agent patches (/cuts/i); a seen cut that matches none (a cut
+    inside a shot's own footage) is unnumbered. Without them, cuts are numbered #1.. ."""
+    if not starts:
+        return [f"#{i + 1}" for i in range(len(cuts))]
+    frames = [f for f, _ in starts]
+    names: list[str] = []
+    for c in cuts:
+        i = bisect_left(frames, c - near)
+        names.append(f"#{starts[i][1]}" if i < len(frames) and frames[i] <= c + near else "")
+    return names
+
+
+def cut_at(frame: int, starts: list[tuple[int, int]]) -> int:
+    """The timeline index of the cut a frame plays in (``starts`` as in cut_names); -1 when
+    there are none or the frame is before the first."""
+    i = bisect_right([f for f, _ in starts], frame) - 1
+    return starts[i][1] if i >= 0 else -1

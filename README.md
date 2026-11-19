@@ -36,9 +36,9 @@ uv run kinetix analyze clip.mp4 --start 0 --end 900 --json   # exact beats/shots
 uv run kinetix inspect-frames clip.mp4 "40-60:4,90"          # look at frames as one grid
 uv run kinetix new-edit my-edit                    # scaffold edit.html
 uv run kinetix preview my-edit                     # live player with audio
-uv run kinetix render-frame my-edit 120            # one frame as PNG
+uv run kinetix render-frames my-edit 120           # one frame as PNG (a list: one grid)
 uv run kinetix export my-edit                      # GPU render to MP4; re-run after edits
-uv run kinetix lint-edit my-edit                   # score 0-100 + timed fixes, like a picky editor
+uv run kinetix review my-edit                      # score 0-100 + timed fixes + sheet + map
 uv run kinetix captions talk.mp4 --out my-edit/captions.json  # what is said, as caption phrases
 uv run kinetix watch my-edit                       # re-export on every save (warm browser)
 uv run kinetix rotoscope clip.mp4 "0.5,0.4" --start 0 --end 200   # alpha matte (roto tier)

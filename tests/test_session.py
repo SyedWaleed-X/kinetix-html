@@ -9,7 +9,7 @@ import pytest
 
 from conftest import CLIP_FRAMES
 from kinetix import api, cache, paths, session
-from kinetix.api import RenderedFrame
+from kinetix.api import FrameSheet
 from kinetix.export import Export
 from kinetix.proc import feed, which
 from kinetix.serve import serve
@@ -65,7 +65,7 @@ def test_feed_streams_bytes_into_a_child() -> None:
 def test_warm_session_serves_calls_from_any_thread(tmp_path: Path) -> None:
     edit = write(tmp_path / "e", late=0.8)
     exports: list[Export] = []
-    frames: list[RenderedFrame] = []
+    frames: list[FrameSheet] = []
     outer = session.ACTIVE
     with session.activated() as active:
         first = api.export(str(edit), bitrate_mbps=1.0)
@@ -75,7 +75,7 @@ def test_warm_session_serves_calls_from_any_thread(tmp_path: Path) -> None:
         def from_worker() -> None:
             write(tmp_path / "e", late=0.4)
             exports.append(api.export(str(edit), bitrate_mbps=1.0))
-            frames.append(api.render_frame(str(edit), 70))
+            frames.append(api.render_frames(str(edit), "70"))
 
         worker = threading.Thread(target=from_worker)
         worker.start()

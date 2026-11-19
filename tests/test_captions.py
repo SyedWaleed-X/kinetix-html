@@ -148,4 +148,4 @@ def test_edit_data_files_load_before_frame_zero(tmp_path: Path) -> None:
     missing.mkdir()
     (missing / "edit.html").write_text(page_html.replace("{src}", "nope.json"), "utf-8")
     with pytest.raises(KinetixError, match=r"k\.data\('nope\.json'\): 404"):
-        api.render_frame(str(missing), 0)
+        api.render_frames(str(missing), "0")

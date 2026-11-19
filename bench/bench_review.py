@@ -4,7 +4,7 @@ Run: `uv run python bench/bench_review.py bench/media/review5`
 (review5 = the 20-minute bench edit cut to 5 minutes: FRAMES = 9000.)
 
 Each trial rewrites a chapter-card keyframe to a fresh value (so its segments are never
-cached), then reviews. Also times `lint_edit` and an unchanged review. Restores the file.
+cached), then reviews. Also times an unchanged review. Restores the file.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def main() -> None:
         with session.activated():
             timed("review (seed)", api.review, str(edit))
             timed("review unchanged", api.review, str(edit))
-            timed("lint unchanged", api.lint_edit, str(edit))
+            timed("review unchanged (seed)", api.review, str(edit))
             times = []
             for _ in range(TRIALS):
                 value += 1

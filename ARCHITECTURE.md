@@ -26,7 +26,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, preview_proxy, analyze, ingest, inspect_frame(s), rotoscope, depth, flow, draft, match_cuts, new_edit, render_frame(s), export, lint_edit, review, patch, undo, variants, captions, faces |
+| `api` | **the capability functions** (the product surface): probe, analyze, ingest, inspect_frames, rotoscope, depth, flow, draft, match_cuts, new_edit, render_frames, export, review, patch, undo, variants, captions, faces (18; ADR-056) |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit |
@@ -40,7 +40,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `timeline` | edit data: RFC 6902 ops over JSON pointers (type-kept replaces), content-addressed history, undo/redo |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
 | `flow` | DIS optical flow per frame pair (fwd + bwd, half size, sqrt-companded 8 bit, four quadrants) into a gray MP4; the runtime's `tex()` warps fractional frames with it |
-| `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips; writes the draft edit.html |
+| `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips, as timeline.json; the engine page that renders it is `runtime/draft.html` |
 | `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |
 | `taste` | pure lint rules: rhythm over the export's cuts/beats/drops/motion (only when the audio has a pulse), code habits over edit.html, WCAG flash counting over per-frame luma, type-contrast stretches, capped score |
 | `faces` | YuNet (OpenCV DNN, CPU, ~30 ms at 720p) on chosen frames: normalised boxes; used by `faces`, lint and the director |
@@ -100,9 +100,9 @@ verify: ffprobe packet count == the edit's frame count  (both skipped when out.m
         file the last export wrote and nothing re-rendered)
 ```
 `export.render` (segments + mix) and `export.finish` (splice + verify) are separate so
-`lint_edit` and `review` read the segments while the MP4 is muxed.
+`review` reads the segments while the MP4 is muxed.
 
-## Review path (lint_edit, review)
+## Review path (review = export + lint + sheet + map)
 ```
 render dirty segments --+--> finish: splice + verify the MP4                 (ffmpeg, thread)
                         +--> exported.observe: decode only segments without cached stats,
@@ -126,7 +126,7 @@ Segments open AUD, SPS, PPS, IDR, so any cached segment can start a file (tested
   20-min 1080p30 source: 50 s at 720p (0.69 GB), 75 s at 1080p (1.17 GB).
 - `analyze`: eyes on the thumb (8000 fps) while ears run concurrently with the proxy build;
   results windowed and capped in responses, complete in `analysis/<key>.json`.
-- `inspect_frame(s)`: from a cached proxy when there is one, else by seeking a CFR file a
+- `inspect_frames` (one frame = that frame at full size): from a cached proxy when there is one, else by seeking a CFR file a
   quarter frame early (exact), else (VFR) build the proxy.
 
 ## Asset cache (`.kinetix-cache/`, gitignored; a present entry is trusted, writes are atomic)
@@ -161,7 +161,7 @@ them is committed.
 | Rotoscope 720p / depth 720p | 10 / 22 fps | `roto_spike.py`, `depth_spike.py` |
 | Effects (each `kx_*` pass) at 1080p | ~200 fps | `bench_post.py` |
 | Draft (warm, faces checked under the title) | 1.25 s | MCP (ADR-040) |
-| lint_edit cold / warm (contrast + faces cached by export hash) | 5-8 s / 0.43 s | MCP (ADR-037/040) |
+| review's lint cold / warm (contrast + faces cached by export hash) | 5-8 s / 0.43 s | MCP (ADR-037/040) |
 | review, 5-min edit, warm: one change / unchanged; lint unchanged | 2.30 s median / 0.27 s; 0.23 s | `bench_review.py` (ADR-042) |
 | Faces (YuNet, CPU) | ~30 ms per 720p frame | `face_spike.py` (ADR-040) |
 | 4K60 export (NVENC-bound) / no-GPU 1080p simple edit | 35.5 fps / 17-42 fps | ADR-039 |

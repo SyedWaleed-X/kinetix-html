@@ -125,11 +125,10 @@ def test_spaced_top_keeps_strongest_and_enforces_spacing() -> None:
     assert spaced_top(scores, scores.__getitem__, spacing=5, limit=8) == [10, 41]
 
 
-def test_inspect_frame_is_frame_exact_across_a_cut(clip: Path) -> None:
-    before = api.inspect_frame(str(clip), CUTS[0] - 1, height=180)
-    after = api.inspect_frame(str(clip), CUTS[0], height=180)
-    proxy = Path(api.preview_proxy(str(clip), height=180).path)
-    truth = [frame.astype(np.float64).mean() for frame in eyes.gray_frames(proxy)]
+def test_one_inspected_frame_is_frame_exact_across_a_cut(clip: Path) -> None:
+    before = api.inspect_frames(str(clip), str(CUTS[0] - 1))
+    after = api.inspect_frames(str(clip), str(CUTS[0]))
+    truth = [frame.astype(np.float64).mean() for frame in eyes.gray_frames(clip)]
 
     def brightness(png: str) -> float:
         return float(next(iter(eyes.gray_frames(Path(png)))).astype(np.float64).mean())
@@ -139,9 +138,9 @@ def test_inspect_frame_is_frame_exact_across_a_cut(clip: Path) -> None:
     assert abs(truth[CUTS[0]] - truth[CUTS[0] - 1]) > 5.0, "fixture shots must differ"
 
 
-def test_inspect_frame_out_of_range(clip: Path) -> None:
+def test_an_inspected_frame_out_of_range_fails(clip: Path) -> None:
     with pytest.raises(KinetixError):
-        api.inspect_frame(str(clip), CLIP_FRAMES, height=180)
+        api.inspect_frames(str(clip), str(CLIP_FRAMES))
 
 
 def test_cache_key_is_order_and_value_sensitive(tmp_path: Path) -> None:

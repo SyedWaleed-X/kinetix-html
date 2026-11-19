@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import os
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,10 +34,8 @@ class Capability:
 
 CAPABILITIES: tuple[Capability, ...] = (
     Capability("probe", api.probe),
-    Capability("preview_proxy", api.preview_proxy),
     Capability("analyze", api.analyze),
     Capability("ingest", api.ingest),
-    Capability("inspect_frame", api.inspect_frame),
     Capability("inspect_frames", api.inspect_frames),
     Capability("rotoscope", api.rotoscope),
     Capability("depth", api.depth_pass),
@@ -43,10 +43,8 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("draft", api.draft),
     Capability("match_cuts", api.match_cuts),
     Capability("new_edit", api.new_edit),
-    Capability("render_frame", api.render_frame),
     Capability("render_frames", api.render_frames),
     Capability("export", api.export),
-    Capability("lint_edit", api.lint_edit),
     Capability("review", api.review),
     Capability("patch", api.patch),
     Capability("undo", api.undo),
@@ -69,8 +67,32 @@ def to_jsonable(value: object) -> object:
     return value
 
 
+PATH_ARGUMENTS = frozenset({"src", "folder", "edit", "out"})
+_MSYS = re.compile(r"^/([A-Za-z])(/.*)?$")
+
+
+def native_path(text: str) -> str:
+    """A Git Bash / MSYS path ("/c/Work/clips") as the Windows path it names ("C:/Work/clips").
+
+    Agents on Windows often run in Git Bash and pass `$PWD`-style paths over MCP, where no
+    shell converts them; Python then reads "/c/Work" as "<current drive>:/c/Work" and the
+    agent got "no such folder" for a folder that exists (A9). Converted only on Windows and
+    only when the drive's path exists and the literal one does not.
+    """
+    found = _MSYS.match(text)
+    if os.name != "nt" or not found or Path(text).exists():
+        return text
+    drive = f"{found.group(1).upper()}:"
+    rest = found.group(2) or "/"
+    first = rest.strip("/").split("/", 1)[0]
+    return f"{drive}{rest}" if Path(f"{drive}/{first}").exists() else text
+
+
 def call(capability: Capability, **arguments: object) -> dict[str, object]:
     """Run a capability and return its result as JSON data. Raises KinetixError on failure."""
+    for name in PATH_ARGUMENTS & arguments.keys():
+        if isinstance(value := arguments[name], str):
+            arguments[name] = native_path(value)
     result = to_jsonable(capability.func(**arguments))
     if not isinstance(result, dict):
         raise TypeError(f"capability {capability.name} must return a dataclass")

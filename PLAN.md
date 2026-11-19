@@ -34,8 +34,9 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A7 proof: BENCHMARKS.md vs HyperFrames/Remotion, stress suite | done |
 | A4 recipes 3: flow slow motion, motionBlur, match_cuts | done |
 | A5 director 4: flow/blur/match/voice/palette in drafts | done |
-| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | **in progress (A8 next)** |
-| Phase B — Kinetix Studio (human GUI over the same data) | after A |
+| A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
+| **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
+| **Phase B** — Kinetix Studio (human GUI over the same data) | **in progress (B1)** |
 | Phase C — interactive roto, procedural SFX, stock fetch | after B |
 | Phase D — power features + flagship showcase | after C |
 
@@ -94,15 +95,13 @@ of ~20-40 s each, final export running while the agent writes its summary).
 - [~] **A8 Suite health** (ADR-055): 128 s (220 tests, budget 150). Whisper kept loaded
       across a draft (2 clips 3.46 -> 1.79 s), one spoken clip per session. Under 120 s
       needs a shared export across the 1-3 s tests or xdist with a pinned GPU group.
-- [ ] **A9 Lean audit (before Phase B)**: prove the loop is still fast and clear, not just
-      the parts. (1) Time a real agent session end to end through MCP on fresh clips (draft
-      -> review -> 3 patches -> export) and log tool calls, reply sizes and wall time vs the
-      3-5 min target. (2) Tool surface: 22 capabilities; check each docstring answers "when,
-      cost, how to use the result" in <= 6 lines; merge or drop any an agent never needs.
-      (3) Code: move director's ~300-line EDIT_HTML template to its own file; split
-      api.py (1,433 lines) along capability families if it reads better, without
-      wrappers. (4) Cold-draft cost (6.7 s for 10 s of edit, was ~1 s): make each pass
-      skippable or lazy if an agent only wants a fast first cut. Findings -> ADR.
+- [x] **A9 Lean audit** (ADR-056): a real MCP session on cold clips (draft -> review ->
+      3 patches -> export) timed call by call: tool time 114 -> 64.9 s for a 60 s edit.
+      Fixed: review numbered cuts unlike timeline.json (now #i = /cuts/i everywhere), a
+      look value dirtying every segment, ~40 ffprobe spawns and per-frame face calls per
+      draft (warm draft 2.7 -> 0.15 s), Git Bash paths over MCP. 22 -> 18 tools (single-
+      frame tools and lint_edit folded in, preview_proxy dropped), 6-line docstrings,
+      12.7K chars of tool context (was 16.4K). Draft engine -> runtime/draft.html.
 
 ## Phase B — Kinetix Studio (human GUI, same data as the agent)
 Served by the same 127.0.0.1 server; vanilla HTML/CSS/JS + Canvas2D timeline; zero
