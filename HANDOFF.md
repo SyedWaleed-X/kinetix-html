@@ -9,7 +9,7 @@
 
 - **Environment Status:** doctor OK. No provider keys set (only Openverse runs live).
   Dogfood (gitignored) in `bench/media/a9/`: d1-duck (landscape draft, words-led duck),
-  d1-tall (9:16 draft, lint 100), c3-hits, c3-fetch; reframe sheets in
+  d1-tall (9:16), d1-style-wolf / d1-style-roundtrip (styled), c3-*; reframe sheets in
   `bench/media/reframe/`; sessions in d1-session.jsonl. No Studio, MCP server or worktree
   running; browser pane closed.
 
