@@ -176,7 +176,8 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
 
 ## Phase D — power features + flagship
 - [~] **D1** [x] 16:9 -> 9:16 auto-reframe (`draft(aspect="9:16")`, ADR-068: faces
-      followed + motion, one still crop or eased pan per shot in /cuts/i/crop);
+      followed, else the thickest mass on a light plain background, else motion; one
+      still crop or eased pan per shot in /cuts/i/crop; ADR-069);
       [x] speech ducking (word timestamps -> the music's gain curve, `voice.gain`) and
       [x] 10 ms fades wherever the mix cuts into a waveform (ADR-067); multi-take A/B/C rough cuts; "steal this look" style DNA (palette, contrast,
       grain, cut-length distribution, type) from a reference clip -> timeline defaults.

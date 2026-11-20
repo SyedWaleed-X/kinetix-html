@@ -1,7 +1,7 @@
-# HANDOFF (Last Updated: 2026-11-20 15:10)
+# HANDOFF (Last Updated: 2026-11-20 16:30)
 
-- **Phase / Milestone:** Phases A-C done. D1: audio (ADR-067) and the 16:9 -> 9:16 reframe
-  (ADR-068) landed. D1 left: multi-take A/B/C rough cuts, "steal this look" style DNA,
+- **Phase / Milestone:** Phases A-C done. D1: audio (ADR-067), the 16:9 -> 9:16 reframe
+  (ADR-068) and its faceless framing (ADR-069: thickest mass on light plain backgrounds). D1 left: multi-take A/B/C rough cuts, "steal this look" style DNA,
   9:16 -> 16:9. Then D2 flagship.
 - **Active Goal:** two equal doors over one timeline.json + patch log: agents (MCP/CLI) and
   people (`kinetix studio`); drafts that sound, hit and frame like an editor made them.
@@ -13,7 +13,9 @@
   running; browser pane closed.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 276 green, 127 s.
+  - Gate: ruff + format + ty clean; pytest 278 green, 130 s.
+  - faceless: mass speaks on 206/241 wolf frames, 0 on busy clips, abstains on long20;
+    9:16 A9 draft 1.6 s, lint 100, every wolf shot on the wolf (was: the hand).
   - 9:16 draft via MCP: 4.6 s cold (subject paths 0.2-0.9 s a clip), 0.41 s warm; 67/67
     cuts reframed (56 still, 11 pans); review lint 100 after two real fixes (below).
   - clicks: a sine cut mid-cycle stepped 9-10x its slope at the edges, now 0.2-0.3x.
@@ -21,12 +23,12 @@
 - **Files Changed This Turn (paths + 5-word role):**
   - `src/kinetix/export.py` — 10 ms edge fades, MIX_VERSION 3
   - `src/kinetix/director.py` — duck_curve; size + crop in timeline
-  - `src/kinetix/reframe.py` — subject path, follow, shot crops
+  - `src/kinetix/reframe.py` — subject path, follow, mass, crops
   - `src/kinetix/api.py` — draft(aspect), _draft_crops, words to duck
   - `src/kinetix/runtime/draft.html` — size, framing, tall type, falloff
   - `src/kinetix/runtime/glsl/transition.glsl` — fromShift keeps outgoing framing
-  - tests: test_reframe (new), test_audio_mix, test_director; bench: click_spike,
-    duck_levels, reframe_spike; docs + ADR-067/068
+  - tests: test_reframe, test_audio_mix, test_director; bench: click_spike,
+    duck_levels, reframe_spike, faceless_spike; docs + ADR-067/068/069
 - **Locked Invariants / Gotchas Discovered:**
   - The draw's cover fit crops a CANVAS-SIZED quad: to slide footage, draw it at its full
     width (w = H x aspect, h = H) and move x; moving a cover quad shows black.
@@ -36,12 +38,15 @@
     aspect-dependent values go into the shader text or new keys only when TALL.
   - lavfi `drawbox` with an x expression in `t` drew nothing here; use `overlay`.
   - "Largest face" reframing flips between people; follow one subject (ADR-068).
+  - Video black is ~16 (limited range), not 0: a "dark" test on raw frames needs margin.
+  - long20.mp4 is the wolf footage again (tighter, pillarboxed), not varied footage.
   - Mix fades are export-only: the preview's <audio> cannot fade 10 ms.
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. Reframe without faces: wolf close-up crops to the moving hand (d1-tall frame 420).
-     Try SAM2 automatic masks or a saliency pass on such shots; measure on wolf.mp4.
+  1. Close-ups without faces centre on the body's core (black fur, eye at the edge:
+     d1-tall 7.2 s / 35.4 s); dark-background faceless shots still follow motion.
+     Try SAM2 automatic masks / an animal face detector; measure on wolf.mp4 + long20.
   2. D1 rest (PLAN): multi-take A/B/C rough cuts, or style DNA from a reference clip.
   3. With keys: `uv run python bench/fetch_record.py` (live Pexels/Pixabay/Freesound).
 - **Open questions for the user:** none.

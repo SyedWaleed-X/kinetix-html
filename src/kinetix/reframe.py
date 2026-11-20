@@ -3,9 +3,13 @@
 A 9:16 window in 16:9 footage is 0.316 of its width: it shows one person, so it must keep
 one person. Per clip, once, cached by content: faces (YuNet) REFRAME_HZ times a second
 from one 640x360 decode, FOLLOWED (the face nearest the last one, a switch only after
-~1 s without it: "largest face" flipped between two dancers), motion saliency (the centroid
-of frame differences on the 160x90 motion thumb) where no face is seen, the last position
-where neither is. Per shot, an editor's crop: still while the subject stays in the
+~1 s without it: "largest face" flipped between two dancers); where no face is seen, the
+subject's MASS (the centroid of what stands apart from the frame's border colours) when it
+covers enough of the frame, else motion (the centroid of frame differences), both on the
+160x90 motion thumb; the last position where none speaks. Mass before motion: on wolf.mp4's
+close-up motion and depth both framed the moving gloved hand, mass the still wolf
+(bench/faceless_spike.py; depth also cost 14.5 s against 0.07 s).
+Per shot, an editor's crop: still while the subject stays in the
 window's middle band, else one eased pan: shots are cut anyway, and a window that eases
 after the subject frame by frame lags it and drifts inside the shot (bench/reframe_spike.py).
 """
@@ -16,6 +20,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from kinetix import cache, faces
@@ -24,13 +29,26 @@ from kinetix.eyes import gray_frames
 from kinetix.media import FFMPEG_FIX, MediaInfo
 from kinetix.proc import require, stream_stdout
 
-REFRAME_VERSION = 2  # part of the cache key: 2 = a candidate face is sized against the subject
+REFRAME_VERSION = 6  # cache key: 2 = faces sized to the subject, 3 = mass, 6 = light only
 REFRAME_HZ = 4
 DECODE = (640, 360)  # YuNet finds faces down to ~10 px at this size in ~5 ms
 FACE_SCORE = 0.8
 BIG_FACE = 0.4  # faces at least this fraction of the largest one's area can be the subject
 NOISE = 12  # thumb levels: below this a frame difference is sensor noise or compression
 MIN_MOTION = 400  # summed thumb differences: less is a still frame, no saliency
+# Mass: the background is the border's dominant colour, when one PLAIN_BIN-level band holds
+# PLAIN of the border pixels (snow, sky, a wall); a pixel more than APART levels from it
+# belongs to the subject, and MIN_MASS of the frame must. A busy border has no such band and
+# abstains. Median + spread failed: with the wolf's black body touching one edge, the
+# spread (~100 levels) set the bar so high that nothing stood apart.
+PLAIN_BIN = 16
+PLAIN = 0.3  # A9: busy borders peak at 0.26, wolf.mp4's snow 0.30-0.43
+# Only a LIGHT plain background (snow, sky, a wall, a studio): when the border's dominant
+# colour is dark, a dark subject filling the edges looks exactly like it, and the snow
+# around it became the "subject" (long20's close-up). Dark-background shots use motion.
+LIGHT = 96.0
+APART = 40.0
+MIN_MASS = 0.03
 BAND = 0.30  # of the window's width, either side of its centre: the subject may wander
 
 
@@ -79,23 +97,72 @@ def _face_samples(source: Path, step: int) -> list[list[tuple[float, float]]]:
     return samples
 
 
-def motion_centres(thumb: Path) -> list[float | None]:
-    """Per frame, the horizontal centroid (0..1) of what changed since the last frame."""
-    centres: list[float | None] = [None]
+def _centroid(weights: np.ndarray) -> float:
+    column = weights.sum(axis=0)
+    return float((column * np.arange(column.size)).sum() / column.sum() / column.size)
+
+
+BAR = 28.0  # a letterbox or pillarbox bar: a flat edge row/column darker than this (video
+# black is ~16 in limited range, a little more after compression)
+
+
+def _picture(frame: np.ndarray) -> tuple[np.ndarray, int]:
+    """The frame without flat black bars (they stand apart from any light background but
+    are not a subject), and how many columns were cut from the left."""
+    dark = (frame.max(axis=0) < BAR) & (frame.std(axis=0) < 2)
+    left = int(np.argmin(dark)) if not dark.all() else 0
+    right = frame.shape[1] - int(np.argmin(dark[::-1])) if not dark.all() else frame.shape[1]
+    rows = (frame.max(axis=1) < BAR) & (frame.std(axis=1) < 2)
+    top = int(np.argmin(rows)) if not rows.all() else 0
+    bottom = frame.shape[0] - int(np.argmin(rows[::-1])) if not rows.all() else frame.shape[0]
+    return frame[top:bottom, left:right], left
+
+
+def mass_centre(frame: np.ndarray) -> float | None:
+    """Where the mass standing apart from a plain background is THICKEST (the peak of its
+    distance transform), as x 0..1 of the frame; None when the border has no dominant
+    colour or less than MIN_MASS stands apart. Thickest, not a centroid: in wolf.mp4's
+    close-up the wolf and the gloved hand are both dark on snow (their joint centroid
+    framed the gap), and where the sword joins them into one region its centroid framed
+    the glove; a body is thicker than an arm or a blade."""
+    full = frame.shape[1]
+    frame, left = _picture(frame)
+    if frame.shape[1] < full // 4:
+        return None
+    border = np.concatenate([frame[0], frame[-1], frame[:, 0], frame[:, -1]])
+    bands = np.bincount((border // PLAIN_BIN).astype(np.int64), minlength=256 // PLAIN_BIN)
+    band = int(bands.argmax())
+    if bands[band] < PLAIN * border.size:
+        return None
+    background = float(np.median(border[(border // PLAIN_BIN) == band]))
+    if background < LIGHT:
+        return None
+    apart = (np.abs(frame - background) > APART).astype(np.uint8)
+    if float(apart.mean()) < MIN_MASS:
+        return None
+    # Outside the picture counts as background: a sleeve filling a corner is not thick just
+    # because it runs off the frame (long20's close-up framed the arm until this padding).
+    padded = cv2.copyMakeBorder(apart, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    depth = cv2.distanceTransform(padded, cv2.DIST_L2, 3)[1:-1, 1:-1]
+    _, column = divmod(int(depth.argmax()), depth.shape[1])
+    return float((left + column + 0.5) / full)
+
+
+def thumb_centres(thumb: Path) -> tuple[list[float | None], list[float | None]]:
+    """Per frame of the motion thumb, (mass centre, motion centre): one decode for both.
+    Motion is the centroid of what changed since the previous frame (None when still)."""
+    mass: list[float | None] = []
+    motion: list[float | None] = [None]
     previous: np.ndarray | None = None
     for frame in gray_frames(thumb):
         current = frame.astype(np.float32)
+        mass.append(mass_centre(current))
         if previous is not None:
             diff = np.abs(current - previous)
             diff[diff < NOISE] = 0
-            column = diff.sum(axis=0)
-            total = float(column.sum())
-            if total > MIN_MOTION:
-                centres.append(float((column * np.arange(column.size)).sum() / total / column.size))
-            else:
-                centres.append(None)
+            motion.append(_centroid(diff) if float(diff.sum()) > MIN_MOTION else None)
         previous = current
-    return centres
+    return mass, motion
 
 
 def subject_path(info: MediaInfo, thumb: Path, window: float) -> list[float]:
@@ -107,14 +174,14 @@ def subject_path(info: MediaInfo, thumb: Path, window: float) -> list[float]:
     if entry.is_file():
         return json.loads(entry.read_text(encoding="utf-8"))
     step = max(1, round(float(info.video.fps) / REFRAME_HZ))
-    motion = motion_centres(thumb)
+    mass, motion = thumb_centres(thumb)
     followed = follow(_face_samples(Path(info.path), step), window)
     path: list[float] = []
     last = 0.5
     for frame, moved in enumerate(motion):
         face = followed[frame // step] if frame // step < len(followed) else None
-        # A face holds until the next sample; motion only where no face was seen.
-        x = face if face is not None else moved
+        # A face holds until the next sample; then the subject's mass; motion last.
+        x = face if face is not None else mass[frame] if mass[frame] is not None else moved
         last = x if x is not None else last
         path.append(round(last, 4))
     with cache.atomic_output(entry) as tmp:
@@ -138,5 +205,8 @@ def shot_crop(xs: Sequence[float], window: float, frames: int) -> list[list[floa
     if values.max() - values.min() <= 2 * BAND * window:
         return [[0, inside(float(np.median(values)))]]
     quarter = max(1, values.size // 4)
-    start, end = float(np.median(values[:quarter])), float(np.median(values[-quarter:]))
-    return [[0, inside(start)], [max(1, frames - 1), inside(end), "inOutCubic"]]
+    start = inside(float(np.median(values[:quarter])))
+    end = inside(float(np.median(values[-quarter:])))
+    if start == end:  # it wandered and came back (or both ends clamp): a pan to nowhere
+        return [[0, start]]
+    return [[0, start], [max(1, frames - 1), end, "inOutCubic"]]
