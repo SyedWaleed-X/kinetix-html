@@ -225,12 +225,29 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     patch("/title", data["title"])
     patch("/cuts/[all]/matte/src", "black.mp4")
     assert np.abs(at_title() - with_title).max() <= 1, "an empty matte changes nothing"
+    # The falloff under the title is a knee, not a gain: on a uniform clip, the bottom band
+    # (fully under the falloff) against the top band (untouched, same vignette) keeps a
+    # dark grey at its level (a x0.3 gain made 20 into 6 and erased a black wolf's face)
+    # and still takes white down as far as before (the type's contrast is unchanged).
+    patch("/cuts/[all]/matte", None, op="remove")
+    dark = "color=0x141414:s=320x180:r=30:d=6"
+    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", dark, "-c:v", "libx264"]
+    assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(Path(folder_of) / "dark.mp4")]).ok
+    for name in ("dark.mp4", "white.mp4"):
+        patch(f"/clips/{name}", [name, 30, 1], op="add")
+
+    def bottom_over_top(name: str) -> float:
+        patch("/cuts/[all]/clip", name)
+        image = at_title()[:, 20:140].mean(axis=2)  # left of the title's letters
+        return float(image[-60:-20].mean() / image[20:60].mean())
+
+    assert bottom_over_top("dark.mp4") > 0.85
+    assert bottom_over_top("white.mp4") < 0.4
     # Depth (D2): /cuts/i/depth focuses and fogs a shot by distance. Known answers on a clip
     # white on its left half and black on its right, with solid depth videos: all near
     # (white) is in focus and before the fog, so nothing changes; all far (black) with fog 1
     # is the haze whatever the footage (the same frame of a black clip matches it); focus on
     # near with all far blurs the hard edge in the middle across many pixels.
-    patch("/cuts/[all]/matte", None, op="remove")
     halves = "color=white:s=320x360:r=30:d=6[l];color=black:s=320x360:r=30:d=6[r];[l][r]hstack"
     cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", halves, "-c:v", "libx264"]
     assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(Path(folder_of) / "halves.mp4")]).ok
