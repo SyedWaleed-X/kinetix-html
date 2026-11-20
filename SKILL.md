@@ -41,6 +41,9 @@ and rewriting files. Today:
    `[[0, x0], [n, x1, "inOutCubic"]]` (one pan). Without a face it takes the thickest dark
    mass on a light plain background (snow, sky, a wall), else motion, which can pick a
    moving hand over a still subject: look at the frames and patch the crop.
+   A look to match: `draft(style=<reference video>)` sets pacing (its median shot vs the
+   draft's), its palette, contrast and saturation (look.sat), and turns the draft's own
+   halation and vignette off; the draft's notes say what was taken and what was kept.
    How hard a drop lands: `/cuts/i/hit` on a drop cut (0.3..1; drafts set it from the
    music's rise, lighter for a drop that follows another within 3 s): punch, shake and
    scale-in scale with it, only hits >= 0.75 get the negative frame. Do not hit every drop

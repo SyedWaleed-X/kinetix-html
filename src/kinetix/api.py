@@ -49,6 +49,7 @@ from kinetix import reframe as reframe_pass
 from kinetix import (
     review as review_pass,
 )
+from kinetix import style as style_pass
 from kinetix.depth import Depth
 from kinetix.errors import KinetixError
 from kinetix.export import Export
@@ -710,32 +711,65 @@ def palette(sources: list[Path]) -> tuple[Rgb, Rgb]:
     if memo.is_file():
         (r0, g0, b0), (r1, g1, b1) = json.loads(memo.read_text(encoding="utf-8"))
         return (r0, g0, b0), (r1, g1, b1)
-    samples: list[np.ndarray] = []
-    for proxy in built:
-        picks = sorted(
-            {round(i * (proxy.frames - 1) / (PALETTE_FRAMES - 1)) for i in range(PALETTE_FRAMES)}
-        )
-        tiles = sheet.proxy_tiles(proxy, picks, 160)
-        samples.append(tiles[..., ::-1].reshape(-1, 3).astype(np.float64) / 255)  # BGR -> RGB
-    found = _palette_of(np.concatenate(samples))
+    found = style_pass.palette_of(_samples(sources))
     with cache.atomic_output(memo) as tmp:
         tmp.write_text(json.dumps(found), encoding="utf-8")
     return found
 
 
-def _palette_of(rgb: np.ndarray) -> tuple[Rgb, Rgb]:
-    luma = rgb @ np.array([0.2126, 0.7152, 0.0722])
-    usable = (luma > 0.03) & (luma < 0.97)
-    rgb, luma = rgb[usable], luma[usable]
-    if luma.size == 0:
-        return (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
-    low, high = np.quantile(luma, [0.25, 0.75])
+def _samples(sources: list[Path]) -> np.ndarray:
+    """RGB pixels (N x 3, 0..1) of PALETTE_FRAMES small frames of each clip's proxy."""
+    samples: list[np.ndarray] = []
+    for src in sources:
+        proxy = proxy_pass.build_proxy(media.probe(src))
+        picks = sorted(
+            {round(i * (proxy.frames - 1) / (PALETTE_FRAMES - 1)) for i in range(PALETTE_FRAMES)}
+        )
+        tiles = sheet.proxy_tiles(proxy, picks, 160)
+        samples.append(tiles[..., ::-1].reshape(-1, 3).astype(np.float64) / 255)  # BGR -> RGB
+    return np.concatenate(samples)
 
-    def chroma(mask: np.ndarray) -> Rgb:
-        r, g, b = (float(v) for v in rgb[mask].mean(0) / luma[mask].mean() - 1)
-        return r, g, b
 
-    return chroma(luma <= low), chroma(luma >= high)
+@dataclass(frozen=True, slots=True)
+class _Styled:
+    pace: float
+    look: dict[str, float | list[float]]
+    note: str
+
+
+def _draft_style(
+    reference: Path, sources: list[Path], music: director.Music, length: float
+) -> _Styled:
+    """A reference clip's look as draft defaults (kinetix.style): its pacing, palette,
+    contrast and saturation, measured against the footage the draft cuts."""
+    if not reference.is_file():
+        raise KinetixError(f"no style reference at {reference}", fix="style= a video file")
+    ref_rgb, footage_rgb = _samples([reference]), _samples(sources)
+    ref, own = style_pass.stats(ref_rgb), style_pass.stats(footage_rgb)
+    look: dict[str, float | list[float]] = dict(director.palette_look(ref.shadow, ref.highlight))
+    contrast = style_pass.contrast_for(footage_rgb, ref.spread)
+    if contrast is not None:
+        look["contrast"] = contrast
+    look["sat"] = style_pass.saturation_for(own.chroma, ref.chroma)
+    # The default draft's own glow and vignette are not the reference's: whatever the
+    # reference has of them is already in its measured spread and palette. Kept on, they
+    # flattened a round trip twice (a draft's own export as the style read contrast -0.5).
+    look["halation"], look["vignette"] = 0.0, 0.0
+    info = media.probe(reference)
+    shots = analyze(str(reference)).shots
+    pace, pacing = 1.0, "pacing kept (it has under 3 cuts)"
+    if info.video is not None and len(shots) >= style_pass.MIN_REFERENCE_SHOTS:
+        fps = info.video.fps_num / info.video.fps_den
+        shot_s = float(np.median([(s.end - s.start) / fps for s in shots]))
+        pace = style_pass.pace_for(shot_s, director.median_shot_s(music, length))
+        pacing = f"shots x{pace} (its median shot {shot_s:.2f} s)"
+    toned = (
+        f"contrast {contrast}"
+        if contrast is not None
+        else "contrast kept (these clips' tones barely respond to a contrast curve)"
+    )
+    note = f"style from {reference.name}: {pacing}, {toned}, saturation {look['sat']}, its palette"
+    return _Styled(pace, look, note)
 
 
 def _voice(
@@ -837,7 +871,12 @@ def _draft_flows(
 
 
 def draft(
-    folder: str, out: str = "", title: str = "", seconds: float = 0.0, aspect: str = "16:9"
+    folder: str,
+    out: str = "",
+    title: str = "",
+    seconds: float = 0.0,
+    aspect: str = "16:9",
+    style: str = "",
 ) -> Draft:
     """First edit from a folder of clips in one call: ingests (cached), cuts to the
     music's beats and drops, ramps, whips, flow slow motion, a voice moment if someone talks
@@ -847,6 +886,7 @@ def draft(
     `review`. seconds: cap the length (0 = all the music); title: default the folder name.
     aspect "9:16": a vertical edit; wider footage is reframed on the subject it follows
     (faces, else motion), one still crop or eased pan per shot in /cuts/i/crop.
+    style: a reference video whose pacing, palette, contrast and saturation the draft takes.
     """
     started = time.perf_counter()
     if aspect not in ASPECTS:
@@ -868,6 +908,11 @@ def draft(
     if page.exists():
         raise KinetixError(f"{page} already exists", fix="pass out= a new folder, or delete it")
     footage = [_footage(c) for c in videos]
+    styled = None
+    if style:
+        length = min(music.duration_s, seconds) if seconds > 0 else music.duration_s
+        styled = _draft_style(Path(style), [root / c.name for c in videos], music, length)
+        notes.append(styled.note)
     edit_dir = page.parent
     edit_dir.mkdir(parents=True, exist_ok=True)
     # The passes overlap where they are independent (A9: 9.1 s -> see ADR-056): the palette
@@ -877,7 +922,7 @@ def draft(
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kinetix-draft") as pool:
         toning = pool.submit(palette, [root / c.name for c in videos])
         voice, voice_phrases, voice_note = _voice(root, videos, music.name)
-        made = director.plan(footage, music, seconds, voice)
+        made = director.plan(footage, music, seconds, voice, styled.pace if styled else 1.0)
         flowing = pool.submit(_draft_flows, root, edit_dir, made, footage)
         band = director.title_band(_faces_under_title(root, made, footage))
         crops = _draft_crops(root, made, size) if size[1] > size[0] else {}
@@ -898,7 +943,9 @@ def draft(
         captions_file = "captions.json"
         chosen = [asdict(p) for p in voice_phrases if p.start_s < voice.src_s + voice.length_s]
         (edit_dir / captions_file).write_bytes(json.dumps(chosen, separators=(",", ":")).encode())
-    tone = director.palette_look(shadow, highlight)
+    tone: dict[str, float | list[float]] = (
+        styled.look if styled else dict(director.palette_look(shadow, highlight))
+    )
     effects = director.sound_effects(made, director.beat_period(music))
     spoken = [(w.start_s, w.end_s) for p in voice_phrases for w in p.words]
     data = director.timeline_json(

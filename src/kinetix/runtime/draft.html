@@ -195,8 +195,12 @@
   for (const cut of CUTS) cut.stack = stackOf(cut);
   const WHIP = 5; // half a whip, in frames: the cut sits in the middle
   // The contrast plan: no colour until the big drop, then a fast flood that settles.
+  // look.sat (a style reference's saturation) sets where it settles; a near-gray style
+  // floods only a little, so a black-and-white reference stays black and white.
+  const SAT = LOOK.sat ?? 1.05, FLOOD = LOOK.sat === undefined ? 1.3 : SAT + 0.25 * Math.min(1, SAT);
   const saturation = (f) => (BIG > 0
-    ? K.key(f, [[0, 0], [BIG, 0], [BIG + 8, 1.3, 'outExpo'], [BIG + 70, 1.05, 'inOutCubic']]) : 1);
+    ? K.key(f, [[0, 0], [BIG, 0], [BIG + 8, FLOOD, 'outExpo'], [BIG + 70, SAT, 'inOutCubic']])
+    : LOOK.sat ?? 1);
   // Type contrast without a box: while the title is up, the lower third under it falls off
   // (lint caught off-white type at 2.3:1 over bright grass in a draft).
   const TOP = DRAFT.titleTop ? 1 : 0;

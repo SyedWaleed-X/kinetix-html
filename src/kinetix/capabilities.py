@@ -68,7 +68,7 @@ def to_jsonable(value: object) -> object:
     return value
 
 
-PATH_ARGUMENTS = frozenset({"src", "folder", "edit", "out"})
+PATH_ARGUMENTS = frozenset({"src", "folder", "edit", "out", "style"})
 _MSYS = re.compile(r"^/([A-Za-z])(/.*)?$")
 
 

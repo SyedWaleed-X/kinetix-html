@@ -280,8 +280,9 @@ def _section(t: float, drops: list[float], bar_s: float) -> str:
     return "run"
 
 
-def cut_times(music: Music, length: float) -> list[tuple[float, str]]:
-    """(start, section) for every shot: cuts on beats, every drop a cut, varied lengths."""
+def cut_times(music: Music, length: float, pace: float = 1.0) -> list[tuple[float, str]]:
+    """(start, section) for every shot: cuts on beats, every drop a cut, varied lengths.
+    ``pace`` scales every shot's length in beats (a style reference's pacing, kinetix.style)."""
     grid = _grid(music, length)
     period = float(np.median(np.diff(grid))) if len(grid) > 1 else FALLBACK_PERIOD_S
     drops = [d for d in music.drops_s if MIN_SHOT_S < d < length - MIN_SHOT_S]
@@ -293,7 +294,7 @@ def cut_times(music: Music, length: float) -> list[tuple[float, str]]:
         section = _section(t, drops, bar_s)
         starts.append((t, section))
         index = bisect.bisect_left(grid, t + 1e-6)
-        step = next(cycles[section])
+        step = max(1, round(next(cycles[section]) * pace))
         nxt = grid[index + step - 1] if index + step - 1 < len(grid) else length
         upcoming = [d for d in drops if t + 1e-6 < d < nxt]
         if upcoming:
@@ -602,14 +603,24 @@ def _match_in(
     return None if best is None else (best[1], best[0], best[2])
 
 
+def median_shot_s(music: Music, length: float) -> float:
+    """The median shot of a draft cut to ``music`` at the default pace."""
+    starts = [t for t, _ in cut_times(music, length)] + [length]
+    return float(np.median(np.diff(starts)))
+
+
 def plan(
-    footage: list[Footage], music: Music, seconds: float = 0.0, voice: Voice | None = None
+    footage: list[Footage],
+    music: Music,
+    seconds: float = 0.0,
+    voice: Voice | None = None,
+    pace: float = 1.0,
 ) -> Plan:
     """The draft: cut times from the music, footage for each from the analysis. ``voice``:
     a moment of a clip's own speech, given one real-time shot clear of drops and the title
     (its cuts inside are dropped; the music ducks under it in the edit)."""
     length = min(music.duration_s, seconds) if seconds > 0 else music.duration_s
-    starts = cut_times(music, length)
+    starts = cut_times(music, length, pace)
     drops = [d for d in music.drops_s if d < length]
     big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
     hits = drop_hits(drops, music.rises, big)  # drops keep music.drops_s order: rises align
@@ -872,7 +883,7 @@ def timeline_json(
     band: str = "low",
     flows: dict[str, tuple[str, list[tuple[int, int, int]]]] | None = None,
     captions: str = "",
-    palette: dict[str, list[float]] | None = None,
+    palette: dict[str, float | list[float]] | None = None,
     sfx: list[Effect] | None = None,
     words: Sequence[tuple[float, float]] = (),
     size: tuple[int, int] = (1920, 1080),

@@ -179,8 +179,10 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       followed, else the thickest mass on a light plain background, else motion; one
       still crop or eased pan per shot in /cuts/i/crop; ADR-069);
       [x] speech ducking (word timestamps -> the music's gain curve, `voice.gain`) and
-      [x] 10 ms fades wherever the mix cuts into a waveform (ADR-067); multi-take A/B/C rough cuts; "steal this look" style DNA (palette, contrast,
-      grain, cut-length distribution, type) from a reference clip -> timeline defaults.
+      [x] 10 ms fades wherever the mix cuts into a waveform (ADR-067); [x] "steal this look":
+      `draft(style=<clip>)` takes a reference's pacing, palette, contrast and saturation
+      (ADR-070; grain does not survive an export, type not measured); [ ] multi-take A/B/C
+      rough cuts (needs real retakes to test against).
 - [ ] **D2 Flagship**: an agent drives everything through MCP on a real 1-minute music
       edit (wolf + clips + music): roto behind type, depth, SFX, ramps, captions; lint 100;
       the whole session's timings logged into BENCHMARKS.md.
