@@ -35,8 +35,9 @@ INSTRUCTIONS = (
     "while writing. Passes for bigger looks: `rotoscope` (type behind a subject), `depth` "
     "(fog, focus pulls), `flow` (slow motion that warps instead of ghosting), `captions` "
     "(speech as timed phrases), `faces` (keep type off them), `match_cuts` (moves that carry "
-    "across a cut). Nothing built in is a ceiling: any shader, font or JS library in the "
-    "edit folder works."
+    "across a cut), `fetch` (stock footage, photos, sounds: search, then download by id into "
+    "assets/, credited). Nothing built in is a ceiling: any shader, font or JS library in "
+    "the edit folder works."
 )
 
 

@@ -1,0 +1,21 @@
+{
+ "total": 4692,
+ "totalHits": 500,
+ "hits": [
+  {
+   "id": 195893,
+   "pageURL": "https://pixabay.com/en/blossom-bloom-flower-195893/",
+   "type": "photo",
+   "tags": "blossom, bloom, flower",
+   "previewURL": "https://cdn.pixabay.com/photo/2013/10/15/09/12/flower-195893_150.jpg",
+   "webformatURL": "https://pixabay.com/get/35bbf209e13e39d2_640.jpg",
+   "largeImageURL": "https://pixabay.com/get/ed6a99fd0a76647_1280.jpg",
+   "imageWidth": 4000,
+   "imageHeight": 2250,
+   "imageSize": 4731420,
+   "user_id": 48777,
+   "user": "Josch13"
+  }
+ ],
+ "_source": "built from the documented example at https://pixabay.com/api/docs/#api_search_images (2026-11-20); no key here to record a live reply: bench/fetch_record.py replaces it when one is set"
+}

@@ -83,6 +83,17 @@
     len: (i + 1 < sorted.length ? sorted[i + 1].at : DRAFT.frames / FPS) - c.at,
     realTime: c.speed.length === 1 && c.speed[0][1] === 1 }));
   const sourceTime = (c, f) => c.src + c.t(f - c.start);
+  // How hard each drop lands, 0.3..1 (/cuts/i/hit on its cut; "/cuts/[drops]/hit" sets them
+  // all): punch, shake and scale-in scale with it, and only hits >= 0.75 get the negative
+  // frame. Follow-up drops land lighter, so 16 drops stop reading as one hit 16 times.
+  const HITS = DROPS.map((d) => CUTS.find((c) => c.drop && c.start === d)?.hit ?? 1);
+  const hitPulse = (f, tail, power) => {
+    const p = K.pulse(f, DROPS, tail, power);
+    if (!p) return 0;
+    let lo = 0, hi = DROPS.length; // first drop strictly after f
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (DROPS[mid] <= f) lo = mid + 1; else hi = mid; }
+    return p * HITS[lo - 1];
+  };
   const shotAt = (f) => { // binary search: the last shot starting at or before f
     let lo = 0, hi = CUTS.length;
     while (hi - lo > 1) {
@@ -190,9 +201,9 @@
   const pose = (f) => {
     const i = shotAt(f), cut = CUTS[i];
     const local = f - cut.start;
-    const [dx, dy] = K.shake(f, 12 * K.pulse(f, DROPS, 14, 2), 3);
+    const [dx, dy] = K.shake(f, 12 * hitPulse(f, 14, 2), 3);
     const progress = local / (cut.len * FPS);
-    const scale = cut.drop ? K.key(local, [[0, 1.14], [10, 1.03, 'outExpo']])
+    const scale = cut.drop ? K.key(local, [[0, 1.03 + 0.11 * (cut.hit ?? 1)], [10, 1.03, 'outExpo']])
       : cut.section === 'run' ? 1.03 + 0.05 * progress : 1.0 + 0.04 * progress;
     const next = CUTS[i + 1];
     const whipping = next && next.whip !== null && next.start - f <= WHIP ? [cut, next]
@@ -209,7 +220,7 @@
     // reach only where the punch shows: a frame's draw commands are its segment's cache key,
     // so a value that changes no pixels must not change the commands (patching look/punch
     // re-rendered all 60 s of a draft instead of its drop segments, A9).
-    const punch = K.pulse(f, DROPS, 20);
+    const punch = hitPulse(f, 20, 3);
     return {
       ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage, motionBlur: local > 0,
       flow: FLOWS[cut.clip],
@@ -302,7 +313,7 @@
   k.scene('finish', 0, DRAFT.frames, (s) => {
     const f = s.frame;
     const inked = BIG > 0 && (f === BIG || f === BIG + 1);
-    const flash = DROPS.some((d) => d !== BIG && f === d);
+    const flash = DROPS.some((d, n) => d !== BIG && f === d && HITS[n] >= 0.75);
     s.post(finish, { ink: inked ? 1 : 0, flash: flash ? 1 : 0, halation: LOOK.halation,
       contrast: LOOK.contrast, vignette: LOOK.vignette, grain: LOOK.grain });
   });

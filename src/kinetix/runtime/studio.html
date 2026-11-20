@@ -13,7 +13,7 @@
 <style>
   :root { --bg: #111214; --panel: #1a1b1f; --line: #2a2c31; --ink: #e6e3dc; --dim: #8b8a86;
     --cut-a: #34404c; --cut-b: #2b3540; --sel: #d8693a; --drop: #ffb43c; --beat: #5b5d63;
-    --energy: #5a8fc4; --marker: #8fd17a; --head: #ff4d4d; color-scheme: dark; }
+    --energy: #5a8fc4; --marker: #8fd17a; --head: #ff4d4d; --sfx: #b48cf0; color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font: 13px/1.35 system-ui, sans-serif; }
@@ -43,7 +43,7 @@
   #roto.open { display: block; }
   #roto img, #roto canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #roto canvas { mix-blend-mode: screen; pointer-events: none; }
-  #tl { width: 100%; height: 192px; display: block; background: var(--panel);
+  #tl { width: 100%; height: 224px; display: block; background: var(--panel);
     border-top: 1px solid var(--line); cursor: crosshair; }
   footer { display: flex; gap: 16px; padding: 5px 14px; color: var(--dim); font-size: 12px;
     border-top: 1px solid var(--line); }
@@ -78,7 +78,7 @@
   <span class="keys">Space play · ←/→ frame (Shift 10) · ↑/↓ cut · J/K/L shuttle · S split ·
     X delete · M marker · N note for the agent · B snap · drag a cut edge to roll ·
     Ctrl/Shift-click select · A apply · E speed curve + effects · R review · F next finding ·
-    O roto (type behind the subject) ·
+    O roto (type behind the subject) · click a sound (sfx row), X removes it ·
     Ctrl+Z/Y</span>
   <span id="lint">not reviewed · R</span>
   <button id="snap" class="on" title="B: snap drags and markers to beats">snap</button>
@@ -103,11 +103,12 @@
   const player = document.getElementById('player');
   const statusEl = document.getElementById('status'), whereEl = document.getElementById('where');
   const snapBtn = document.getElementById('snap');
-  const ROW = { ruler: [0, 20], cuts: [22, 72], energy: [98, 40], markers: [142, 22],
-    findings: [166, 24] };
+  const ROW = { ruler: [0, 20], cuts: [22, 72], energy: [98, 40], sfx: [140, 32],
+    markers: [174, 22], findings: [198, 24] };
   const thumbs = new Map(); // "clip@src" -> Image (drawn when loaded)
   let model = null, key = '', frame = 0, snap = true;
   let selected = new Set(); // timeline indices (/cuts/i)
+  let effect = null; // the selected sound effect {i, src}: Delete removes it
   let preview = new Set(); // what the apply bar's selector names right now
   let view = { t0: 0, pps: 1 }; // seconds at the left edge, pixels per second
   let drag = null, shuttle = null, fitted = false;
@@ -241,6 +242,12 @@
       case 'KeyL': shuttleBy(1); break;
       case 'KeyS': edit({ kind: 'split', cut: cut.i, frame }, `split #${cut.i}`); break;
       case 'KeyX': case 'Delete': {
+        if (effect) { // a selected sound effect, not a cut
+          const { i, src } = effect;
+          effect = null;
+          edit({ kind: 'remove_sfx', i, src }, `removed /sfx/${i}`);
+          break;
+        }
         const targets = selected.size ? [...selected] : [cut.i];
         selected = new Set();
         edit({ kind: 'delete', cuts: targets }, `deleted ${targets.map((i) => `#${i}`).join(' ')}`);
@@ -248,7 +255,7 @@
       }
       case 'KeyA': case 'Slash': e.preventDefault(); openApply(); break;
       case 'KeyN': e.preventDefault(); openNote(); break;
-      case 'Escape': selected = new Set(); draw(); break;
+      case 'Escape': selected = new Set(); effect = null; draw(); break;
       case 'KeyM': {
         const t = frame / model.fps;
         edit({ kind: 'marker', seconds: snap ? nearestBeat(t) : t }, 'marker');
@@ -291,6 +298,13 @@
     if (y >= ROW.findings[0]) { // a finding: go to it (its words show in the footer)
       const hit = placed().find((f) => Math.abs(xOf(f.frame / model.fps) - x) <= 6);
       if (hit) { stopShuttle(); seek(hit.frame); }
+      return;
+    }
+    if (y >= ROW.sfx[0] && y < ROW.sfx[0] + ROW.sfx[1]) { // a sound effect: select it, go to it
+      const hit = sfxBlocks().reverse().find((b) => x >= b.x0 - 3 && x <= b.x1 + 3
+        && y >= b.y && y <= b.y + b.h);
+      effect = hit ? { i: hit.e.i, src: hit.e.src } : null;
+      if (hit) { stopShuttle(); seek(Math.round(hit.e.at * model.fps)); } else draw();
       return;
     }
     if (y >= ROW.markers[0]) { // a note flag: go to it
@@ -353,6 +367,21 @@
     }
     const img = thumbs.get(id);
     return img.complete && img.naturalWidth ? img : null;
+  }
+
+  // Sound effects (/sfx) laid out in up to three lanes: a riser ends where the drop's sub and
+  // impact start, so overlaps are the rule. Brighter = louder (gain).
+  function sfxBlocks() {
+    const [sy, sh] = ROW.sfx, ends = [];
+    const placed = [...model.sfx].sort((a, b) => a.at - b.at).map((e) => {
+      let lane = ends.findIndex((end) => end <= e.at);
+      if (lane < 0) lane = ends.length < 3 ? ends.length : ends.indexOf(Math.min(...ends));
+      ends[lane] = e.at + e.seconds;
+      return { e, lane };
+    });
+    const lanes = Math.max(1, ends.length), h = (sh - 2) / lanes;
+    return placed.map(({ e, lane }) => ({ e, x0: xOf(e.at),
+      x1: Math.max(xOf(e.at + e.seconds), xOf(e.at) + 3), y: sy + 1 + lane * h, h: h - 1 }));
   }
 
   function draw() {
@@ -418,6 +447,21 @@
       const x = xOf(k / model.energy_rate);
       if (x >= 0 && x < w) ctx.fillRect(x, ey + eh * (1 - v), Math.max(1, view.pps / model.energy_rate), eh * v);
     });
+    // Sound effects: one block per /sfx entry over its length, its kind written in it.
+    const w0 = canvas.clientWidth;
+    for (const b of sfxBlocks()) {
+      if (b.x1 < 0 || b.x0 > w0) continue;
+      const chosen = effect && effect.i === b.e.i;
+      ctx.globalAlpha = 0.35 + 0.65 * Math.min(1, b.e.gain);
+      ctx.fillStyle = chosen ? css('--sel') : css('--sfx');
+      ctx.fillRect(b.x0, b.y, b.x1 - b.x0, b.h);
+      ctx.globalAlpha = 1;
+      if (b.x1 - b.x0 > 30 && b.h >= 9) {
+        ctx.fillStyle = '#111'; ctx.font = '9px system-ui, sans-serif';
+        ctx.fillText(b.e.label, b.x0 + 2, b.y + b.h - 1.5, b.x1 - b.x0 - 4);
+        ctx.font = '11px system-ui, sans-serif';
+      }
+    }
     // Markers.
     const [my, mh] = ROW.markers;
     ctx.fillStyle = css('--marker');
@@ -453,7 +497,9 @@
     whereEl.textContent = `frame ${frame} · ${(frame / model.fps).toFixed(2)} s · cut #${c.i} ${c.clip} @${c.src.toFixed(2)} s`
       + `${snap ? ' · snap' : ''}`
       + (near ? ` · note #${near.i}${near.done ? ' (done)' : ''}: ${near.text}${near.reply ? ` → ${near.reply}` : ''}` : '')
-      + (found ? ` · ${found.rule}: ${found.message} → ${found.fix}` : '');
+      + (found ? ` · ${found.rule}: ${found.message} → ${found.fix}` : '')
+      + (effect && model.sfx[effect.i] ? ` · /sfx/${effect.i} ${effect.src} gain ${model.sfx[effect.i].gain}`
+        + ' (X removes it)' : '');
     showLint();
     showBox();
     drawInspect();
@@ -468,6 +514,7 @@
     model = next; key = next.key;
     const exists = new Set(model.cuts.map((c) => c.i));
     selected = new Set([...selected].filter((i) => exists.has(i)));
+    if (effect && model.sfx[effect.i]?.src !== effect.src) effect = null; // the list changed
     if (reloadEdit && changed) reloadPlayer();
     draw();
   }
@@ -935,6 +982,8 @@
     get model() { return model; }, get frame() { return frame; }, get key() { return key; },
     get selected() { return [...selected]; }, seek, edit, undo, onKey,
     xOfFrame: (f) => xOf(f / model.fps), // timeline x of a frame (tests click markers)
+    get effect() { return effect; },
+    sfxBlocks: () => sfxBlocks().map((b) => ({ i: b.e.i, x: (b.x0 + b.x1) / 2, y: b.y + b.h / 2 })),
     // Where the inspected cut's stops and ease handles are on the page (tests drive drags).
     curvePoints() {
       const c = inspected(), g = geometry(c, c.speed), box = curve.getBoundingClientRect();

@@ -1,0 +1,90 @@
+{
+ "total": 2,
+ "totalHits": 2,
+ "hits": [
+  {
+   "id": 125,
+   "pageURL": "https://pixabay.com/videos/id-125/",
+   "type": "film",
+   "tags": "flowers, yellow, blossom, nature",
+   "duration": 12,
+   "videos": {
+    "large": {
+     "url": "",
+     "width": 0,
+     "height": 0,
+     "size": 0,
+     "thumbnail": ""
+    },
+    "medium": {
+     "url": "https://cdn.pixabay.com/video/2015/08/08/125-135736646_medium.mp4",
+     "width": 1920,
+     "height": 1080,
+     "size": 12556891,
+     "thumbnail": ""
+    },
+    "small": {
+     "url": "https://cdn.pixabay.com/video/2015/08/08/125-135736646_small.mp4",
+     "width": 1280,
+     "height": 720,
+     "size": 6112281,
+     "thumbnail": ""
+    },
+    "tiny": {
+     "url": "https://cdn.pixabay.com/video/2015/08/08/125-135736646_tiny.mp4",
+     "width": 960,
+     "height": 540,
+     "size": 2581524,
+     "thumbnail": ""
+    }
+   },
+   "views": 4462,
+   "downloads": 1464,
+   "likes": 18,
+   "comments": 0,
+   "user_id": 1281706,
+   "user": "Coverr-Free-Footage",
+   "userImageURL": ""
+  },
+  {
+   "id": 126,
+   "pageURL": "https://pixabay.com/videos/id-126/",
+   "type": "film",
+   "tags": "sea, waves",
+   "duration": 40,
+   "videos": {
+    "large": {
+     "url": "",
+     "width": 0,
+     "height": 0,
+     "size": 0,
+     "thumbnail": ""
+    },
+    "medium": {
+     "url": "",
+     "width": 0,
+     "height": 0,
+     "size": 0,
+     "thumbnail": ""
+    },
+    "small": {
+     "url": "https://cdn.pixabay.com/video/2015/08/08/126-1_small.mp4",
+     "width": 1280,
+     "height": 720,
+     "size": 5000000,
+     "thumbnail": ""
+    },
+    "tiny": {
+     "url": "https://cdn.pixabay.com/video/2015/08/08/126-1_tiny.mp4",
+     "width": 960,
+     "height": 540,
+     "size": 2000000,
+     "thumbnail": ""
+    }
+   },
+   "user_id": 2,
+   "user": "seafilm"
+  }
+ ],
+ "_source": "built from the documented example at https://pixabay.com/api/docs/#api_search_videos (2026-11-20); no key here to record a live reply: bench/fetch_record.py replaces it when one is set"
+}

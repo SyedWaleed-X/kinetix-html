@@ -35,6 +35,11 @@ and rewriting files. Today:
    "at": <edit s>, "gain": 0.45}, ...]; kinds impact, sub, riser (place it to END on the
    hit), whoosh (centre it on the move), glitch; synthesised offline, same name = same
    sound, so patching a value needs no files. In your own code: `k.audio('sfx:...', {at})`.
+   A recorded sound works the same way: `fetch` it (below) and put its `path` in `src`.
+   How hard a drop lands: `/cuts/i/hit` on a drop cut (0.3..1; drafts set it from the
+   music's rise, lighter for a drop that follows another within 3 s): punch, shake and
+   scale-in scale with it, only hits >= 0.75 get the negative frame. Do not hit every drop
+   the same: a hierarchy (one big, a few strong, the rest light) reads as music.
    Type behind a subject: `rotoscope` the shot's source frames with
    `out="mattes/x.mp4"`, then `/cuts/i/matte` = `{"src": "mattes/x.mp4", "start": <start>}`.
    it costs no re-render. Eases: a name or CSS `cubic-bezier(x1, y1, x2, y2)` anywhere a
@@ -77,8 +82,9 @@ exists before `K.edit`, so it can size the edit).
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
+| Stock footage / photos / sounds (free for commercial use, credited in CREDITS.txt) | `kinetix fetch <folder> --query "ocean at dusk" --kind video`, then `--id <hit id>` | `fetch` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
-| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte | `kinetix studio <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte; the sfx row shows /sfx (click one: its path; X removes it) | `kinetix studio <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and

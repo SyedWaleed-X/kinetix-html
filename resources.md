@@ -1,8 +1,8 @@
 # resources.md — external media sources for `kinetix fetch` (Phase C3)
 
-What the stock/SFX adapters may call, how, and under which rules. Facts marked
-**(verify)** came from secondary sources during planning (2026-11-18) and must be checked
-against the live official docs when the adapter is built; never hardcode from memory.
+What the stock/SFX adapters (`kinetix.fetch`, C3) call, how, and under which rules.
+Checked against each provider's official docs on 2026-11-20 (Openverse against its live
+OpenAPI schema and real replies); what could not be checked live is marked **(unchecked)**.
 
 ## Rules every adapter follows
 - **Keys from the environment only**: `KINETIX_PEXELS_KEY`, `KINETIX_PIXABAY_KEY`,
@@ -26,10 +26,10 @@ against the live official docs when the adapter is built; never hardcode from me
 ## Providers
 | Provider | Media | Auth | Notes |
 |---|---|---|---|
-| Pexels | photos, video | API key header (`Authorization`) | Free tier 200 req/h, 20k/month; X-Ratelimit headers on success. Video endpoints are moving from `/videos/` to `/v1/videos/` **(verify which)**. Pexels License: free incl. commercial, attribution appreciated **(verify on licence page)**. |
-| Pixabay | photos, video, (music on site) | `key` query param | Responses must be cached 24 h; made for real human requests, not bulk automation; images must be downloaded, not hotlinked. Rate limit via headers (older docs: 100/min) **(verify)**. Videos endpoint returns several resolutions. |
-| Freesound APIv2 | sound effects | `token` query param (API credential from freesound.org/apiv2/apply); OAuth2 only for original-file downloads | `/apiv2/search/text/` with `filter=license:"Creative Commons 0"` (CC0 default) and duration ranges; results carry `previews` (`preview-hq-mp3`), usable without OAuth2 **(verify)**. Original files need OAuth2: use HQ previews for edits unless the user authorises. |
-| Openverse | images, audio (CC / public domain) | anonymous, or OAuth2 client-credentials token (self-registered, higher limits) | `/v1/images/` and `/v1/audio/` with `license` (cc0, by, ...) and `license_type` (commercial, modification); anonymous use is throttled and result counts capped **(verify numbers)**. Every result needs attribution unless CC0/PDM. |
+| Pexels | photos, video | header `Authorization: <key>` (no Bearer) | `GET https://api.pexels.com/v1/search` and `/v1/videos/search` (`/videos/` is deprecated), `per_page` <= 80, no duration filter on search (we filter). 200 req/h, 20k/month; `X-Ratelimit-Limit/Remaining/Reset` on 2xx only. Pexels License: free incl. commercial, modification OK, attribution not required but the API guidelines ask to credit the photographer and link Pexels: CREDITS.txt does. Videos: `video_files[]` (mp4 renditions + HLS); we take the largest mp4 with a short side <= 1080. Photos: `src.large2x`. |
+| Pixabay | photos, video | `key` query param only | `GET https://pixabay.com/api/` and `/api/videos/`, `per_page` 3-200. Results MUST be cached 24 h; real human requests, no mass downloads; download, never hotlink (`webformatURL` links expire in 24 h). 100 req / 60 s per key (`X-RateLimit-*`, 429 "API rate limit exceeded"). Videos: `videos.{large,medium,small,tiny}` (large often empty); we take medium, else small. Licence: free incl. commercial, no attribution required. The key is in the URL, so URLs are never cached, logged or put in errors. |
+| Freesound APIv2 | sound effects | header `Authorization: Token <key>` (or `token=`); OAuth2 only for originals | `GET https://freesound.org/apiv2/search/` (the docs' current name; page_size <= 150) with `filter=license:"Creative Commons 0" duration:[0 TO s]` and `fields=id,name,username,license,duration,previews,url` (with `fields`, defaults are not added). Previews (`preview-hq-mp3`, ~128 kbps) need no OAuth2. 60 req/min, 2000/day; 429 with `detail`. The licence value in replies **(unchecked)**: the adapter accepts the name or a `publicdomain/zero` URL and refuses anything else. |
+| Openverse | images, audio (CC / public domain) | anonymous; `Authorization: Bearer <token>` from `/v1/auth_tokens/register/` + `/token/` raises limits | `GET https://api.openverse.org/v1/images/` and `/v1/audio/`, `q` <= 200 chars, `license=cc0,pdm` (what we ask), `license_type`, `category`, `length`, `page_size` (20 anonymous). Measured anonymous limits (reply headers): 20/min burst, 200/day (`x-ratelimit-available-anon_*`). Audio `duration` is in MILLISECONDS. Results aggregate Freesound (CC0 previews on cdn.freesound.org), Flickr (images ~1024 px), etc.: `source` names the origin, credited as "Freesound via Openverse". Latency 0.5-9 s per search, and it answered 500/504 now and then (reported as "having trouble", nothing cached). |
 
 ## Built-in, offline, licence-free (preferred when they fit)
 - **`sfx` (Phase C2)**: procedural numpy synthesis: risers, sub drops, whooshes, impacts,

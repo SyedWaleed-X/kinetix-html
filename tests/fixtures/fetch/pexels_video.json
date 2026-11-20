@@ -1,0 +1,103 @@
+{
+ "page": 1,
+ "per_page": 40,
+ "total_results": 2,
+ "videos": [
+  {
+   "id": 1093662,
+   "width": 3840,
+   "height": 2160,
+   "duration": 12,
+   "url": "https://www.pexels.com/video/waves-crashing-on-rocks-1093662/",
+   "image": "https://images.pexels.com/videos/1093662/free-video-1093662.jpg",
+   "user": {
+    "id": 1,
+    "name": "Ana Rocha",
+    "url": "https://www.pexels.com/@ana"
+   },
+   "video_files": [
+    {
+     "id": 1,
+     "quality": "uhd",
+     "file_type": "video/mp4",
+     "width": 3840,
+     "height": 2160,
+     "fps": 25,
+     "link": "https://videos.pexels.com/video-files/1093662/1093662-uhd_3840_2160_25fps.mp4"
+    },
+    {
+     "id": 2,
+     "quality": "hd",
+     "file_type": "video/mp4",
+     "width": 1920,
+     "height": 1080,
+     "fps": 25,
+     "link": "https://videos.pexels.com/video-files/1093662/1093662-hd_1920_1080_25fps.mp4"
+    },
+    {
+     "id": 3,
+     "quality": "sd",
+     "file_type": "video/mp4",
+     "width": 960,
+     "height": 540,
+     "fps": 25,
+     "link": "https://videos.pexels.com/video-files/1093662/1093662-sd_960_540_25fps.mp4"
+    },
+    {
+     "id": 4,
+     "quality": "hls",
+     "file_type": "video/mp4",
+     "width": null,
+     "height": null,
+     "fps": null,
+     "link": "https://player.vimeo.com/external/1093662.m3u8"
+    }
+   ],
+   "video_pictures": []
+  },
+  {
+   "id": 2499611,
+   "width": 1080,
+   "height": 1920,
+   "duration": 31,
+   "url": "https://www.pexels.com/video/surfer-at-dusk-2499611/",
+   "image": "https://images.pexels.com/videos/2499611/free-video-2499611.jpg",
+   "user": {
+    "id": 2,
+    "name": "Joey Farina",
+    "url": "https://www.pexels.com/@joey"
+   },
+   "video_files": [
+    {
+     "id": 5,
+     "quality": "hd",
+     "file_type": "video/mp4",
+     "width": 1440,
+     "height": 2560,
+     "fps": 25,
+     "link": "https://videos.pexels.com/video-files/2499611/2499611-uhd_1440_2560_30fps.mp4"
+    },
+    {
+     "id": 6,
+     "quality": "hd",
+     "file_type": "video/mp4",
+     "width": 1080,
+     "height": 1920,
+     "fps": 25,
+     "link": "https://videos.pexels.com/video-files/2499611/2499611-hd_1080_1920_30fps.mp4"
+    },
+    {
+     "id": 7,
+     "quality": "sd",
+     "file_type": "video/mp4",
+     "width": 360,
+     "height": 640,
+     "fps": 25,
+     "link": "https://videos.pexels.com/video-files/2499611/2499611-sd_360_640_30fps.mp4"
+    }
+   ],
+   "video_pictures": []
+  }
+ ],
+ "_source": "built from the documented example at https://www.pexels.com/api/documentation/#videos-search (2026-11-20); no key here to record a live reply: bench/fetch_record.py replaces it when one is set"
+}

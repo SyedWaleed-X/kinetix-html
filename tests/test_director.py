@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from dataclasses import replace
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
@@ -410,3 +411,26 @@ def test_a_cubic_bezier_ease_is_the_css_curve() -> None:
     assert director.consumed_s(stops, 60) == pytest.approx(
         sum(0.5 + 1.5 * (i + 0.5) / 60 for i in range(60)) / 60, abs=1e-12
     ), "a diagonal bezier integrates like linear"
+
+
+def test_each_drop_hits_as_hard_as_the_music_and_the_phrasing_say() -> None:
+    # 100 Hz energy: 0.2, up to 0.8 at 2 s, down to 0.5 at 6 s, up to 0.8 at 8 s.
+    energy = [0.2] * 200 + [0.8] * 400 + [0.5] * 200 + [0.8] * 200
+    assert director.drop_rises(energy, 100.0, (2.0, 8.0, 9.0)) == (0.6, 0.3, 0.0)
+    hits = director.drop_hits((2.0, 8.0, 9.5, 14.0), (0.6, 0.3, 0.6, 0.1), big_s=8.0)
+    # The big drop lands fully; a follow-up within 3 s lands at 0.55 of its strength; a
+    # weak rise never goes below the floor (it is still a cut on new footage).
+    assert hits == {2.0: 1.0, 8.0: 1.0, 9.5: 0.55, 14.0: director.HIT_FLOOR}
+    music = replace(MUSIC, rises=(0.3, 0.6))  # drops at 4.0 and 10.0; big = the second
+    footage = [director.Footage("a.mp4", Fraction(30), 900, ((0, 900),), (), (0.5,) * 900)]
+    plan = director.plan(footage, music)
+    assert {c.at_s: c.hit for c in plan.cuts if c.on_drop} == {4.0: 0.5, 10.0: 1.0}
+    assert all(c.hit == 0 for c in plan.cuts if not c.on_drop)
+    gains = {e.at: e.gain for e in director.sound_effects(plan, BEAT) if "impact" in e.src}
+    assert gains == {
+        4.0: director.SFX_GAINS["impact"] * 0.5,
+        10.0: director.SFX_GAINS["impact_big"],
+    }
+    cuts = json.loads(director.timeline_json(plan, {}, "music.m4a", ""))["cuts"]
+    assert [c.get("hit") for c in cuts if c["drop"]] == [0.5, 1.0]
+    assert all("hit" not in c for c in cuts if not c["drop"])

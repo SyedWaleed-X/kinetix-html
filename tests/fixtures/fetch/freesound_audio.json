@@ -1,0 +1,42 @@
+{
+ "count": 3,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 351256,
+   "name": "Deep Whoosh #1",
+   "username": "Kinoton",
+   "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "duration": 3.155,
+   "url": "https://freesound.org/people/Kinoton/sounds/351256/",
+   "previews": {
+    "preview-hq-mp3": "https://cdn.freesound.org/previews/351/351256_2247456-hq.mp3",
+    "preview-lq-mp3": "https://cdn.freesound.org/previews/351/351256_2247456-lq.mp3"
+   }
+  },
+  {
+   "id": 400000,
+   "name": "Attribution whoosh",
+   "username": "someone",
+   "license": "https://creativecommons.org/licenses/by/4.0/",
+   "duration": 1.2,
+   "url": "https://freesound.org/people/someone/sounds/400000/",
+   "previews": {
+    "preview-hq-mp3": "https://cdn.freesound.org/previews/400/400000_1-hq.mp3"
+   }
+  },
+  {
+   "id": 582411,
+   "name": "Short Flashback Transition",
+   "username": "SoshJam",
+   "license": "Creative Commons 0",
+   "duration": 3.3085,
+   "url": "https://freesound.org/people/SoshJam/sounds/582411/",
+   "previews": {
+    "preview-hq-mp3": "https://cdn.freesound.org/previews/582/582411_1-hq.mp3"
+   }
+  }
+ ],
+ "_source": "built from the documented example at https://freesound.org/docs/api/resources_apiv2.html#search-resources (2026-11-20); no key here to record a live reply: bench/fetch_record.py replaces it when one is set"
+}

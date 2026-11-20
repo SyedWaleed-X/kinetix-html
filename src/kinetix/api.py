@@ -42,6 +42,7 @@ from kinetix import (
 from kinetix import captions as captions_pass
 from kinetix import export as export_pass
 from kinetix import faces as faces_pass
+from kinetix import fetch as fetch_pass
 from kinetix import flow as flow_pass
 from kinetix import proxy as proxy_pass
 from kinetix import (
@@ -643,12 +644,16 @@ def _footage(summary: ClipSummary) -> director.Footage:
 
 
 def _music(clips: list[ClipSummary]) -> director.Music | None:
-    """The beat source: a music file if there is one, else the video with the most beats."""
-    for clip in clips:
-        if clip.kind == "audio" and clip.analysis and clip.beat_count:
-            full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
-            beats, drops = tuple(full["beats_s"]), tuple(full["drops_s"])
-            return director.Music(clip.name, clip.duration_s, beats, drops)
+    """The beat source: the longest music file if there is one, else the video with the most
+    beats. Longest, not first: a sound effect fetched into the folder (assets/... sorts
+    before music.m4a) would otherwise become the edit's clock."""
+    tracks = [c for c in clips if c.kind == "audio" and c.analysis and c.beat_count]
+    if tracks:
+        clip = max(tracks, key=lambda c: c.duration_s)
+        full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+        beats, drops = tuple(full["beats_s"]), tuple(full["drops_s"])
+        rises = director.drop_rises(full["energy"], float(full["grid_hz"]), drops)
+        return director.Music(clip.name, clip.duration_s, beats, drops, rises)
     videos = sorted(
         (c for c in clips if c.kind == "video" and c.beat_count), key=lambda c: -c.beat_count
     )
@@ -660,7 +665,8 @@ def _music(clips: list[ClipSummary]) -> director.Music | None:
     audio = full["audio"]
     beats = tuple(b / rate for b in audio["beat_frames"])
     drops = tuple(d / rate for d in audio["drop_frames"])
-    return director.Music(clip.name, clip.duration_s, beats, drops)
+    rises = director.drop_rises(audio["energy"], rate, drops)
+    return director.Music(clip.name, clip.duration_s, beats, drops, rises)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1577,3 +1583,78 @@ def faces(src: str, frames: str) -> Faces:
                 tmp.write_text(json.dumps([asdict(b) for b in boxes]), encoding="utf-8")
         found.append(FrameFaces(frame, round(frame / float(video.fps), 4), boxes))
     return Faces(found, round(time.perf_counter() - started, 3))
+
+
+@dataclass(frozen=True, slots=True)
+class Found:
+    id: str  # pass to fetch(id=...) to download
+    title: str
+    seconds: float  # 0 for images
+    size: str  # "1920x1080" ("" for audio)
+    licence: str  # pexels | pixabay | cc0 | pdm: all free for commercial use, none owe credit
+    author: str
+
+
+@dataclass(frozen=True, slots=True)
+class Fetched:
+    provider: str
+    found: list[Found]  # a search's hits (empty after a download)
+    path: str  # a download: relative to the folder, use it as-is in the edit
+    credit: str  # the line appended to the folder's CREDITS.txt
+    cached: bool
+    notes: list[str]
+    seconds: float
+
+
+def fetch(
+    edit: str,
+    query: str = "",
+    kind: str = "video",
+    id: str = "",
+    provider: str = "",
+    seconds: float = 0.0,
+) -> Fetched:
+    """Stock footage, photos and sound effects. query -> up to 12 hits (kind video|image|audio,
+    seconds = at most this long); then id=<a hit's id> downloads it into edit's folder (an edit
+    or a clips folder before `draft`) as assets/<provider>/..., credited in CREDITS.txt. Free
+    for commercial use only (Pexels/Pixabay licences, CC0). Keys: KINETIX_PEXELS_KEY,
+    KINETIX_PIXABAY_KEY, KINETIX_FREESOUND_TOKEN; audio and images work without (Openverse).
+    Searches cached 24 h; prefer sfx:<kind> names for whooshes and hits (offline, instant).
+    """
+    started = time.perf_counter()
+    root = Path(edit)
+    folder = root.parent if root.is_file() else root
+    if not folder.is_dir():
+        raise KinetixError(f"no folder at {edit}", fix="pass an edit's folder or a clips folder")
+    if id:
+        got = fetch_pass.download(id, folder.resolve())
+        return Fetched(
+            provider=got.hit.id.split(":", 1)[0],
+            found=[],
+            path=got.path.relative_to(folder.resolve()).as_posix(),
+            credit=got.credit,
+            cached=got.cached,
+            notes=[],
+            seconds=round(time.perf_counter() - started, 3),
+        )
+    result = fetch_pass.search(query, kind, provider, seconds)
+    found = [
+        Found(
+            id=h.id,
+            title=h.title[:60],
+            seconds=h.seconds,
+            size=f"{h.width}x{h.height}" if h.width else "",
+            licence=h.licence,
+            author=h.author[:40],
+        )
+        for h in result.hits
+    ]
+    return Fetched(
+        provider=result.provider,
+        found=found,
+        path="",
+        credit="",
+        cached=result.cached,
+        notes=result.notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )

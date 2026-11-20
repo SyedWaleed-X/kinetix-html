@@ -133,6 +133,29 @@ def test_requests_become_ops_or_say_what_is_wrong() -> None:
     assert guard == {"op": "test", "path": "/cuts/1/at", "value": 2.0}, "lost races fail"
 
 
+def test_sound_effects_are_a_row_and_a_removal_is_guarded(clip: Path, tmp_path: Path) -> None:
+    shutil.copyfile(clip, tmp_path / "hit.mp4")  # a file effect: its length is probed
+    edit = tmp_path / "edit.html"
+    rows = [
+        studio.effect_row(
+            edit, 0, {"src": "sfx:riser?seconds=1.5&seed=2", "at": 3.0, "gain": 0.45}
+        ),
+        studio.effect_row(edit, 1, {"src": "hit.mp4", "at": 4.5, "gain": 0.5}),
+        studio.effect_row(edit, 2, {"src": "sfx:boom", "at": 6.0, "gain": 1}),
+    ]
+    assert rows[0] == {"i": 0, "src": "sfx:riser?seconds=1.5&seed=2", "at": 3.0,
+                       "seconds": 1.5, "gain": 0.45, "label": "riser"}  # fmt: skip
+    assert (rows[1]["seconds"], rows[1]["label"]) == (4.5, "hit")  # 135 frames at 30 fps
+    assert (rows[2]["seconds"], rows[2]["label"]) == (0.0, "? sfx:boom"), "shown, to be removed"
+    doc = {**_doc(), "sfx": [{"src": "sfx:sub", "at": 1.0, "gain": 0.7}]}
+    assert studio.ops_for(doc, {"kind": "remove_sfx", "i": 0, "src": "sfx:sub"}) == [
+        {"op": "test", "path": "/sfx/0/src", "value": "sfx:sub"},
+        {"op": "remove", "path": "/sfx/0"},
+    ]
+    with pytest.raises(KinetixError, match="no sound effect /sfx/3"):
+        studio.ops_for(doc, {"kind": "remove_sfx", "i": 3, "src": "sfx:sub"})
+
+
 def _tiny_page(tmp_path: Path) -> Path:
     """A 2-frame edit exposing `k`: the runtime's own k.ramp and K.key to evaluate."""
     folder = tmp_path / "ramp"
@@ -319,8 +342,28 @@ def test_the_studio_page_edits_the_timeline_through_patches(clip: Path, tmp_path
             x = page.evaluate("() => studio.xOfFrame(150)")
             box = page.locator("#tl").bounding_box()
             assert box is not None
-            page.mouse.click(box["x"] + x, box["y"] + 176)
+            page.mouse.click(box["x"] + x, box["y"] + 210)
             page.wait_for_function("() => studio.frame === 150")
+            # The sfx row (C3): an agent adds two effects; a click on one selects it and goes
+            # to it, X removes exactly that one (a guarded patch), Ctrl+Z brings it back.
+            effects = [
+                {"op": "add", "path": "/sfx/-", "value": {"src": src, "at": at, "gain": 0.4}}
+                for src, at in (("sfx:riser?seconds=1&seed=0", 1.0), ("sfx:impact", 2.0))
+            ]
+            before = json.loads(data.read_text(encoding="utf-8"))["sfx"]  # drafts write a list
+            api.patch(str(edit.parent), json.dumps(effects))
+            n = len(before) + 2
+            page.wait_for_function(f"() => studio.model.sfx.length === {n}")
+            impact = page.evaluate(f"() => studio.sfxBlocks().find((b) => b.i === {n - 1})")
+            page.mouse.click(box["x"] + impact["x"], box["y"] + impact["y"])
+            page.wait_for_function("() => studio.frame === 120")
+            assert f"/sfx/{n - 1} sfx:impact gain 0.4" in page.inner_text("#where")
+            page.keyboard.press("x")
+            page.wait_for_function(f"() => studio.model.sfx.length === {n - 1}")
+            left = json.loads(data.read_text(encoding="utf-8"))["sfx"]
+            assert [e["src"] for e in left[len(before) :]] == ["sfx:riser?seconds=1&seed=0"]
+            page.keyboard.press("Control+z")
+            page.wait_for_function(f"() => studio.model.sfx.length === {n}")
     assert len(json.loads(data.read_text(encoding="utf-8"))["cuts"]) == len(cuts) + 1
 
 

@@ -26,7 +26,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, analyze, ingest, inspect_frames, rotoscope, depth, flow, draft, match_cuts, new_edit, render_frames, export, review, patch, undo, variants, captions, faces (18; ADR-056) |
+| `api` | **the capability functions** (the product surface): probe, analyze, ingest, inspect_frames, rotoscope, depth, flow, draft, match_cuts, new_edit, render_frames, export, review, patch, undo, variants, captions, faces, fetch (19; ADR-056, ADR-065) |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit; in the MCP server it works ahead (a draft's first render is queued as the draft returns, ADR-060) |
@@ -47,6 +47,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `captions` | pure: frame-timed words -> phrases (pauses, sentence ends, balanced lines by exact DP) in seconds |
 | `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
 | `sfx` | sound effects synthesised in numpy by name (`sfx:<kind>?seconds=&seed=`), cached WAVs that the preview's media route and the export's mix both resolve (ADR-064) |
+| `fetch` | stock media (C3): Pexels/Pixabay (video, photos), Freesound (CC0 sounds), Openverse (CC0/PDM photos and sounds, no key): search (<= 12 licence-checked hits, cached 24 h) -> download by id into `<folder>/assets/<provider>/`, cached by id, a line in CREDITS.txt; keys from env vars only; all network through `request`/`save` (tests replace them with recorded replies; ADR-065) |
 | `serve`, `browser` | loopback server (routes, mounts, GET handlers, POST handlers, PUT sink, Range); Chrome launch/probe |
 | `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over `/__kinetix/studio/{model,key,thumb,select,edit,undo}`; split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057); notes go to `directives.json`, which `review` reads (ADR-059); E = the cut inspector: speed stops and cubic-bezier handles dragged on the edit's own K.key, effect stack toggles (`speed` / `fx` edits, ADR-060); the last `review` (`.kinetix/review.json`) as finding markers, R reviews (ADR-062); O = click roto on a shot's first source frame (resident SAM2, `roto.click_mask`), Enter bakes /cuts/i/matte (ADR-063) |
 | `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |
@@ -147,6 +148,7 @@ reviews/<key>.json                the segment keys an edit had at its last revie
 inspect/<key>.png  frames/<key>.png   source frames; rendered edit frames
 segments/<key>.h264               export segments
 exports/<key>.json  audio/<key>.m4a   last plan per project; cached audio mix
+fetch/<key>.json  fetch/<key>.bin .json   stock searches (24 h) and hits by id; downloaded files + their credit
 ```
 `models/` holds weights, `models/libs/` the web libraries, `models/fonts/` the typefaces
 and `models/cuda12/` native runtime DLLs (all pinned by sha256 in `vendor.toml`); `vendor/` holds pinned research repos. None of

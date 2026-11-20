@@ -22,7 +22,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from kinetix import api, cache, director, media, project, roto, sheet, timeline
+from kinetix import api, cache, director, media, project, roto, sfx, sheet, timeline
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import LocalServer, Route
@@ -34,7 +34,7 @@ MIN_SHOT_FRAMES = 3  # a split, roll or delete never leaves a shot shorter than 
 ENERGY_POINTS = 2400  # the energy row: enough for a 2400 px wide timeline
 THUMB_WIDTH = 160
 STUDIO_PAGE = Path(__file__).parent / "runtime" / "studio.html"
-EDIT_KINDS = ("split", "roll", "delete", "marker", "apply", "speed", "fx")
+EDIT_KINDS = ("split", "roll", "delete", "marker", "apply", "speed", "fx", "remove_sfx")
 MAX_SPEED = 16.0  # the curve editor's ceiling: past it a shot is a flash, not a ramp
 
 
@@ -344,6 +344,8 @@ def ops_for(
             return speed_ops(doc, i, request["stops"], clip_s(str(doc["cuts"][i]["clip"])))
         if kind == "fx":
             return fx_ops(doc, int(request["cut"]), request)
+        if kind == "remove_sfx":
+            return remove_sfx_ops(doc, int(request["i"]), str(request["src"]))
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise KinetixError(
             f"studio {kind} request is missing or has a bad field: {exc}",
@@ -352,7 +354,44 @@ def ops_for(
     raise KinetixError(f"unknown studio edit {kind!r}", fix=f"one of {', '.join(EDIT_KINDS)}")
 
 
+def remove_sfx_ops(doc: Json, i: int, src: str) -> list[dict[str, Json]]:
+    """Remove /sfx/i, guarded on its src: if someone changed the list since the page drew
+    it, the test fails instead of removing another effect."""
+    effects = doc.get("sfx") if isinstance(doc, dict) else None
+    if not isinstance(effects, list) or not 0 <= i < len(effects):
+        raise KinetixError(f"no sound effect /sfx/{i}", fix="reload the Studio: the list changed")
+    return [
+        {"op": "test", "path": f"/sfx/{i}/src", "value": src},
+        {"op": "remove", "path": f"/sfx/{i}"},
+    ]
+
+
 # --- what the page draws ------------------------------------------------------------------
+
+
+def effect_row(edit: Path, i: int, entry: Json) -> dict[str, Json]:
+    """One /sfx entry as the sfx row draws it: its index (/sfx/i), edit seconds, length in
+    seconds (an sfx: name says it; a file is probed), gain and a short label. A name or a
+    file that does not resolve still shows, labelled, so it can be found and removed."""
+    src = str(entry.get("src", "")) if isinstance(entry, dict) else ""
+    at = float(entry.get("at", 0)) if isinstance(entry, dict) else 0.0
+    gain = float(entry.get("gain", 1)) if isinstance(entry, dict) else 1.0
+    try:
+        if sfx.is_sfx(src):
+            spec = sfx.parse(src)
+            seconds, label = spec.seconds, spec.kind
+        else:
+            seconds, label = media.probe((edit.parent / src).resolve()).duration_s, Path(src).stem
+    except KinetixError:
+        seconds, label = 0.0, f"? {src[:24]}"
+    return {
+        "i": i,
+        "src": src,
+        "at": at,
+        "seconds": round(seconds, 3),
+        "gain": gain,
+        "label": label,
+    }
 
 
 def _peaks(values: list[float], rate: float) -> tuple[list[float], float]:
@@ -528,7 +567,8 @@ def add_note(edit: Path, request: Json) -> api.Patched:
 
 def model(edit: Path) -> dict[str, Json]:
     """Everything the timeline draws, in edit seconds: cuts in time order with their
-    timeline index `i` (= /cuts/i), drops, markers, the music's beats and energy."""
+    timeline index `i` (= /cuts/i), drops, sound effects (/sfx/i), markers, the music's
+    beats and energy."""
     doc, _ = timeline.read(edit.parent / api.DATA_FILE)
     order = _order(doc)
     frames = int(doc["frames"])
@@ -553,6 +593,7 @@ def model(edit: Path) -> dict[str, Json]:
         "title": doc.get("title", ""),
         "cuts": cuts,
         "drops": list(doc.get("drops", [])),
+        "sfx": [effect_row(edit, i, e) for i, e in enumerate(doc.get("sfx") or [])],
         "markers": list(doc.get("markers", [])),
         "notes": notes(edit),
         "review": last_review(edit),

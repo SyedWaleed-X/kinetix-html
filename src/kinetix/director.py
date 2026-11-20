@@ -26,7 +26,7 @@ import itertools
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -182,6 +182,7 @@ class Music:
     duration_s: float
     beats_s: tuple[float, ...]
     drops_s: tuple[float, ...]
+    rises: tuple[float, ...] = ()  # each drop's energy rise (drop_rises); () = all equal
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +197,45 @@ class Cut:
     whip_deg: float | None = None  # whip INTO this shot, content travelling this way
     match: float | None = None  # a match cut INTO this shot: direction agreement (cos)
     voice: bool = False  # the clip's own speech plays over this shot (music ducked)
+    hit: float = 0.0  # on a drop: how hard it lands, HIT_FLOOR..1 (drop_hits)
+
+
+# How hard each drop lands. A 60 s draft hit all 16 drops with the same punch, shake,
+# negative frame and impact, which reads as monotone (ADR-056). The music's own rise sets
+# the hit, but a looped track rises the same at every drop (0.195-0.224 on the A9 music), so
+# phrasing matters as much: a drop within FOLLOW_S of the previous one answers it and lands
+# lighter. The big drop always lands fully (ADR-066).
+FOLLOW_S = 3.0
+FOLLOW = 0.55
+HIT_FLOOR = 0.3  # a drop is still a cut on new footage: it never vanishes entirely
+RISE_WINDOW_S = 0.5  # ears.DROP_WINDOW_S: the rise is measured the way drops are found
+
+
+def drop_rises(energy: Sequence[float], hz: float, drops_s: Sequence[float]) -> tuple[float, ...]:
+    """Each drop's rise: mean energy over RISE_WINDOW_S after it minus the same before it
+    (energy 0..1 on a grid of ``hz`` samples per second, as the analysis stores it)."""
+    curve = np.asarray(energy, dtype=np.float64)
+    window = max(1, round(hz * RISE_WINDOW_S))
+    rises = []
+    for drop in drops_s:
+        i = min(max(round(drop * hz), 1), len(curve) - 1)
+        after, before = curve[i : i + window], curve[max(0, i - window) : i]
+        rises.append(round(float(after.mean() - before.mean()), 4) if len(after) else 0.0)
+    return tuple(rises)
+
+
+def drop_hits(drops_s: Sequence[float], rises: Sequence[float], big_s: float) -> dict[float, float]:
+    """drop time -> hit (HIT_FLOOR..1): its rise against the strongest, lighter when it
+    follows the previous drop within FOLLOW_S, 1 on the big drop."""
+    top = max((r for r in rises if r > 0), default=0.0)
+    hits: dict[float, float] = {}
+    for n, drop in enumerate(drops_s):
+        strength = rises[n] / top if top and n < len(rises) and rises[n] > 0 else 1.0
+        if n and drop - drops_s[n - 1] < FOLLOW_S:
+            strength *= FOLLOW
+        big = abs(drop - big_s) < 1e-6
+        hits[drop] = 1.0 if big else round(max(HIT_FLOOR, min(1.0, strength)), 2)
+    return hits
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,6 +574,7 @@ def plan(
     starts = cut_times(music, length)
     drops = [d for d in music.drops_s if d < length]
     big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
+    hits = drop_hits(drops, music.rises, big)  # drops keep music.drops_s order: rises align
     window: tuple[float, float] | None = None
     if voice is not None and voice.length_s <= VOICE_SHARE * length:
         avoid = [(d, d) for d in drops]
@@ -612,6 +653,7 @@ def plan(
             Cut(
                 round(at, 4), round(end - at, 4), clip, round(start / float(fps), 4), section,
                 on_drop, stops, whip, round(match, 3) if match is not None else None,
+                hit=next((h for d, h in hits.items() if abs(at - d) < 1e-6), 0.0),
             )
         )  # fmt: skip
         end_frame = start + math.ceil(source_s * fps)
@@ -817,6 +859,8 @@ def timeline_json(
                 "speed": [list(stop) for stop in c.speed],
                 "whip": c.whip_deg,
                 "match": c.match,
+                # How hard a drop lands (0.3..1): its punch, shake, scale-in and impact.
+                **({"hit": c.hit} if c.on_drop else {}),
             }
             for c in plan.cuts
         ],
@@ -837,8 +881,8 @@ def timeline_json(
 
 
 # Sound effects a draft places (C2, kinetix.sfx), level = the track's gain. Restrained on
-# purpose: drafts hit all their drops the same way already (ADR-056 found 16 identical hits
-# monotone), so only the big drop gets the full riser + sub + impact.
+# purpose: only the big drop gets the full riser + sub + impact; every other drop's impact
+# is SFX_GAINS["impact"] times its hit (drop_hits), so follow-up drops sound lighter too.
 SFX_GAINS = {"riser": 0.45, "sub": 0.7, "impact_big": 0.6, "impact": 0.3, "whoosh": 0.3}
 RISER_BEATS = 4  # one bar into the big drop
 WHOOSH_S = 0.5  # centred on the whip's cut
@@ -877,9 +921,11 @@ def sound_effects(plan: Plan, period_s: float) -> list[Effect]:
         put("riser", rise, big - rise, SFX_GAINS["riser"], 0)
         put("sub", 2.5, big, SFX_GAINS["sub"], 0)
         put("impact", 1.2, big, SFX_GAINS["impact_big"], 0)
+    hit_at = {c.at_s: c.hit for c in plan.cuts if c.on_drop}
     for k, drop in enumerate(plan.drops_s):
         if abs(drop - big) > 1 / EDIT_FPS:
-            put("impact", 0.8, drop, SFX_GAINS["impact"], k + 1)
+            hit = hit_at.get(drop, 1.0)
+            put("impact", 0.8, drop, round(SFX_GAINS["impact"] * hit, 3), k + 1)
     for k, cut in enumerate(c for c in plan.cuts if c.whip_deg is not None):
         put("whoosh", WHOOSH_S, cut.at_s - WHOOSH_S / 2, SFX_GAINS["whoosh"], k)
     return sorted(placed, key=lambda e: e.at)

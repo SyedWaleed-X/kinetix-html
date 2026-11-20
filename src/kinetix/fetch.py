@@ -1,0 +1,565 @@
+"""Stock media (C3): search Pexels, Pixabay, Freesound and Openverse, download into a folder's
+assets/, credit every file. Provider facts and rules live in resources.md (checked 2026-11-20).
+
+Two calls an agent makes: `search` (<= 12 hits, cached 24 h by query: Pixabay requires it and
+it keeps agents from spending quota on repeats) and `download` (by a hit's id, cached by
+content forever, copied into `<folder>/assets/<provider>/`, a line appended to CREDITS.txt).
+Keys come from the environment only and never reach a cache file, an error or a reply.
+Every network byte goes through `request` and `save`, which the tests replace with
+recorded responses: no test touches the network.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from kinetix import cache
+from kinetix.errors import KinetixError
+
+FETCH_VERSION = 1  # part of every fetch cache key: bump when a hit's fields or renditions change
+KINDS = ("video", "image", "audio")
+RESULTS = 12  # resources.md: a search returns at most 12 hits (bounded replies)
+SEARCH_TTL_S = 24 * 3600  # Pixabay: "requests must be cached for 24 hours"
+TIMEOUT_S = 30
+USER_AGENT = "kinetix-html/0.1 (local video editor)"
+CREDITS = "CREDITS.txt"
+# Asking for more than we return leaves room for the licence and length filters below.
+ASK = {"pexels": 40, "pixabay": 40, "freesound": 30, "openverse": 20}  # openverse anon max 20
+
+
+@dataclass(frozen=True, slots=True)
+class Provider:
+    name: str
+    kinds: tuple[str, ...]
+    env: str  # the key's environment variable
+    key_page: str  # where a person gets a free key
+    needs_key: bool
+
+
+PROVIDERS = {
+    p.name: p
+    for p in (
+        Provider(
+            "pexels", ("video", "image"), "KINETIX_PEXELS_KEY", "https://www.pexels.com/api/", True
+        ),
+        Provider(
+            "pixabay",
+            ("video", "image"),
+            "KINETIX_PIXABAY_KEY",
+            "https://pixabay.com/api/docs/",
+            True,
+        ),
+        Provider(
+            "freesound",
+            ("audio",),
+            "KINETIX_FREESOUND_TOKEN",
+            "https://freesound.org/apiv2/apply",
+            True,
+        ),
+        # Anonymous works (20/min, 200/day, measured from its headers); a token raises it.
+        Provider(
+            "openverse",
+            ("image", "audio"),
+            "KINETIX_OPENVERSE_TOKEN",
+            "https://api.openverse.org/v1/#tag/auth",
+            False,
+        ),
+    )
+}
+# Which provider answers a kind when the caller names none: the first with a key set, then
+# the first that needs none. Openverse's Freesound mirror gives CC0 effects with no key at all.
+ORDER = {
+    "video": ("pexels", "pixabay"),
+    "image": ("pexels", "pixabay", "openverse"),
+    "audio": ("freesound", "openverse"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Hit:
+    """One search result with everything a download and its credit line need."""
+
+    id: str  # "<provider>:<kind>/<native id>": what `download` takes
+    title: str
+    author: str
+    licence: str  # "pexels", "pixabay", "cc0", "pdm"
+    seconds: float  # 0 for images
+    width: int
+    height: int
+    url: str  # the rendition we download (never hotlinked into an edit)
+    page: str  # the provider's page for this item: the credit's link
+    ext: str
+    via: str = ""  # where an aggregator (Openverse) found it: "freesound", "flickr"
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    status: int
+    headers: dict[str, str]
+    body: bytes
+
+
+def request(url: str, headers: dict[str, str]) -> Reply:
+    """The one HTTP GET for API calls. An HTTP error is a Reply (callers read 429 vs 401)."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **headers})  # noqa: S310
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as response:  # noqa: S310
+            return Reply(
+                response.status,
+                {k.lower(): v for k, v in response.headers.items()},
+                response.read(),
+            )
+    except urllib.error.HTTPError as error:
+        return Reply(error.code, {k.lower(): v for k, v in error.headers.items()}, error.read())
+    except urllib.error.URLError as error:
+        raise KinetixError(
+            f"cannot reach {urllib.parse.urlsplit(url).netloc}: {error.reason}",
+            fix="check the network; sfx:<kind> names synthesise effects offline",
+        ) from error
+
+
+def save(url: str, dest: Path) -> int:
+    """Stream one file to `dest` (videos are tens of MB: never held in memory). Bytes written."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as response, dest.open("wb") as out:  # noqa: S310
+            shutil.copyfileobj(response, out, 1 << 20)
+    except urllib.error.HTTPError as error:
+        raise KinetixError(
+            f"download failed: HTTP {error.code} from {urllib.parse.urlsplit(url).netloc}",
+            fix="search again (provider links expire) and download the new id",
+        ) from error
+    except urllib.error.URLError as error:
+        raise KinetixError(
+            f"cannot reach {urllib.parse.urlsplit(url).netloc}: {error.reason}",
+            fix="check the network",
+        ) from error
+    return dest.stat().st_size
+
+
+def api_key(provider: Provider) -> str:
+    value = os.environ.get(provider.env, "").strip()
+    if provider.needs_key and not value:
+        raise KinetixError(
+            f"{provider.name} needs an API key in {provider.env}",
+            fix=f"get a free key at {provider.key_page}, then set {provider.env}",
+        )
+    return value
+
+
+def choose(kind: str, provider: str) -> tuple[Provider, str]:
+    """The provider for this search and, when it was picked for the caller, why."""
+    if kind not in KINDS:
+        raise KinetixError(f"unknown kind {kind!r}", fix="kind is one of: " + ", ".join(KINDS))
+    if provider:
+        chosen = PROVIDERS.get(provider)
+        if chosen is None or kind not in chosen.kinds:
+            able = ", ".join(p for p in ORDER[kind])
+            raise KinetixError(f"{provider!r} has no {kind}", fix=f"provider is one of: {able}")
+        return chosen, ""
+    names = ORDER[kind]
+    for name in names:
+        if os.environ.get(PROVIDERS[name].env, "").strip():
+            return PROVIDERS[name], ""
+    for name in names:
+        if not PROVIDERS[name].needs_key:
+            unset = ", ".join(PROVIDERS[n].env for n in names if PROVIDERS[n].needs_key)
+            return PROVIDERS[name], f"{name} (no key needed); {unset} not set"
+    first = PROVIDERS[names[0]]
+    raise KinetixError(
+        f"{kind} search needs a key: " + " or ".join(PROVIDERS[n].env for n in names),
+        fix=f"get a free key at {first.key_page}, then set {first.env}",
+    )
+
+
+def _quota(reply: Reply) -> str:
+    """What is left of the provider's limit, from its own headers (names differ per provider)."""
+    h = reply.headers
+    if "x-ratelimit-remaining" in h:  # Pexels (monthly), Pixabay (per 60 s)
+        return f"{h['x-ratelimit-remaining']}/{h.get('x-ratelimit-limit', '?')} requests left"
+    burst = h.get("x-ratelimit-available-anon_burst")
+    if burst is not None:  # Openverse anonymous: per minute and per day
+        day = h.get("x-ratelimit-available-anon_sustained", "?")
+        return f"{burst} this minute, {day} today"
+    return ""
+
+
+def _checked(provider: Provider, reply: Reply) -> object:
+    if reply.status == 429:
+        wait = reply.headers.get("retry-after") or reply.headers.get("x-ratelimit-reset", "")
+        detail = reply.body[:200].decode("utf-8", "replace").strip()
+        raise KinetixError(
+            f"{provider.name} rate limit reached: {detail}" + (f" (reset {wait})" if wait else ""),
+            fix="searches are cached 24 h: reuse a query, wait, or pass another provider",
+        )
+    if reply.status in (401, 403):
+        raise KinetixError(
+            f"{provider.name} refused the key in {provider.env} (HTTP {reply.status})",
+            fix=f"check the key at {provider.key_page}",
+        )
+    if reply.status >= 500:  # Openverse answered 504 to a live image search while testing
+        raise KinetixError(
+            f"{provider.name} is having trouble (HTTP {reply.status})",
+            fix="try again in a minute; nothing was cached",
+        )
+    if reply.status != 200:
+        detail = reply.body[:200].decode("utf-8", "replace").strip()
+        raise KinetixError(
+            f"{provider.name} answered HTTP {reply.status}: {detail}", fix="try another query"
+        )
+    try:
+        return json.loads(reply.body)
+    except json.JSONDecodeError as error:
+        raise KinetixError(
+            f"{provider.name} sent something that is not JSON", fix="try again later"
+        ) from error
+
+
+def search_url(
+    provider: Provider, kind: str, text: str, seconds: float, key: str
+) -> tuple[str, dict[str, str]]:
+    """URL and headers of one search. Keys travel in headers where the provider allows it."""
+    q = urllib.parse.quote_plus
+    n = ASK[provider.name]
+    if provider.name == "pexels":
+        base = (
+            "https://api.pexels.com/v1/videos/search"
+            if kind == "video"
+            else "https://api.pexels.com/v1/search"
+        )
+        return f"{base}?query={q(text)}&per_page={n}", {"Authorization": key}
+    if provider.name == "pixabay":  # the key can only be a query parameter here
+        base = "https://pixabay.com/api/videos/" if kind == "video" else "https://pixabay.com/api/"
+        extra = "" if kind == "video" else "&image_type=photo"
+        return f"{base}?key={q(key)}&q={q(text[:100])}&per_page={n}&safesearch=true{extra}", {}
+    if provider.name == "freesound":
+        fields = "id,name,username,license,duration,previews,url"
+        # Licence first: CC0 only (no attribution owed); the field table names this value.
+        filt = 'license:"Creative Commons 0"' + (f" duration:[0 TO {seconds:g}]" if seconds else "")
+        url = (
+            f"https://freesound.org/apiv2/search/?query={q(text)}&filter={q(filt)}"
+            f"&fields={fields}&page_size={n}"
+        )
+        return url, {"Authorization": f"Token {key}"}
+    base = f"https://api.openverse.org/v1/{'audio' if kind == 'audio' else 'images'}/"
+    url = f"{base}?q={q(text[:200])}&license=cc0,pdm&page_size={n}"
+    return url, ({"Authorization": f"Bearer {key}"} if key else {})
+
+
+def _ext(url: str, fallback: str) -> str:
+    suffix = Path(urllib.parse.urlsplit(url).path).suffix.lower().lstrip(".")
+    return suffix if re.fullmatch(r"[a-z0-9]{2,4}", suffix) else fallback
+
+
+def _pexels(kind: str, doc: dict) -> list[Hit]:
+    if kind == "image":
+        return [
+            Hit(
+                id=f"pexels:image/{p['id']}",
+                title=p.get("alt") or f"Pexels photo {p['id']}",
+                author=p.get("photographer", ""),
+                licence="pexels",
+                seconds=0.0,
+                width=int(p["width"]),
+                height=int(p["height"]),
+                url=p["src"]["large2x"],
+                page=p["url"],
+                ext=_ext(p["src"]["large2x"], "jpg"),
+            )
+            for p in doc.get("photos", [])
+        ]
+    hits = []
+    for v in doc.get("videos", []):
+        files = [
+            f
+            for f in v.get("video_files", [])
+            if f.get("file_type") == "video/mp4" and f.get("width")
+        ]
+        if not files:
+            continue
+        # The largest mp4 whose short side is at most 1080: edits render from 1080p proxies,
+        # and a 4K original costs 4x the download for pixels the proxy throws away.
+        fit = [f for f in files if min(f["width"], f["height"]) <= 1080]
+        best = (
+            max(fit, key=lambda f: f["width"] * f["height"])
+            if fit
+            else min(files, key=lambda f: f["width"])
+        )
+        hits.append(
+            Hit(
+                id=f"pexels:video/{v['id']}",
+                title=_slug_title(v.get("url", ""), f"Pexels video {v['id']}"),
+                author=v.get("user", {}).get("name", ""),
+                licence="pexels",
+                seconds=float(v.get("duration") or 0),
+                width=int(best["width"]),
+                height=int(best["height"]),
+                url=best["link"],
+                page=v["url"],
+                ext="mp4",
+            )
+        )
+    return hits
+
+
+def _slug_title(page: str, fallback: str) -> str:
+    """Pexels videos have no title; the page URL carries one ("/video/surfer-at-dusk-123/")."""
+    slug = urllib.parse.urlsplit(page).path.rstrip("/").rsplit("/", 1)[-1]
+    words = re.sub(r"-?\d+$", "", slug).replace("-", " ").strip()
+    return words.capitalize() if words else fallback
+
+
+def _pixabay(kind: str, doc: dict) -> list[Hit]:
+    hits = []
+    for h in doc.get("hits", []):
+        title = (
+            ", ".join(t.strip() for t in str(h.get("tags", "")).split(",")[:3])
+            or f"Pixabay {h['id']}"
+        )
+        if kind == "image":
+            hits.append(
+                Hit(
+                    id=f"pixabay:image/{h['id']}",
+                    title=title,
+                    author=h.get("user", ""),
+                    licence="pixabay",
+                    seconds=0.0,
+                    width=int(h.get("imageWidth", 0)),
+                    height=int(h.get("imageHeight", 0)),
+                    url=h["largeImageURL"],
+                    page=h["pageURL"],
+                    ext=_ext(h["largeImageURL"], "jpg"),
+                )
+            )
+            continue
+        # medium is usually 1920x1080 (1280x720 for older uploads); large is 4K or empty.
+        rendition = next(
+            (
+                h["videos"][s]
+                for s in ("medium", "small", "tiny")
+                if h["videos"].get(s, {}).get("url")
+            ),
+            None,
+        )
+        if rendition is None:
+            continue
+        hits.append(
+            Hit(
+                id=f"pixabay:video/{h['id']}",
+                title=title,
+                author=h.get("user", ""),
+                licence="pixabay",
+                seconds=float(h.get("duration") or 0),
+                width=int(rendition["width"]),
+                height=int(rendition["height"]),
+                url=rendition["url"],
+                page=h["pageURL"],
+                ext="mp4",
+            )
+        )
+    return hits
+
+
+def _freesound(doc: dict) -> list[Hit]:
+    hits = []
+    for s in doc.get("results", []):
+        licence = str(s.get("license", ""))
+        # Licence first: the filter asks for CC0, and anything else that comes back is refused.
+        if "publicdomain/zero" not in licence and licence != "Creative Commons 0":
+            continue
+        preview = s.get("previews", {}).get("preview-hq-mp3")
+        if not preview:
+            continue
+        hits.append(
+            Hit(
+                id=f"freesound:audio/{s['id']}",
+                title=s.get("name", f"Freesound {s['id']}"),
+                author=s.get("username", ""),
+                licence="cc0",
+                seconds=round(float(s.get("duration") or 0), 2),
+                width=0,
+                height=0,
+                # The HQ preview (~128 kbps mp3) needs no OAuth2; originals do (resources.md).
+                url=preview,
+                page=s.get("url", f"https://freesound.org/s/{s['id']}/"),
+                ext="mp3",
+            )
+        )
+    return hits
+
+
+def _openverse(kind: str, doc: dict) -> list[Hit]:
+    hits = []
+    for r in doc.get("results", []):
+        if r.get("license") not in ("cc0", "pdm") or not r.get("url"):
+            continue
+        audio = kind == "audio"
+        hits.append(
+            Hit(
+                id=f"openverse:{kind}/{r['id']}",
+                title=r.get("title") or f"Openverse {r['id']}",
+                author=r.get("creator") or "",
+                licence=str(r["license"]),
+                # Openverse gives audio duration in milliseconds (a 3.155 s whoosh is 3155).
+                seconds=round((r.get("duration") or 0) / 1000, 2) if audio else 0.0,
+                width=int(r.get("width") or 0),
+                height=int(r.get("height") or 0),
+                url=r["url"],
+                page=r.get("foreign_landing_url") or r["url"],
+                via=str(r.get("source") or ""),
+                ext=_ext(r["url"], r.get("filetype") or ("mp3" if audio else "jpg")),
+            )
+        )
+    return hits
+
+
+def hits_of(provider: str, kind: str, doc: dict) -> list[Hit]:
+    """A provider's search response -> hits, licence-checked."""
+    if provider == "pexels":
+        return _pexels(kind, doc)
+    if provider == "pixabay":
+        return _pixabay(kind, doc)
+    if provider == "freesound":
+        return _freesound(doc)
+    return _openverse(kind, doc)
+
+
+@dataclass(frozen=True, slots=True)
+class Search:
+    provider: str
+    hits: list[Hit]
+    cached: bool
+    notes: list[str]
+
+
+def search(query: str, kind: str, provider: str = "", seconds: float = 0.0) -> Search:
+    """Up to RESULTS hits for `query`; `seconds` > 0 keeps only media at most that long."""
+    text = " ".join(query.split())
+    if not text:
+        raise KinetixError("empty query", fix='e.g. query="ocean waves at dusk"')
+    chosen, why = choose(kind, provider)
+    notes = [f"provider: {why}"] if why else []
+    entry = cache.entry(
+        "fetch",
+        cache.key_of("search", FETCH_VERSION, chosen.name, kind, text.lower(), seconds),
+        ".json",
+    )
+    if entry.is_file():
+        stored = json.loads(entry.read_text(encoding="utf-8"))
+        if time.time() - stored["at"] < SEARCH_TTL_S:
+            return Search(chosen.name, [Hit(**h) for h in stored["hits"]], True, notes)
+    url, headers = search_url(chosen, kind, text, seconds, api_key(chosen))
+    reply = request(url, headers)
+    doc = _checked(chosen, reply)
+    if not isinstance(doc, dict):
+        raise KinetixError(f"{chosen.name} sent an unexpected reply", fix="try another query")
+    found = hits_of(chosen.name, kind, doc)
+    hits = [h for h in found if not seconds or kind == "image" or 0 < h.seconds <= seconds][
+        :RESULTS
+    ]
+    if quota := _quota(reply):
+        notes.append(f"{chosen.name}: {quota}")
+    if not hits:
+        notes.append(
+            "no hits" + (f" at most {seconds:g} s long" if seconds else "") + ": try other words"
+        )
+    with cache.atomic_output(entry) as tmp:
+        tmp.write_text(
+            json.dumps({"at": time.time(), "hits": [asdict(h) for h in hits]}), encoding="utf-8"
+        )
+    # Each hit is remembered by id so `download` needs no second API call (and no lookup
+    # endpoint per provider); the link inside expires with the search (Pixabay's do in 24 h).
+    for hit in hits:
+        with cache.atomic_output(_hit_entry(hit.id)) as tmp:
+            tmp.write_text(json.dumps({"at": time.time(), "hit": asdict(hit)}), encoding="utf-8")
+    return Search(chosen.name, hits, False, notes)
+
+
+def _hit_entry(hit_id: str) -> Path:
+    return cache.entry("fetch", cache.key_of("hit", FETCH_VERSION, hit_id), ".json")
+
+
+ID_RE = re.compile(
+    r"^(pexels|pixabay|freesound|openverse):(video|image|audio)/([A-Za-z0-9-]{1,64})$"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Download:
+    path: Path  # inside the folder's assets/
+    hit: Hit
+    cached: bool  # the bytes came from the content cache, not the network
+    credit: str
+
+
+def credit_line(rel: str, hit: Hit) -> str:
+    licence = {
+        "pexels": "Pexels License",
+        "pixabay": "Pixabay Content License",
+        "cc0": "CC0 1.0",
+        "pdm": "Public Domain Mark 1.0",
+    }[hit.licence]
+    provider = hit.id.split(":", 1)[0].capitalize()
+    if hit.via:
+        provider = f"{hit.via.capitalize()} via {provider}"
+    by = f" by {hit.author}" if hit.author else ""
+    return f'{rel}: "{hit.title}"{by}, {provider}, {licence}, {hit.page}'
+
+
+def download(hit_id: str, folder: Path) -> Download:
+    """The file for a search hit, in `folder/assets/<provider>/`, credited in CREDITS.txt."""
+    match = ID_RE.match(hit_id.strip())
+    if not match:
+        raise KinetixError(
+            f"not a fetch id: {hit_id!r}",
+            fix='use an id from a search, e.g. "openverse:audio/<uuid>"',
+        )
+    provider, kind, native = match.groups()
+    hit_id = hit_id.strip()
+    content = cache.entry("fetch", cache.key_of("file", FETCH_VERSION, hit_id), ".bin")
+    meta = content.with_suffix(".json")
+    if content.is_file() and meta.is_file():
+        hit, cached = Hit(**json.loads(meta.read_text(encoding="utf-8"))), True
+    else:
+        remembered = _hit_entry(hit_id)
+        if not remembered.is_file():
+            raise KinetixError(
+                f"{hit_id} is not from a recent search",
+                fix="search first (fetch with query=...), then download one of its ids",
+            )
+        hit = Hit(**json.loads(remembered.read_text(encoding="utf-8"))["hit"])
+        if not hit.url.startswith("https://"):
+            raise KinetixError(
+                f"{provider} gave a non-https link for {hit_id}", fix="pick another id"
+            )
+        with cache.lock(content.stem), cache.atomic_output(content) as tmp:
+            if save(hit.url, tmp) == 0:
+                raise KinetixError(
+                    f"{provider} sent an empty file for {hit_id}", fix="pick another id"
+                )
+        with cache.atomic_output(meta) as tmp:
+            tmp.write_text(json.dumps(asdict(hit)), encoding="utf-8")
+        cached = False
+    rel = f"assets/{provider}/{kind}-{native}.{hit.ext}"
+    target = folder / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.is_file() or target.stat().st_size != content.stat().st_size:
+        shutil.copyfile(content, target)
+    line = credit_line(rel, hit)
+    credits = folder / CREDITS
+    existing = credits.read_text(encoding="utf-8") if credits.is_file() else ""
+    if f"{rel}:" not in existing:
+        # Appended even where no attribution is owed: Pexels asks for credit when possible,
+        # and a person shipping the edit needs to know where every file came from.
+        with credits.open("a", encoding="utf-8", newline="\n") as out:
+            out.write(line + "\n")
+    return Download(target, hit, cached, line)

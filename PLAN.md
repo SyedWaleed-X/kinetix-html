@@ -37,7 +37,7 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
 | **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
 | **Phase B** — Kinetix Studio (human GUI over the same data) | done (B1-B5) |
-| **Phase C** — interactive roto, procedural SFX, stock fetch | **in progress (C1-C2 done, C3 next)** |
+| **Phase C** — interactive roto, procedural SFX, stock fetch | done (C1-C3) |
 | Phase D — power features + flagship showcase | after C |
 
 ## The speed-of-light loop (why Phase A starts where it does)
@@ -159,9 +159,20 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       on drops, whooshes on whips, none into the voice. Found and fixed on the way: drop
       detection normalised by the loudest frame (an effect hid 9 of 11 drops; now the 99th
       percentile) and a mix that clipped (a limiter, latency-compensated). No new tool.
-- [ ] **C3 `fetch`**: adapters for Pexels, Pixabay, Freesound (CC0 by default), Openverse
-      (see `resources.md`): search -> download into the edit's `assets/`, content-cached,
-      `CREDITS.txt` written automatically; keys from env vars, never stored in the repo.
+- [x] **C3 `fetch`** (ADR-065): one new tool (no existing one touches the network): query
+      -> <= 12 licence-checked hits (Pexels/Pixabay licences, CC0, PDM), cached 24 h; id ->
+      the file in `<folder>/assets/<provider>/`, cached by id, credited in CREDITS.txt. Keys
+      from env vars; without any, audio and photos come from Openverse (its Freesound
+      mirror gives CC0 effects). Tests replay recorded replies (Openverse's live). Live
+      through MCP: search 7.5 s cold (Openverse itself 0.5-9 s) / 0.49 s cached, download
+      1.0 s; a fetched whoosh patched into /sfx sounds exactly at its 3.09 s peak, lint 100.
+      A fetched sound can no longer become a draft's music (the longest audio file wins).
+- [x] **Taste: drop hits** (ADR-066): each drop cut carries `hit` (0.3..1: the music's rise,
+      x0.55 for a drop within 3 s of the previous, 1 on the big drop); punch, shake, scale-in
+      and impact gain follow it, the negative frame only at >= 0.75. A9 draft: 7 full + 9
+      light hits instead of 16 identical; impacts heard at -20..-23 vs -25..-29 dBFS.
+- [x] **Studio sfx row** (ADR-066): /sfx as blocks in up to 3 lanes, labelled by kind,
+      brighter = louder; click selects + seeks + names /sfx/i, X removes it (guarded patch).
 
 ## Phase D — power features + flagship
 - [ ] **D1** 16:9 <-> 9:16 auto-reframe (faces + motion saliency, smoothed crop path);
