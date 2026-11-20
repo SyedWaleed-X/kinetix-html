@@ -57,7 +57,7 @@ from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 from kinetix.roto import Matte
 
-ANALYZER_VERSION = 7  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 8  # bump when eyes/ears output changes: it is part of the cache key
 # 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz). 6: flow samples kept.
 # 7: per-frame luminance (whole frame + quarters) for flash safety.
 # Most items any one list in a response carries. A 20-minute clip has ~3200 beats: listing
@@ -855,8 +855,9 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
         chosen = [asdict(p) for p in voice_phrases if p.start_s < voice.src_s + voice.length_s]
         (edit_dir / captions_file).write_bytes(json.dumps(chosen, separators=(",", ":")).encode())
     tone = director.palette_look(shadow, highlight)
+    effects = director.sound_effects(made, director.beat_period(music))
     data = director.timeline_json(
-        made, clips, rel(music.name), title or named, band, flows, captions_file, tone
+        made, clips, rel(music.name), title or named, band, flows, captions_file, tone, effects
     )
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.

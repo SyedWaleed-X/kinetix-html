@@ -31,7 +31,11 @@ and rewriting files. Today:
    "amount":0.012}, {"fx":"kx_grain","on":true}]` (each a pass over the one before; missing
    values take the engine's defaults; names and values are the `FX` table in edit.html).
    Switch with `/cuts/[drops]/fx/0/on` = false: an effect that is off renders nothing, so
-   it costs no re-render. Type behind a subject: `rotoscope` the shot's source frames with
+   it costs no re-render. Sound effects: `/sfx` = [{"src": "sfx:riser?seconds=2&seed=0",
+   "at": <edit s>, "gain": 0.45}, ...]; kinds impact, sub, riser (place it to END on the
+   hit), whoosh (centre it on the move), glitch; synthesised offline, same name = same
+   sound, so patching a value needs no files. In your own code: `k.audio('sfx:...', {at})`.
+   Type behind a subject: `rotoscope` the shot's source frames with
    `out="mattes/x.mp4"`, then `/cuts/i/matte` = `{"src": "mattes/x.mp4", "start": <start>}`.
    it costs no re-render. Eases: a name or CSS `cubic-bezier(x1, y1, x2, y2)` anywhere a
    stop takes one (speed curves, `K.key`).

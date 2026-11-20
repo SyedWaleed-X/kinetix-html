@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypedDict
 
-from kinetix import cache, media, vendor
+from kinetix import cache, media, sfx, vendor
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import Handler, LocalServer, PostHandler, Route, serve
@@ -126,6 +126,8 @@ def fingerprint(edit: Path, *, exclude: Path | None = None) -> str:
 
 def _source(edit: Path, query: dict[str, str]) -> Path:
     name = query.get("src", "")
+    if sfx.is_sfx(name):  # a synthesised effect (C2): the same WAV the export mixes
+        return sfx.path(name)
     # Paths in an edit are relative to its folder, so a project can be moved or shared.
     source = (edit.parent / name).resolve()
     if not name or not source.is_file():

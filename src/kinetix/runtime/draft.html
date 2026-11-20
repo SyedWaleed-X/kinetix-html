@@ -60,6 +60,10 @@
     const length = duckTo - duckFrom;
     k.audio(DRAFT.clips[VOICE.clip][0], { at: duckFrom, from: VOICE.src, length });
   }
+  // Sound effects (C2): synthesised, named like files (sfx:riser?seconds=2&seed=0), placed
+  // in edit seconds. A riser is placed to END on its drop. Change, add or remove them with
+  // patch ops on /sfx (gain 0 silences one; its name says what it is).
+  for (const e of DRAFT.sfx || []) k.audio(e.src, { at: at(e.at), gain: e.gain });
   const LINES = VOICE && VOICE.captions ? k.data(VOICE.captions) : null;
   const DROPS = DRAFT.drops.map(at);
   // The footage's own palette as a split-tone, scaled by look.tint (0 = neutral grade).

@@ -27,7 +27,7 @@ import json
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 
@@ -793,6 +793,7 @@ def timeline_json(
     flows: dict[str, tuple[str, list[tuple[int, int, int]]]] | None = None,
     captions: str = "",
     palette: dict[str, list[float]] | None = None,
+    sfx: list[Effect] | None = None,
 ) -> str:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
@@ -829,8 +830,59 @@ def timeline_json(
         "flows": {
             clip: [src, [list(r) for r in ranges]] for clip, (src, ranges) in (flows or {}).items()
         },
+        # Synthesised sound effects (C2): src is an sfx: name, at edit seconds, gain a level.
+        "sfx": [asdict(e) for e in sfx or []],
     }
     return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
+
+
+# Sound effects a draft places (C2, kinetix.sfx), level = the track's gain. Restrained on
+# purpose: drafts hit all their drops the same way already (ADR-056 found 16 identical hits
+# monotone), so only the big drop gets the full riser + sub + impact.
+SFX_GAINS = {"riser": 0.45, "sub": 0.7, "impact_big": 0.6, "impact": 0.3, "whoosh": 0.3}
+RISER_BEATS = 4  # one bar into the big drop
+WHOOSH_S = 0.5  # centred on the whip's cut
+
+
+@dataclass(frozen=True, slots=True)
+class Effect:
+    src: str  # an sfx: name (kinetix.sfx)
+    at: float  # edit seconds it starts
+    gain: float  # its level in the mix
+
+
+def beat_period(music: Music) -> float:
+    """Seconds per beat of the music (median beat gap; FALLBACK_PERIOD_S without beats)."""
+    beats = sorted(music.beats_s)
+    return float(np.median(np.diff(beats))) if len(beats) > 3 else FALLBACK_PERIOD_S
+
+
+def sound_effects(plan: Plan, period_s: float) -> list[Effect]:
+    """The draft's `sfx` list: {src (an sfx: name), at (edit seconds), gain}, in time order.
+    A riser of one bar ENDS on the big drop, which also gets a sub drop and a full impact;
+    every other drop a lighter impact; every whip a whoosh centred on its cut. Nothing
+    inside the voice moment (it is the words' time)."""
+    quiet = plan.voice or (math.inf, math.inf)
+    placed: list[Effect] = []
+
+    def put(kind: str, seconds: float, at: float, gain: float, seed: int) -> None:
+        if at < 0 or at >= plan.duration_s or quiet[0] - seconds < at < quiet[1]:
+            return
+        name = f"sfx:{kind}?seconds={round(seconds, 3)}&seed={seed}"
+        placed.append(Effect(name, round(at, 3), gain))
+
+    big = plan.big_drop_s
+    if big > 0:
+        rise = min(4.0, max(1.0, RISER_BEATS * period_s))
+        put("riser", rise, big - rise, SFX_GAINS["riser"], 0)
+        put("sub", 2.5, big, SFX_GAINS["sub"], 0)
+        put("impact", 1.2, big, SFX_GAINS["impact_big"], 0)
+    for k, drop in enumerate(plan.drops_s):
+        if abs(drop - big) > 1 / EDIT_FPS:
+            put("impact", 0.8, drop, SFX_GAINS["impact"], k + 1)
+    for k, cut in enumerate(c for c in plan.cuts if c.whip_deg is not None):
+        put("whoosh", WHOOSH_S, cut.at_s - WHOOSH_S / 2, SFX_GAINS["whoosh"], k)
+    return sorted(placed, key=lambda e: e.at)
 
 
 def _voice_json(plan: Plan, captions: str) -> dict[str, object] | None:

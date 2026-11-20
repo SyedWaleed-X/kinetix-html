@@ -37,7 +37,7 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
 | **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
 | **Phase B** — Kinetix Studio (human GUI over the same data) | done (B1-B5) |
-| **Phase C** — interactive roto, procedural SFX, stock fetch | **in progress (C1 done, C2 next)** |
+| **Phase C** — interactive roto, procedural SFX, stock fetch | **in progress (C1-C2 done, C3 next)** |
 | Phase D — power features + flagship showcase | after C |
 
 ## The speed-of-light loop (why Phase A starts where it does)
@@ -153,8 +153,12 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       sets /cuts/i/matte; drafts draw the subject over the title and captions (type behind
       the subject), re-rendering only the title's segments. SAM 3 text prompts: no weights
       on disk yet.
-- [ ] **C2 `sfx`**: offline numpy synthesis of BPM-synced sub drops, risers, whooshes,
-      impacts, glitches in < 100 ms each, deterministic by seed; no network, no licences.
+- [x] **C2 `sfx`** (ADR-064): five kinds synthesised in numpy (1.4-33 ms each), named
+      like files (`sfx:riser?seconds=2&seed=0`) and resolved by the preview and the mix,
+      cached; drafts place a one-bar riser + sub + impact on the big drop, lighter impacts
+      on drops, whooshes on whips, none into the voice. Found and fixed on the way: drop
+      detection normalised by the loudest frame (an effect hid 9 of 11 drops; now the 99th
+      percentile) and a mix that clipped (a limiter, latency-compensated). No new tool.
 - [ ] **C3 `fetch`**: adapters for Pexels, Pixabay, Freesound (CC0 by default), Openverse
       (see `resources.md`): search -> download into the edit's `assets/`, content-cached,
       `CREDITS.txt` written automatically; keys from env vars, never stored in the repo.

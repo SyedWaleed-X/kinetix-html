@@ -1,48 +1,44 @@
-# HANDOFF (Last Updated: 2026-11-20 11:10)
+# HANDOFF (Last Updated: 2026-11-20 14:20)
 
-- **Phase / Milestone:** Phases A and B done. Phase C: **C1 click roto + type behind the
-  subject done (ADR-063)**. Next: C2 `sfx` (procedural, offline).
+- **Phase / Milestone:** Phases A and B done. Phase C: C1 click roto (ADR-063), **C2 sound
+  effects (ADR-064)** done. Next: C3 `fetch` (stock media), or the taste item below.
 - **Active Goal:** two equal doors over one timeline.json + patch log: agents (MCP/CLI) and
-  people (`kinetix studio`); a person's clicks and an agent's `rotoscope` land on the same
-  `/cuts/i/matte`.
+  people (`kinetix studio`); the edit sounds as finished as it looks.
 
-- **Environment Status:** doctor OK (CUDA, roto tier, SAM2 + MatAnyone2 weights in models/).
-  Dogfood (gitignored) `bench/media/a9/b4-ahead`: engine copied from the current
-  draft.html, title "BIG BUNNY ENERGY", mattes on cuts #5 (rabbit) and #7 (wolf) in
-  mattes/; frames 380 / 432 show the type behind them. No Studio, MCP server or worktree
+- **Environment Status:** doctor OK (CUDA, roto + audio tiers). Dogfood (gitignored) in
+  `bench/media/a9/`: c2-sfx (MCP draft with 29 effects, lint 100; c2-session.jsonl),
+  b4-ahead (mattes on #5/#7, "BIG BUNNY ENERGY"). No Studio, MCP server or worktree
   running; browser pane viewport reset.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 259 green, 128 s and 129 s wall.
-  - Click latency (bench/click_roto_spike.py, wolf.mp4): SAM2 load 1.45 s once, encode
-    85-106 ms per new frame, decoder ~16 ms per click; in the Studio click -> mask on
-    screen 30-82 ms; first open of a frame in a Studio 7.1 s (load, once).
-  - Bake: 17 clip frames 7.2 s in a warm Studio, 11.9 s fresh process; the Studio's first
-    bake 27.9 s (one-time warm-up).
+  - Gate: ruff + format + ty clean; pytest 263 green, 128 s (lint/ty add ~5 s).
+  - sfx: 1.4-33 ms per effect; MCP draft 8.6 s, first review 1.2 s, lint 100; big drop's
+    sub +7.5 dB / impact +4.7 dB over the music; mix peak 0.919, 0 clipped samples.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/roto.py` — resident SAM2, embedding LRU, clicks
-  - `src/kinetix/studio.py` — shot_source, roto frame/mask/bake endpoints
-  - `src/kinetix/runtime/studio.html` — O roto overlay, mask tint, bake
-  - `src/kinetix/runtime/draft.html` — `subject` scene: matte over type
-  - `src/kinetix/api.py` — rotoscope docstring: draft matte patch
-  - tests (roto, studio, director), bench/click_roto_spike.py, SKILL/PLAN/ARCH/AGENTS, ADR-063
+  - `src/kinetix/sfx.py` — five effects synthesised by name
+  - `src/kinetix/project.py`, `export.py` — resolve sfx: names; mix limiter
+  - `src/kinetix/ears.py` — energy by 99th percentile, not peak
+  - `src/kinetix/director.py`, `api.py`, `runtime/draft.html` — drafts place effects
+  - `src/kinetix/mcp_server.py` — instructions mention /sfx
+  - tests/test_sfx.py, bench/sfx_spike.py, SKILL/PLAN/ARCH/AGENTS, ADR-064
 - **Locked Invariants / Gotchas Discovered:**
-  - One CUDA model at a time: `rotoscope` calls `roto.release_clicks()` first; the Studio
-    frees the click model on exit.
-  - Clicks are on a shot's FIRST source frame (rotoscope seeds there), never the edit's
-    picture (zoom/shake/punch); `studio.shot_source` = the clip frames the shot plays.
-  - The subject redraw happens only while the title/captions are up (segment keys of
-    other frames unchanged); it does not re-apply the cut's fx stack (ADR-063 Revisit).
-  - A draft keeps the engine it was made with: older drafts ignore new data fields; the
-    bake reply says so (copy runtime/draft.html over edit.html).
-  - Built-in browser: hidden pane -> screenshots time out; drive with javascript_tool and
-    look at frames via render-frames; reset resize_window to "desktop" after.
+  - An effect is its name (`sfx:<kind>?seconds=&seed=`): same name = same bytes; preview
+    (`/__kinetix/media`) and export mix resolve it through `sfx.path`. Bump SFX_VERSION
+    when synthesis changes.
+  - `ears.frame_energy` normalises by the 99th percentile (ENERGY_TOP); a peak lets one
+    loud hit hide every other drop. ANALYZER_VERSION 8 / EARS_VERSION 3.
+  - The mix ends in apad + alimiter(limit 0.955, level=0, latency=1): without latency=1
+    the whole mix is 5 ms late (test_sfx catches it). MIX_VERSION is in its cache key.
+  - An export whose project files did not change reuses out.mp4 without re-muxing: after a
+    Python-side mix change, delete out.mp4 to hear it.
+  - A draft keeps the engine it was made with (copy runtime/draft.html to update one).
 
 - **Exact Next 1–3 Steps:**
-  1. C2 `sfx`: spike numpy synthesis (sub drop, riser, whoosh, impact) < 100 ms each,
-     deterministic by seed; land on drops/whips in drafts as a known-answer test.
-  2. Taste (ADR-056 Revisit): scale each drop's hit with its strength in drafts.
-  3. Suite 125-143 s: keep under 150; next lever is a fresh edit's tab (ADR-061 Revisit).
+  1. C3 `fetch` (PLAN): read resources.md first; Pexels/Pixabay/Freesound/Openverse
+     adapters, keys from env vars, CREDITS.txt; no network in tests (fixtures).
+  2. Taste (ADR-056 Revisit): scale each drop's hit (punch, shake, impact gain) with its
+     strength in drafts; 16 identical hits read as monotone.
+  3. Studio: show `sfx` as a row (ADR-064 Revisit); suite at 128-143 s, keep < 150.
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-060..063 | `PLAN.md` Phase C
+- **Read On Demand:** `DECISIONS.md` ADR-060..064 | `PLAN.md` Phase C | `resources.md`

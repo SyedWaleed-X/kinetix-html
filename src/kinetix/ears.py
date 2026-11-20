@@ -38,6 +38,7 @@ DROP_MIN_RISE = 0.2  # of full-scale energy; smaller rises are phrasing, not a d
 # by <= 0.002 (measured). Firm drops (>= MIN + MARGIN) must be hit; a cut on any soft drop
 # (>= MIN - MARGIN, past the count cap too) is on the grid. Margin = 5x that noise.
 DROP_MARGIN = 0.01
+ENERGY_TOP = 99  # percentile of frame RMS that maps to 1.0 (see frame_energy)
 DROP_SPACING_S = 1.0
 # Drops are found on this fixed grid, then mapped to the caller's. Energy is normalised to
 # its peak, and a finer grid has sharper peaks: the same song analysed per 10 ms window or
@@ -91,7 +92,7 @@ def decode_mono(src: Path, rate: int = SAMPLE_RATE) -> Samples:
 
 
 def frame_energy(samples: Samples, fps: Fraction, frames: int) -> npt.NDArray[np.float64]:
-    """RMS per video frame, normalised to 0..1.
+    """RMS per video frame, normalised to 0..1 by its ENERGY_TOP percentile (clipped).
 
     Samples-per-frame is not an integer (22050 / 23.976), so frame edges are computed
     exactly and each frame's sum comes from one prefix-sum subtraction: O(n), no drift.
@@ -101,8 +102,13 @@ def frame_energy(samples: Samples, fps: Fraction, frames: int) -> npt.NDArray[np
     edges = edges.astype(np.int64)
     counts = np.maximum(edges[1:] - edges[:-1], 1)
     rms = np.sqrt((prefix[edges[1:]] - prefix[edges[:-1]]) / counts)
-    peak = float(rms.max()) if rms.size else 0.0
-    return rms / peak if peak > 0 else rms
+    # Not by the single loudest frame: one short loud hit (a sound effect on the big drop)
+    # then rescaled the whole song and every other drop's rise fell under DROP_MIN_RISE
+    # (C2: 11 firm drops heard -> 2 with an impact + sub on one drop). By the 99th
+    # percentile the music alone, the export without effects and the export with them gave
+    # the same 16 drops (bench note in ADR-064).
+    top = float(np.percentile(rms, ENERGY_TOP)) if rms.size else 0.0
+    return np.minimum(rms / top, 1.0) if top > 0 else rms
 
 
 def find_drops(

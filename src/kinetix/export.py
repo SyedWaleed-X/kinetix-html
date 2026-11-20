@@ -22,7 +22,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from kinetix import cache, paths, project, session
+from kinetix import cache, paths, project, session, sfx
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import feed, require, run
@@ -283,6 +283,10 @@ def gain_filter(gain: float | list[list[float]], rate: float) -> str:
     return f"volume='{expr}':eval=frame"
 
 
+MIX_VERSION = 2  # part of the audio cache key: 2 = the limiter after amix
+LIMIT = 0.955  # -0.4 dBFS: the mix's ceiling (AAC overshoots a little past its input peak)
+
+
 def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any]) -> Path:
     """The edit's audio mixed to one AAC file, cached by everything that determines it.
 
@@ -290,14 +294,20 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     video's length; a picture-only edit should not pay for audio that did not change.
     """
     rate = info["fps"][0] / info["fps"][1]
-    sources = [(edit.parent / track["src"]).resolve() for track in tracks]
+    # `sfx:` names are synthesised effects (C2), cached WAVs by name; the rest are files.
+    sources = [
+        sfx.path(track["src"])
+        if sfx.is_sfx(track["src"])
+        else (edit.parent / track["src"]).resolve()
+        for track in tracks
+    ]
     missing = [t["src"] for t, s in zip(tracks, sources, strict=True) if not s.is_file()]
     if missing:
         raise KinetixError(
             f"audio file not found: {missing[0]}", fix="path is relative to the edit"
         )
     states = [[str(s), s.stat().st_size, s.stat().st_mtime_ns] for s in sources]
-    key = cache.key_of("audio", tracks, states, info["frames"], info["fps"])
+    key = cache.key_of("audio", MIX_VERSION, tracks, states, info["frames"], info["fps"])
     out = cache.entry("audio", key, ".m4a")
     if out.is_file():
         return out
@@ -315,7 +325,15 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
         )
     labels = "".join(f"[a{i}]" for i in range(len(tracks)))
     # normalize=0: amix otherwise divides every track's level by the number of inputs.
-    graph = ";".join([*chains, f"{labels}amix=inputs={len(tracks)}:normalize=0[mix]"])
+    # A limiter after the sum: tracks stacked on one moment (music + riser + sub + impact on a
+    # drop, C2) clipped 150 samples of a 60 s draft. level=0: no auto make-up gain;
+    # latency=1: its 5 ms look-ahead is taken back out (without it the mix was 238 samples
+    # late, and test_sfx's impact landed 5.9 ms late); apad first, because compensating
+    # leaves the mix 5 ms short (-t trims the pad). Below LIMIT it is transparent: music
+    # through it = music to 1 LSB (ADR-064).
+    limiter = f"apad=pad_dur=0.05,alimiter=limit={LIMIT}:level=0:latency=1"
+    mixed = f"{labels}amix=inputs={len(tracks)}:normalize=0,{limiter}[mix]"
+    graph = ";".join([*chains, mixed])
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph]
     # -t: audio longer than the picture is cut at the last frame.

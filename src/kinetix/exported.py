@@ -30,7 +30,7 @@ from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
 
 STATS_VERSION = 2  # bump when what a segment's stats hold or mean changes
-EARS_VERSION = 2  # bump when ears.listen's output changes
+EARS_VERSION = 3  # bump when ears.listen's output changes
 # Segments carry no colour tags (the mux adds BT.709 limited, export._splice). Decoded
 # untagged, gray differed from the MP4's by up to 13 levels and saturated red by 9 (BT.601
 # assumed). Tagged as the MP4 is, both are identical (tested).
