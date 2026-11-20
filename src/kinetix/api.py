@@ -59,6 +59,7 @@ from kinetix.media import FFMPEG_FIX, MediaInfo, VideoStream
 from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy
 from kinetix.roto import Matte
+from kinetix.timeline import Json
 
 ANALYZER_VERSION = 8  # bump when eyes/ears output changes: it is part of the cache key
 # 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz). 6: flow samples kept.
@@ -826,30 +827,107 @@ def _faces_under_title(
 ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920)}
 
 
-def _draft_crops(
-    root: Path, made: director.Plan, size: tuple[int, int]
-) -> dict[int, list[list[float | str]]]:
-    """Cut index -> its crop stops (reframe.shot_crop) over exactly the source frames the
-    shot plays (its speed curve integrated), for clips wider than the edit."""
-    crops: dict[int, list[list[float | str]]] = {}
-    paths: dict[str, list[float]] = {}
+Crop = list[list[float | str]]
+
+
+def _shot_crop(
+    clip: Path,
+    src_s: float,
+    speed: tuple[tuple[int, float, str], ...],
+    length_s: float,
+    size: tuple[int, int],
+    paths: dict[Path, list[float]],
+) -> Crop | None:
+    """A shot's crop stops (reframe.shot_crop) over exactly the source frames it plays (its
+    speed curve integrated as k.ramp does); None when the clip is not wider than the edit.
+    ``paths`` memoises each clip's subject path across shots."""
+    info = media.probe(clip)
+    video = info.video
+    if video is None:
+        return None
+    window = (size[0] / size[1]) / (video.width / video.height)
+    if window >= 1:  # a clip as tall as the edit or taller: nothing to choose
+        return None
+    if clip not in paths:
+        thumb = Path(proxy_pass.build_proxy(info).thumb)
+        paths[clip] = reframe_pass.subject_path(info, thumb, window)
+    frames = max(1, round(length_s * director.EDIT_FPS))
+    fps = video.fps_num / video.fps_den
+    first = round(src_s * fps)
+    last = max(first + 1, round((src_s + director.consumed_s(speed, frames)) * fps))
+    return reframe_pass.shot_crop(paths[clip][first:last], window, frames)
+
+
+def _draft_crops(root: Path, made: director.Plan, size: tuple[int, int]) -> dict[int, Crop]:
+    """Cut index -> its crop stops, for clips wider than the edit."""
+    paths: dict[Path, list[float]] = {}
+    crops: dict[int, Crop] = {}
     for i, cut in enumerate(made.cuts):
-        info = media.probe(root / cut.clip)
-        video = info.video
-        if video is None:
-            continue
-        window = (size[0] / size[1]) / (video.width / video.height)
-        if window >= 1:  # a clip as tall as the edit or taller: nothing to choose
-            continue
-        if cut.clip not in paths:
-            thumb = Path(proxy_pass.build_proxy(info).thumb)
-            paths[cut.clip] = reframe_pass.subject_path(info, thumb, window)
-        frames = max(1, round(cut.length_s * director.EDIT_FPS))
-        fps = video.fps_num / video.fps_den
-        first = round(cut.src_s * fps)
-        last = max(first + 1, round((cut.src_s + director.consumed_s(cut.speed, frames)) * fps))
-        crops[i] = reframe_pass.shot_crop(paths[cut.clip][first:last], window, frames)
+        crop = _shot_crop(root / cut.clip, cut.src_s, cut.speed, cut.length_s, size, paths)
+        if crop is not None:
+            crops[i] = crop
     return crops
+
+
+CutShot = tuple[str, float, tuple[tuple[int, float, str], ...], float]
+
+
+def _shots(doc: Json) -> dict[int, CutShot]:
+    """A vertical draft's cuts as index -> (clip, src, speed stops, length in seconds): what
+    decides the source frames a shot plays, so a change to any of them moves its crop. A cut
+    without them (written by hand) is left out: it has no crop to keep."""
+    cuts = doc.get("cuts") if isinstance(doc, dict) else None
+    frames = doc.get("frames") if isinstance(doc, dict) else None
+    if not isinstance(cuts, list) or not isinstance(frames, int | float):
+        return {}
+    timed = [(float(c["at"]), i) for i, c in enumerate(cuts)
+             if isinstance(c, dict) and isinstance(c.get("at"), int | float)]  # fmt: skip
+    timed.sort()
+    ends = [at for at, _ in timed[1:]] + [frames / director.EDIT_FPS]
+    shots: dict[int, CutShot] = {}
+    for (at, i), end in zip(timed, ends, strict=True):
+        cut = cuts[i]
+        speed = cut.get("speed")
+        if not (isinstance(cut.get("clip"), str) and isinstance(cut.get("src"), int | float)):
+            continue
+        if not (isinstance(speed, list) and speed and all(
+                isinstance(s, list) and len(s) >= 2 for s in speed)):  # fmt: skip
+            continue
+        stops = tuple((int(s[0]), float(s[1]), str(s[2]) if len(s) > 2 else "linear")
+                      for s in speed)  # fmt: skip
+        shots[i] = (cut["clip"], float(cut["src"]), stops, end - at)
+    return shots
+
+
+def _recrop_ops(edit_dir: Path, doc: Json, ops: list[dict[str, Json]]) -> list[dict[str, Json]]:
+    """Ops that keep a vertical draft's crops on their subjects: a cut whose clip, in-point,
+    speed or length the ops change gets its crop recomputed (D2: moving the wolf onto the
+    big drop kept the bunny's crop, and the agent had to guess the wolf's x), unless the
+    same ops set that crop themselves. Not a vertical draft: no ops."""
+    size = doc.get("size") if isinstance(doc, dict) else None
+    if not (isinstance(size, list) and len(size) == 2 and size[1] > size[0]):
+        return []
+    after = timeline.apply(doc, ops)
+    old, new = _shots(doc), _shots(after)
+    named = {str(op.get("path")) for op in ops}
+    clips = after.get("clips") or {}
+    paths: dict[Path, list[float]] = {}
+    recrop: list[dict[str, Json]] = []
+    for i, shot in new.items():
+        where = f"/cuts/{i}/crop"
+        if old.get(i) == shot or any(p == where or p.startswith(where + "/") for p in named):
+            continue
+        entry = clips.get(shot[0])
+        if not isinstance(entry, list) or not entry:
+            continue  # an unknown clip: the page names it when it loads
+        crop = _shot_crop(edit_dir / str(entry[0]), shot[1], shot[2], shot[3],
+                          (int(size[0]), int(size[1])), paths)  # fmt: skip
+        had = "crop" in after["cuts"][i]
+        if crop is not None:
+            recrop.append({"op": "replace" if had else "add", "path": where, "value": crop})
+        elif had:
+            recrop.append({"op": "remove", "path": where})
+    return recrop
 
 
 def _draft_flows(
@@ -1447,12 +1525,15 @@ def patch(edit: str, ops: str, file: str = DATA_FILE) -> Patched:
     "/drops/2"}]; add/remove/replace (keeps the JSON type)/test (fails if the value is not
     what you read). Many items at once: a [selector] in the path, e.g. "/cuts/[drops]/whip",
     "/cuts/[2-5,9]/speed/0/1", [all], [every:4], [section:run], [clip:x.mp4], [beats:4].
-    All ops apply or none; logged (`undo` walks back). ~10 ms; then `review`.
+    All ops apply or none; logged (`undo` walks back). ~10 ms; then `review`. A vertical
+    draft's cut whose clip/src/speed/length changes gets its crop recomputed (in `paths`).
     """
     started = time.perf_counter()
     target = _data_file(edit, file)
     doc, _ = timeline.read(target)
     concrete = timeline.expand(doc, timeline.parse_ops(ops), lambda: timeline_beats(doc, target))
+    if file == DATA_FILE:
+        concrete += _recrop_ops(target.parent, doc, concrete)
     before, after = timeline.patch_file(target, concrete)
     return Patched(
         file=str(target),

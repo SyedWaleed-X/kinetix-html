@@ -1,13 +1,14 @@
 """Reframing (D1): one subject followed, one editor's crop per shot, and the path a known
 moving box takes."""
 
+import json
 from pathlib import Path
 from shutil import which
 
 import numpy as np
 import pytest
 
-from kinetix import media, reframe
+from kinetix import api, media, reframe, timeline
 from kinetix.proc import run
 from kinetix.proxy import build_proxy
 
@@ -55,6 +56,54 @@ def test_the_path_follows_a_moving_subject_without_faces(tmp_path: Path) -> None
         centre = (40 + frame / 30 * 150 + 30) / 640
         assert path[frame] == pytest.approx(centre, abs=0.03), (frame, path[frame], centre)
     assert reframe.subject_path(info, Path(build_proxy(info).thumb), WINDOW) == path, "cached"
+
+
+@pytest.mark.slow
+def test_a_patched_shot_is_reframed_on_its_new_subject(tmp_path: Path) -> None:
+    ffmpeg = which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("needs ffmpeg")
+    # Two still clips, a dark square on a light plain ground at x 0.2 and at x 0.8 (the
+    # mass rule finds it). A vertical draft's cut moved to the other clip, or to another
+    # in-point, gets the crop of what it now plays; a crop set in the same patch is kept;
+    # one undo takes back both; a landscape draft has no crops to keep.
+    for name, x in (("left.mp4", 0.2), ("right.mp4", 0.8)):
+        scene = "color=0xd8d8d8:s=640x360:r=30:d=3[bg];color=0x202020:s=80x120:r=30:d=3[b];"
+        scene += f"[bg][b]overlay=x={round(x * 640) - 40}:y=120"
+        cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", scene, "-c:v", "libx264"]
+        assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(tmp_path / name)], timeout=60.0).ok
+    edit = tmp_path / "edit"
+    edit.mkdir()
+    (edit / "edit.html").write_text("<!doctype html>", encoding="utf-8")
+    still = [[0, 1.0, "linear"]]
+    doc = {
+        "frames": 120, "size": [1080, 1920],
+        "clips": {n: [f"../{n}", 30, 1] for n in ("left.mp4", "right.mp4")},
+        "cuts": [{"at": 0.0, "clip": "left.mp4", "src": 0.5, "speed": still, "crop": [[0, 0.2]]},
+                 {"at": 1.0, "clip": "left.mp4", "src": 1.0, "speed": still, "crop": [[0, 0.2]]}],
+    }  # fmt: skip
+    (edit / "timeline.json").write_bytes(json.dumps(doc).encode())
+
+    def crops() -> list[timeline.Json]:
+        return [c.get("crop") for c in timeline.read(edit / "timeline.json")[0]["cuts"]]
+
+    def patch(*ops: dict[str, object]) -> api.Patched:
+        return api.patch(str(edit), json.dumps(list(ops)))
+
+    moved = patch({"op": "replace", "path": "/cuts/1/clip", "value": "right.mp4"})
+    assert "/cuts/1/crop" in moved.paths
+    (first,), ((_, x),) = crops()[0], crops()[1]
+    assert first == [0, 0.2], "an untouched cut keeps its crop"
+    assert x == pytest.approx(0.8, abs=0.03)
+    patch({"op": "replace", "path": "/cuts/1/clip", "value": "left.mp4"},
+          {"op": "replace", "path": "/cuts/1/crop", "value": [[0, 0.5]]})  # fmt: skip
+    assert crops()[1] == [[0, 0.5]], "a crop the same patch sets wins"
+    api.undo(str(edit))
+    assert crops()[1][0][1] == pytest.approx(0.8, abs=0.03), "one undo, both ops"
+    doc["size"] = [1920, 1080]
+    (edit / "timeline.json").write_bytes(json.dumps(doc).encode())
+    flat = patch({"op": "replace", "path": "/cuts/1/clip", "value": "right.mp4"})
+    assert flat.paths == ["/cuts/1/clip"] and crops()[1] == [[0, 0.2]]
 
 
 def _snow() -> np.ndarray:
