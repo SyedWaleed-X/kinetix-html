@@ -182,7 +182,8 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       [x] speech ducking (word timestamps -> the music's gain curve, `voice.gain`) and
       [x] 10 ms fades wherever the mix cuts into a waveform (ADR-067); [x] "steal this look":
       `draft(style=<clip>)` takes a reference's pacing, palette, contrast and saturation
-      (ADR-070; grain does not survive an export, type not measured); [ ] multi-take A/B/C
+      (ADR-070; grain does not survive an export, type not measured); [x] vertical footage in a
+      wide edit: whole over a blurred fill, cut not whipped (ADR-077); [ ] multi-take A/B/C
       rough cuts (needs real retakes to test against).
 - [x] **D2 Flagship** (ADR-073): an agent drove a 60 s 9:16 styled edit through MCP only:
       roto behind type, depth rack focus through fog (new /cuts/i/depth), sfx, ramps,

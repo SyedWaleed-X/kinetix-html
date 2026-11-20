@@ -825,6 +825,25 @@ def _faces_under_title(
 
 
 ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920)}
+# A clip taller than the edit whose cover fit would keep less than this of its picture is
+# shown whole over a blurred fill of itself: a 9:16 clip in a 16:9 edit kept 0.32, a band
+# across the middle upscaled ~3x (a bunny's eye, a strip of bark: D2 mixed-folder sheet).
+# 4:3 in 16:9 keeps 0.75 and still fills the frame.
+FILL_BELOW = 0.5
+
+
+def _fills(root: Path, clips: list[str], size: tuple[int, int]) -> frozenset[str]:
+    """Clips much taller than the edit (FILL_BELOW): drawn whole over a blur of themselves."""
+    edit_aspect = size[0] / size[1]
+    tall: set[str] = set()
+    for name in clips:
+        video = media.probe(root / name).video
+        if video is None:
+            continue
+        aspect = video.width / video.height
+        if aspect < edit_aspect and aspect / edit_aspect < FILL_BELOW:
+            tall.add(name)
+    return frozenset(tall)
 
 
 Crop = list[list[float | str]]
@@ -1029,7 +1048,7 @@ def draft(
     spoken = [(w.start_s, w.end_s) for p in voice_phrases for w in p.words]
     data = director.timeline_json(
         made, clips, rel(music.name), title or named, band, flows, captions_file, tone,
-        effects, spoken, size, crops,
+        effects, spoken, size, crops, _fills(root, [f.name for f in footage], size),
     )  # fmt: skip
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.

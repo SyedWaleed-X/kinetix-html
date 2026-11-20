@@ -888,14 +888,22 @@ def timeline_json(
     words: Sequence[tuple[float, float]] = (),
     size: tuple[int, int] = (1920, 1080),
     crops: dict[int, list[list[float | str]]] | None = None,
+    fills: frozenset[str] = frozenset(),
 ) -> str:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
     ``band``: where the title sits (title_band of the faces under it). A cut's length is
     not stored: it runs to the next cut's `at` (the edit sorts cuts by `at`). ``flows``:
     clip -> (its flow video relative to the edit, ranges [start, end, offset]) covering
-    slow_spans; the runtime finds the range of each frame itself."""
+    slow_spans; the runtime finds the range of each frame itself. ``fills``: clips much
+    taller than the edit, shown whole over a blurred fill of themselves (`fit`)."""
     crops = crops or {}
+    # No whip into or out of a shot shown whole over its fill: a whip covers the frame, so
+    # the sides jumped from the whip's picture to the fill and back several times a second
+    # (lint: strobing; ADR-077). Cuts are in time order: i - 1 is the shot before.
+    still = {
+        i for i, c in enumerate(plan.cuts) if fills & {c.clip, plan.cuts[i - 1].clip if i else ""}
+    }
     data = {
         "frames": math.ceil(plan.duration_s * EDIT_FPS),
         "size": list(size),
@@ -911,12 +919,14 @@ def timeline_json(
                 "section": c.section,
                 "drop": c.on_drop,
                 "speed": [list(stop) for stop in c.speed],
-                "whip": c.whip_deg,
+                "whip": None if i in still else c.whip_deg,
                 "match": c.match,
                 # How hard a drop lands (0.3..1): its punch, shake, scale-in and impact.
                 **({"hit": c.hit} if c.on_drop else {}),
                 # Reframed (9:16): [[frame in the shot, subject x 0..1 of the source], ...].
                 **({"crop": crops[i]} if i in crops else {}),
+                # Much taller than the edit (9:16 in 16:9): whole, over a blur of itself.
+                **({"fit": "blur"} if c.clip in fills else {}),
             }
             for i, c in enumerate(plan.cuts)
         ],

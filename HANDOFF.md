@@ -1,7 +1,7 @@
-# HANDOFF (Last Updated: 2026-11-21 01:40)
+# HANDOFF (Last Updated: 2026-11-21 03:00)
 
 - **Phase / Milestone:** Phases A-C done. D1 done except multi-take rough cuts (no retake
-  footage) and 9:16 -> 16:9. D2 flagship done (ADR-073). Faceless close-ups measured and
+  footage); vertical footage in wide edits shows whole over a blurred fill (ADR-077). D2 flagship done (ADR-073). Faceless close-ups measured and
   left as shipped (ADR-072). Patched vertical shots re-crop themselves (ADR-074). Type's
   falloff is a knee: black subjects under titles keep their faces (ADR-075). The Studio
   crops vertical shots by hand: C, drag the window (ADR-076).
@@ -15,8 +15,10 @@
   spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 285 green, 149.8 s: AT the 150 s budget.
+  - Gate: ruff + format + ty clean; pytest 286 green, 146.3 s (one run at 285: 149.8 s).
     (A/B vs c452582 back to back: 134.9 vs 142.5 s at 283 tests; +6 s = D2 draft checks.)
+  - Fill via MCP (bench/media/d2/mixed: 9:16 crops of dance + wolf, bunny, pan, music):
+    16:9 draft 0.45-6.5 s, lint 100, 35/69 shots whole, 4 whips; with whips it was 70.
   - Studio crop in the built-in browser on d2/flag: shot 23's window drawn; a mouse drag
     of 72 px -> crop 0.4501 -> 0.3311; player reloaded; undone (flag left as delivered).
   - Knee via MCP: 9:16 A9 draft 1.97 s, lint 100; landscape lint 100; wolf shot 7 p90 9 -> 20.
@@ -31,6 +33,9 @@
   - Close-ups: mass window centre 0.27-0.29, face 0.30-0.42; interior detail chased the
     glove/sword; thick-core detail and DINO "animal face." within ~0.03 of mass.
 - **Files Changed This Turn (paths + 5-word role):**
+  - `src/kinetix/runtime/draft.html` — fit blur: whole + fill
+  - `src/kinetix/director.py` — fit in timeline; no whips there
+  - `src/kinetix/api.py` — _fills: clips much taller
   - `src/kinetix/runtime/studio.html` — C: crop view, drag window
   - `src/kinetix/studio.py` — crop_ops, model size/crop, thumb w
   - `tests/test_studio.py` — crop ops + page drag test
@@ -43,7 +48,7 @@
   - `src/kinetix/api.py` (earlier) — depth docstring: the draft patch
   - `tests/test_director.py` — depth known answers, fog step
   - `bench/closeup_spike.py` — faceless close-up signals compared
-  - `SKILL.md`, `DECISIONS.md` (ADR-072..076), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
+  - `SKILL.md`, `DECISIONS.md` (ADR-072..077), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
 - **Locked Invariants / Gotchas Discovered:**
   - Dragging over an <img> in a page: native image drag eats moves + mouseup; set
     draggable=false and preventDefault on mousedown (Studio crop view).
@@ -62,10 +67,11 @@
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. Suite at 149.8 s (budget 150): before adding slow tests, save time (the two Studio page
-     tests each draft their own edit; one shared tall draft fixture may save a few s: unmeasured).
-  2. Still open: multi-take A/B/C (needs real retakes), 9:16 -> 16:9, live provider
+  1. Suite 146-150 s (budget 150, noise +-10 s): before adding slow tests, save time (the
+     draft test renders ~15 frames one page load each; batching them is the lever: unmeasured).
+  2. The title falloff runs while /title is "" (floorAt ignores an empty title): gate it.
+  3. Still open: multi-take A/B/C (needs real retakes), live provider
      fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-068..076 | `PLAN.md` Phase D | `BENCHMARKS.md` D2
+- **Read On Demand:** `DECISIONS.md` ADR-068..077 | `PLAN.md` Phase D | `BENCHMARKS.md` D2

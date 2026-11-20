@@ -126,7 +126,9 @@
   // again over the title so the subject stands in front of the type (C1, `matte`). `deep`:
   // the cut's depth pass focuses and fogs it by distance (D2, `depth`); built only when a cut
   // has one, so drafts without depth keep their shader text and segment keys.
-  const footageGlsl = (cutout, deep = false) => `
+  // `fill`: a tall clip's background in a wider edit (/cuts/i/fit "blur"): the same footage
+  // cover-fit behind it, blurred over a disc 0.06 of the height and darkened, graded like it.
+  const footageGlsl = (cutout, deep = false, fill = false) => `
     ${cutout ? 'uniform sampler2D matte;' : ''}
     ${deep ? `uniform sampler2D depth; uniform float focus; uniform float range;
       uniform float blur; uniform float fog; uniform vec3 haze;
@@ -139,6 +141,12 @@
     uniform float top_;   // 1: the title (and the falloff) is in the upper third
     vec4 pixel(vec2 uv) {
       vec4 c = ${deep ? 'kx_focusfog(uv, depth, focus, range, blur, near, far, haze, fog)' : 'tex(uv)'};
+      ${fill ? `c = vec4(0.0);
+      for (int i = 0; i < 32; i++) {
+        float r = sqrt((float(i) + 0.5) / 32.0) * 0.06, a = float(i) * 2.3999632;
+        c += texc(uv + vec2(cos(a) * resolution.y / resolution.x, sin(a)) * r);
+      }
+      c = c / 32.0 * 0.8;` : ''}
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * reach), punch);
       vec3 graded = kx_grade(c.rgb, lift, vec3(1.0), gain, sat);
       float under = mix(smoothstep(${FALLOFF}, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
@@ -147,6 +155,8 @@
   const footage = k.shader(footageGlsl(false)), cutout = k.shader(footageGlsl(true));
   const deepShaders = {};
   const deepOf = (isCutout) => (deepShaders[isCutout] ??= k.shader(footageGlsl(isCutout, true)));
+  let fillShader = null;
+  const fillOf = () => (fillShader ??= k.shader(footageGlsl(false, false, true)));
   // Mattes (from `rotoscope`, out= next to this file): /cuts/i/matte = {src, start}, frame k
   // of the matte = clip frame start + k.
   const MATTES = Object.fromEntries(DRAFT.cuts.flatMap((c, i) => (c.matte ? [[i, k.video(c.matte.src)]] : [])));
@@ -257,6 +267,8 @@
   // and slid so the subject's x (k.key stops: still, or one eased pan) sits mid-frame. A
   // canvas-sized quad cannot slide: its cover fit crops the centre and the rest is black.
   const framing = (cut, local, scale) => {
+    // A tall clip shown whole (fit "blur"): full height, its own width, centred.
+    if (cut.fit === 'blur') { const [nw, nh] = clips[cut.clip].naturalSize; return { x: W / 2, w: (H * nw) / nh, h: H }; }
     if (!cut.crop) return { x: W / 2 };
     const [nw, nh] = clips[cut.clip].naturalSize;
     const w = (H * nw) / nh;
@@ -305,10 +317,14 @@
       const [from, to] = whipping;
       const p = (f - to.start + WHIP) / (2 * WHIP);
       const fromFrame = Math.round(clips[from.clip].frameOf(sourceTime(from, f)));
-      const frame = framing(to, Math.max(0, f - to.start), scale);
+      // A whip touching a tall clip shown whole (fit "blur") covers the frame instead: its
+      // narrow quad left the sides black and squeezed the outgoing shot into it, and a
+      // whip is motion blur anyway.
+      const filled = to.fit === 'blur' || from.fit === 'blur';
+      const frame = filled ? { x: W / 2 } : framing(to, Math.max(0, f - to.start), scale);
       // The outgoing shot keeps its own crop (fromShift; 0 when neither is reframed).
       const cx = (c, local) => (c.crop ? K.key(local, c.crop) : 0.5);
-      const shift = to.crop ? cx(from, f - from.start) - cx(to, Math.max(0, f - to.start)) : 0;
+      const shift = to.crop && !filled ? cx(from, f - from.start) - cx(to, Math.max(0, f - to.start)) : 0;
       s.draw(clips[to.clip], {
         time: sourceTime(to, Math.max(f, to.start)), ...frame, x: frame.x + dx, y: H / 2 + dy, scale,
         shader: whip,
@@ -319,7 +335,13 @@
       for (const e of cut.stack) s.post(e.shader, e.uniforms); // the shot on screen's own stack
       return;
     }
-    s.draw(clips[cut.clip], shotDraw(f, cut, local, dx, dy, scale, sat));
+    const drawn = shotDraw(f, cut, local, dx, dy, scale, sat);
+    if (cut.fit === 'blur') { // its fill first: the same frame, canvas-covering, blurred
+      const { w: _w, h: _h, textures: _t, ...fill } = drawn;
+      s.draw(clips[cut.clip], { ...fill, x: W / 2 + dx, scale: scale * 1.08, shader: fillOf(),
+        motionBlur: false });
+    }
+    s.draw(clips[cut.clip], drawn);
     for (const e of cut.stack) s.post(e.shader, e.uniforms);
   });
 

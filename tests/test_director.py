@@ -104,6 +104,23 @@ def test_whips_only_where_the_footage_moves_and_follow_its_direction() -> None:
     assert all(c.section == "run" and not c.on_drop for c in whips), "drops stay hard cuts"
 
 
+def test_a_tall_clip_shown_whole_is_cut_to_never_whipped() -> None:
+    # A whip covers the frame, so whipping into or out of a shot shown whole over its fill
+    # flipped the sides between the whip's picture and the fill (lint: strobing). The tall
+    # clip's shots are marked `fit`, and neither they nor the shot after them whip.
+    clips = [_panning(n, -0.011) for n in ("l1.mp4", "l2.mp4", "l3.mp4")]
+    plan = director.plan(clips, MUSIC)
+    fills = frozenset({"l2.mp4"})
+    cuts = json.loads(director.timeline_json(plan, {}, "music.m4a", "", fills=fills))["cuts"]
+    kept = 0
+    for i, (cut, planned) in enumerate(zip(cuts, plan.cuts, strict=True)):
+        touches = "l2.mp4" in {cut["clip"], cuts[i - 1]["clip"] if i else ""}
+        assert (cut.get("fit") == "blur") == (cut["clip"] == "l2.mp4")
+        assert cut["whip"] == (None if touches else planned.whip_deg), (i, cut)
+        kept += not touches and planned.whip_deg is not None
+    assert kept, "whips between wide shots stay"
+
+
 def test_the_title_goes_where_the_faces_are_not() -> None:
     from kinetix.faces import Face
 
@@ -293,6 +310,34 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     with pytest.raises(KinetixError, match=r"/cuts/0/depth: no fogg; it takes src, start"):
         frame()
     patch("/cuts/[all]/depth", None, op="remove")
+    # A tall clip in a wide edit (fit "blur"): shown whole over a blur of itself. Known
+    # answer: a 9:16 clip black in its top and bottom tenths, white between. Cover fit
+    # keeps its middle third (no black at the top or bottom of the frame's centre); shown
+    # whole, both bars are there, and the fill beside it is the blurred white, not black.
+    tall = "color=white:s=180x320:r=30:d=6,drawbox=y=0:h=32:c=black:t=fill"
+    tall += ",drawbox=y=288:h=32:c=black:t=fill"
+    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", tall, "-c:v", "libx264"]
+    assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(Path(folder_of) / "tall.mp4")]).ok
+    patch("/clips/tall.mp4", ["tall.mp4", 30, 1], op="add")
+    patch("/cuts/[all]/clip", "tall.mp4")
+
+    def bars() -> tuple[float, float, float, float]:
+        image = frame().mean(axis=2)
+        h, w = image.shape
+        column = image[:, w // 2 - 20 : w // 2 + 20]
+        top, bottom = float(column[10:40].mean()), float(column[-40:-10].mean())
+        middle, side = float(column[h // 3].mean()), float(image[h // 3 : h // 2, 40:200].mean())
+        return top, middle, bottom, side
+
+    # Same frame both ways (the title's falloff darkens the bottom in both: compare them).
+    top, centre, bottom, _ = bars()  # not `middle`: that is the frame this test renders
+    assert top > 150 and centre > 150, "cover: the white middle fills the frame"
+    patch("/cuts/[all]/fit", "blur", op="add")
+    whole = bars()
+    assert whole[0] < 0.3 * top and whole[2] < 0.5 * bottom, (whole, top, bottom)
+    assert whole[1] > 150 and whole[3] > 40, whole  # the white middle; a light fill, not bars
+    patch("/cuts/[all]/fit", None, op="remove")
+    patch("/cuts/[all]/clip", "halves.mp4")
     # Vertical (D1): a reframed shot slides its footage so the crop's x sits mid-frame.
     # Known answer: the halves clip; a crop at 0.25 fills the whole 1080x1920 frame with
     # white (edges included: no black bars from a slid canvas-sized quad), at 0.75 black.

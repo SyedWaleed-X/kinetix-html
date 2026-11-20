@@ -41,6 +41,8 @@ and rewriting files. Today:
    `[[0, x0], [n, x1, "inOutCubic"]]` (one pan). Without a face it takes the thickest dark
    mass on a light plain background (snow, sky, a wall), else motion, which can pick a
    moving hand over a still subject: look at the frames and patch the crop.
+   Wide drafts show much taller clips (9:16 footage) whole over a blur of themselves:
+   `/cuts/i/fit` = "blur" (remove it for a cover crop); don't whip into or out of them.
    Patching a cut's clip, src, speed or `at` re-crops it on what it now plays (the reply's
    `paths` show /cuts/i/crop); set the crop in the same patch to choose it yourself.
    A look to match: `draft(style=<reference video>)` sets pacing (its median shot vs the
