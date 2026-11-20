@@ -235,7 +235,7 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     title_frames = (titled - 40, min(made.duration_s * 60, titled - 40 + round(3.2 * 60)))
     spans = {f // 60 for f in range(int(title_frames[0]), int(title_frames[1]))}
     assert behind.segments_rendered == len(spans) < plain.segments, (behind, spans)
-    patch("/title", "")
+    patch("/title", " ")  # a title that draws nothing: the falloff under it stays
     no_title = at_title()
     assert np.abs(hidden - no_title).max() <= 3, "the subject covers the whole title"
     assert np.abs(with_title - no_title).max() > 100, "the title was there to hide"
@@ -260,6 +260,9 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
 
     assert bottom_over_top("dark.mp4") > 0.85
     assert bottom_over_top("white.mp4") < 0.4
+    patch("/title", "")  # no title: nothing falls off
+    assert bottom_over_top("white.mp4") > 0.85
+    patch("/title", data["title"])
     # Depth (D2): /cuts/i/depth focuses and fogs a shot by distance. Known answers on a clip
     # white on its left half and black on its right, with solid depth videos: all near
     # (white) is in focus and before the fog, so nothing changes; all far (black) with fog 1

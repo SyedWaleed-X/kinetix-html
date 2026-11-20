@@ -15,7 +15,7 @@
   spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 286 green, 146.3 s (one run at 285: 149.8 s).
+  - Gate: ruff + format + ty clean; pytest 286 green, 146.3 / 150.7 s: AT/OVER the 150 s budget.
     (A/B vs c452582 back to back: 134.9 vs 142.5 s at 283 tests; +6 s = D2 draft checks.)
   - Fill via MCP (bench/media/d2/mixed: 9:16 crops of dance + wolf, bunny, pan, music):
     16:9 draft 0.45-6.5 s, lint 100, 35/69 shots whole, 4 whips; with whips it was 70.
@@ -48,7 +48,7 @@
   - `src/kinetix/api.py` (earlier) — depth docstring: the draft patch
   - `tests/test_director.py` — depth known answers, fog step
   - `bench/closeup_spike.py` — faceless close-up signals compared
-  - `SKILL.md`, `DECISIONS.md` (ADR-072..077), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
+  - `SKILL.md`, `DECISIONS.md` (ADR-072..078), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
 - **Locked Invariants / Gotchas Discovered:**
   - Dragging over an <img> in a page: native image drag eats moves + mouseup; set
     draggable=false and preventDefault on mousedown (Studio crop view).
@@ -69,9 +69,8 @@
 - **Exact Next 1–3 Steps:**
   1. Suite 146-150 s (budget 150, noise +-10 s): before adding slow tests, save time (the
      draft test renders ~15 frames one page load each; batching them is the lever: unmeasured).
-  2. The title falloff runs while /title is "" (floorAt ignores an empty title): gate it.
-  3. Still open: multi-take A/B/C (needs real retakes), live provider
+  2. Still open: multi-take A/B/C (needs real retakes), live provider
      fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-068..077 | `PLAN.md` Phase D | `BENCHMARKS.md` D2
+- **Read On Demand:** `DECISIONS.md` ADR-068..078 | `PLAN.md` Phase D | `BENCHMARKS.md` D2

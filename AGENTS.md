@@ -95,7 +95,7 @@ all can always be better, faster.
 | First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
 | Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.6K (fetch +1.2K) |
 | Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s) |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 146.3 s (286 tests; one run at 149.8 s at 285: near the edge). Three 164-167 s runs right after heavy MCP drafting did not reproduce: rerun before blaming code |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | **146-151 s** (286 tests; 150.7 s once: over by 0.7 s, inside +-10 s run noise: cut time next). Three 164-167 s runs right after heavy MCP drafting did not reproduce: rerun before blaming code |
 | Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## One capability, three doors (humans and agents are both first-class)

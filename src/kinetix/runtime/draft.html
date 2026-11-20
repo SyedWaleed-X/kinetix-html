@@ -241,8 +241,9 @@
   const TOP = DRAFT.titleTop ? 1 : 0;
   const TITLE_IN = BIG + 2, TITLE_OUT = Math.min(DRAFT.frames, BIG + 2 + at(3.2));
   // It follows the title whenever there is one (no drops: the title opens the edit).
-  const floorAt = (f) => K.key(f, [[TITLE_IN - 6, 0], [TITLE_IN + 10, 1, 'outCubic'],
-    [TITLE_OUT - 20, 1], [TITLE_OUT, 0, 'inOutCubic']]);
+  // No title, no falloff: it darkened the lower picture under type that was not there.
+  const floorAt = (f) => (DRAFT.title ? K.key(f, [[TITLE_IN - 6, 0], [TITLE_IN + 10, 1, 'outCubic'],
+    [TITLE_OUT - 20, 1], [TITLE_OUT, 0, 'inOutCubic']]) : 0);
 
   // Captions sit low: while they are up, the floor under them falls off instead.
   const voiceFloor = (f) => (VOICE ? K.key(f, [[duckFrom - 6, 0], [duckFrom + 10, 1, 'outCubic'],
