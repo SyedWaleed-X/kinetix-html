@@ -50,6 +50,10 @@ and rewriting files. Today:
    the same: a hierarchy (one big, a few strong, the rest light) reads as music.
    Type behind a subject: `rotoscope` the shot's source frames with
    `out="mattes/x.mp4"`, then `/cuts/i/matte` = `{"src": "mattes/x.mp4", "start": <start>}`.
+   Rack focus and fog: `depth` with `out="depth/x.mp4"`, read its values at the subject and
+   the background, then `/cuts/i/depth` = `{"src": "depth/x.mp4", "start": <start>, "focus":
+   [[0, <far>], [20, <far>], [60, <subject>, "inOutCubic"]], "blur": 14, "fog": 0.45}`
+   (range 0.1, near 0.6, far 0.1, haze light blue-grey by default; focus stops are shot frames).
    it costs no re-render. Eases: a name or CSS `cubic-bezier(x1, y1, x2, y2)` anywhere a
    stop takes one (speed curves, `K.key`).
    Unsure between values? `variants` shows 2-4
@@ -241,7 +245,9 @@ exists before `K.edit`, so it can size the edit).
   `kx_speedlines(uv, center, density, amt)` (returns coverage), `kx_hash`, `kx_ign`, `kx_luma`.
   Depth (sampler from `kinetix depth`): `kx_depth(depth, uv)` (1 = near),
   `kx_focus(uv, depth, focus, band, maxPx)` (depth of field, no halos),
-  `kx_depthfog(c, d, near, far, fogColor, amt)`, `kx_coc(d, focus, band, maxPx)`.
+  `kx_depthfog(c, d, near, far, fogColor, amt)`, `kx_coc(d, focus, band, maxPx)`,
+  `kx_focusfog(uv, depth, focus, band, maxPx, near, far, fogColor, amt)` (both at once:
+  fog each tap before the blur; fogging the blurred picture rings an out-of-focus subject).
 - DOM layers: any HTML/CSS/SVG (a full 1920x1080 composition is one layer); animate it with
   CSS, WAAPI, GSAP or in the callback. Only layers whose markup or animation progress
   changed re-upload.

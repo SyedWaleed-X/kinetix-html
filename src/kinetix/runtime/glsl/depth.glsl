@@ -14,17 +14,16 @@ float kx_coc(float d, float focus, float range, float maxPx) {
   return clamp((abs(d - focus) - range) * 4.0, 0.0, 1.0) * maxPx;
 }
 
-// Focus pull / depth of field. Pixels whose depth is within `range` of `focus` stay sharp;
-// the blur grows with the distance, up to `maxPx` pixels. 32 golden-angle taps over the
-// full maxPx disc, each one scattering onto this pixel only as far as its own blur reaches
-// (scatter-as-gather). Gathering within this pixel's own radius instead leaves a bright
-// outline where a blurred dark subject meets a brighter background. A tap behind this pixel
-// reaches no further than this pixel's blur, so a soft background never smears over a
-// sharp subject.
-vec4 kx_focus(vec2 uv, sampler2D depth, float focus, float range, float maxPx) {
+// Focus pull through fog: each tap is fogged by its OWN depth before the lens blurs it, as
+// in a real scene. Fogging the blurred picture by this pixel's depth instead left a hard
+// ring where an out-of-focus subject's spill crossed the depth map's edge (fogged outside
+// it, not inside: D2 wolf rack focus). fogAmount 0 = kx_focus exactly.
+vec4 kx_focusfog(vec2 uv, sampler2D depth, float focus, float range, float maxPx,
+                 float near, float far, vec3 fog, float fogAmount) {
   vec4 centre = texc(uv);
-  if (maxPx < 0.5) return centre;
   float d0 = kx_depth(depth, uv);
+  centre.rgb = kx_depthfog(centre.rgb, d0, near, far, fog, fogAmount);
+  if (maxPx < 0.5) return centre;
   float coc = kx_coc(d0, focus, range, maxPx);
   float spin = kx_ign(gl_FragCoord.xy) * 6.2831853;
   vec4 acc = centre;
@@ -37,8 +36,21 @@ vec4 kx_focus(vec2 uv, sampler2D depth, float focus, float range, float maxPx) {
     float tapCoc = kx_coc(d, focus, range, maxPx);
     float reach = d > d0 ? tapCoc : min(tapCoc, coc);
     float w = smoothstep(r - 1.0, r + 1.0, reach);
-    acc += texc(p) * w;
+    vec4 tap = texc(p);
+    tap.rgb = kx_depthfog(tap.rgb, d, near, far, fog, fogAmount);
+    acc += tap * w;
     total += w;
   }
   return acc / total;
+}
+
+// Focus pull / depth of field. Pixels whose depth is within `range` of `focus` stay sharp;
+// the blur grows with the distance, up to `maxPx` pixels. 32 golden-angle taps over the
+// full maxPx disc, each one scattering onto this pixel only as far as its own blur reaches
+// (scatter-as-gather). Gathering within this pixel's own radius instead leaves a bright
+// outline where a blurred dark subject meets a brighter background. A tap behind this pixel
+// reaches no further than this pixel's blur, so a soft background never smears over a
+// sharp subject.
+vec4 kx_focus(vec2 uv, sampler2D depth, float focus, float range, float maxPx) {
+  return kx_focusfog(uv, depth, focus, range, maxPx, 1.0, 0.0, vec3(0.0), 0.0);
 }

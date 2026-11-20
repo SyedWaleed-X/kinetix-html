@@ -225,18 +225,62 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     patch("/title", data["title"])
     patch("/cuts/[all]/matte/src", "black.mp4")
     assert np.abs(at_title() - with_title).max() <= 1, "an empty matte changes nothing"
-    # Vertical (D1): a reframed shot slides its footage so the crop's x sits mid-frame.
-    # Known answer: a clip white on its left half, black on its right; a crop at 0.25 fills
-    # the whole 1080x1920 frame with white (edges included: no black bars from a slid
-    # canvas-sized quad), at 0.75 with black.
+    # Depth (D2): /cuts/i/depth focuses and fogs a shot by distance. Known answers on a clip
+    # white on its left half and black on its right, with solid depth videos: all near
+    # (white) is in focus and before the fog, so nothing changes; all far (black) with fog 1
+    # is the haze whatever the footage (the same frame of a black clip matches it); focus on
+    # near with all far blurs the hard edge in the middle across many pixels.
+    patch("/cuts/[all]/matte", None, op="remove")
     halves = "color=white:s=320x360:r=30:d=6[l];color=black:s=320x360:r=30:d=6[r];[l][r]hstack"
     cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", halves, "-c:v", "libx264"]
     assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(Path(folder_of) / "halves.mp4")]).ok
-    patch("/title", "")
-    patch("/size", [1080, 1920], op="add")
     patch("/clips/halves.mp4", ["halves.mp4", 30, 1], op="add")
+    patch("/clips/black.mp4", ["black.mp4", 30, 1], op="add")
     patch("/cuts/[all]/clip", "halves.mp4")
     patch("/cuts/[all]/src", 0.5)
+
+    def edge_width() -> int:
+        row = frame()[300:700].mean(axis=(0, 2))  # above the floor under low type
+        return int(((row > 40) & (row < 200)).sum())  # columns between black and white
+
+    sharp, sharp_edge = frame(), edge_width()
+    patch("/cuts/[all]/depth", {"src": "white.mp4", "fog": 1, "blur": 12, "focus": 1}, op="add")
+    assert np.abs(frame() - sharp).max() <= 1, "near and in focus: unchanged"
+    patch("/cuts/[all]/depth/src", "black.mp4")
+    fogged = frame()
+    patch("/cuts/[all]/clip", "black.mp4")
+    assert np.abs(frame() - fogged).max() <= 2, "all far, fog 1: the footage is gone"
+    assert np.abs(sharp - fogged).max() > 100, "there was footage to hide"
+    patch("/cuts/[all]/clip", "halves.mp4")
+    patch("/cuts/[all]/depth/fog", 0)
+    assert edge_width() >= sharp_edge + 8, (edge_width(), sharp_edge)
+    # Fog is in the scene, the lens blurs it: a depth map's near region reaching past the
+    # dark subject (here 0.55 of the width against the picture's 0.5, as Video Depth
+    # Anything's soft edges do) must not leave a hard step where the fog begins: the out of
+    # focus subject spills over the fogged background (the D2 wolf's ring was that step).
+    near = "color=white:s=176x360:r=30:d=6[l];color=black:s=144x360:r=30:d=6[r];[l][r]hstack"
+    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", near, "-c:v", "libx264"]
+    assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(Path(folder_of) / "near55.mp4")]).ok
+    fog = {"src": "near55.mp4", "focus": 0, "range": 0.05, "blur": 12, "fog": 1,
+           "haze": [1, 1, 1]}  # fmt: skip
+    patch("/cuts/[all]/depth", fog)
+    row = frame()[300:700].mean(axis=(0, 2))
+    edge = round(0.55 * row.size)
+    steps = np.abs(np.diff(row[edge - 24 : edge + 24]))
+    assert row[edge - 30] < 150, "the overreach is the unfogged dark subject"
+    # Fogging after the blur jumped ~225 levels in one pixel there; the spill now falls off
+    # across the blur (steepest ~49 a pixel, the disc's tail).
+    assert steps.max() < 100, steps.max()
+    patch("/cuts/[all]/depth", {"src": "black.mp4", "fog": 0, "blur": 12, "focus": 1})
+    patch("/cuts/0/depth/fogg", 1, op="add")
+    with pytest.raises(KinetixError, match=r"/cuts/0/depth: no fogg; it takes src, start"):
+        frame()
+    patch("/cuts/[all]/depth", None, op="remove")
+    # Vertical (D1): a reframed shot slides its footage so the crop's x sits mid-frame.
+    # Known answer: the halves clip; a crop at 0.25 fills the whole 1080x1920 frame with
+    # white (edges included: no black bars from a slid canvas-sized quad), at 0.75 black.
+    patch("/title", "")
+    patch("/size", [1080, 1920], op="add")
     patch("/cuts/[all]/fx", [])
 
     def framed(x: float) -> tuple[float, float]:

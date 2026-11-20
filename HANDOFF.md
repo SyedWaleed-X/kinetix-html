@@ -1,64 +1,55 @@
-# HANDOFF (Last Updated: 2026-11-20 18:50)
+# HANDOFF (Last Updated: 2026-11-20 21:40)
 
-- **Phase / Milestone:** Phases A-C done. D1: audio (ADR-067), 16:9 -> 9:16 reframe
-  (ADR-068/069), "steal this look" `draft(style=)` (ADR-070). D1 left: multi-take rough
-  cuts (no retake footage on disk) and 9:16 -> 16:9. Grain now survives exports (ADR-071).
-  Then D2 flagship.
+- **Phase / Milestone:** Phases A-C done. D1 done except multi-take rough cuts (no retake
+  footage) and 9:16 -> 16:9. D2 flagship done (ADR-073). Faceless close-ups measured and
+  left as shipped (ADR-072).
 - **Active Goal:** two equal doors over one timeline.json + patch log: agents (MCP/CLI) and
   people (`kinetix studio`); drafts that sound, hit and frame like an editor made them.
 
 - **Environment Status:** doctor OK. No provider keys set (only Openverse runs live).
-  Dogfood (gitignored) in `bench/media/a9/`: d1-duck (landscape draft, words-led duck),
-  d1-tall (9:16), d1-style-wolf / d1-style-roundtrip (styled), c3-*; reframe sheets in
-  `bench/media/reframe/`; sessions in d1-session.jsonl. No Studio, MCP server or worktree
-  running; browser pane closed.
+  D2 dogfood (gitignored) in `bench/media/d2/`: clips/ (copy of A9 clips2), flag/ (the
+  flagship: 9:16, styled, matte + depth + sfx + ramp; out.mp4), session.jsonl. Close-up
+  sheet `bench/media/reframe/wolf-closeup.png`. Grounding DINO weights deleted after the
+  spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 282 green, 134 s.
-  - style via MCP: wolf -> sat 0.09, contrast 0.8 (range end), pacing kept; the A9 export
-    as its own style -> pace x1.0, spread 0.628 vs 0.645; both drafts lint 100.
-  - faceless: mass speaks on 206/241 wolf frames, 0 on busy clips, abstains on long20;
-    9:16 A9 draft 1.6 s, lint 100, every wolf shot on the wolf (was: the hand).
-  - 9:16 draft via MCP: 4.6 s cold (subject paths 0.2-0.9 s a clip), 0.41 s warm; 67/67
-    cuts reframed (56 still, 11 pans); review lint 100 after two real fixes (below).
-  - clicks: a sine cut mid-cycle stepped 9-10x its slope at the edges, now 0.2-0.3x.
-  - duck: music back 0.4 s sooner after the last word; pauses < ~1.2 s stay ducked.
+  - Gate: ruff + format + ty clean; pytest 282 green (146.6 s, budget 150: tight).
+  - D2 through MCP: draft 2.16 s -> review 34.6 s (lint 100) -> inspect 0.17 -> rotoscope
+    19.0 s (SAM 0.94) -> depth 4.75 s -> one 8-op patch 0.09 s -> review 8.55 s (2 s of
+    60 re-rendered) -> render_frames 1.7 s -> variants x3 -> review 33.7 s (full: engine
+    replaced mid-session) -> export 0.15 s. 110.5 s tool time, lint 100 throughout.
+  - Frames: wolf walks in front of "LONE WOLF"; rack soft 40.3 s -> sharp 41.2 s, castle
+    gone in haze, no ring; captions on talk; whoosh +2.6 dB highs at 39.7 s.
+  - Close-ups: mass window centre 0.27-0.29, face 0.30-0.42; interior detail chased the
+    glove/sword; thick-core detail and DINO "animal face." within ~0.03 of mass.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/export.py` — 10 ms edge fades, MIX_VERSION 3
-  - `src/kinetix/director.py` — duck_curve; size + crop in timeline
-  - `src/kinetix/reframe.py` — subject path, follow, mass, crops
-  - `src/kinetix/style.py` — reference look -> draft defaults
-  - `src/kinetix/runtime/glsl/grain.glsl` — lattice grain survives H.264
-  - `src/kinetix/api.py` — draft(aspect), _draft_crops, words to duck
-  - `src/kinetix/runtime/draft.html` — size, framing, tall type, falloff
-  - `src/kinetix/runtime/glsl/transition.glsl` — fromShift keeps outgoing framing
-  - tests: test_reframe, test_audio_mix, test_director; bench: click_spike,
-    duck_levels, reframe_spike, faceless_spike, style_spike, grain_spike; test_style;
-    ADR-067..071
+  - `src/kinetix/runtime/draft.html` — /cuts/i/depth: focus, fog, shownFrame
+  - `src/kinetix/runtime/glsl/depth.glsl` — kx_focusfog: fog taps before blur
+  - `src/kinetix/api.py` — depth docstring: the draft patch
+  - `tests/test_director.py` — depth known answers, fog step
+  - `bench/closeup_spike.py` — faceless close-up signals compared
+  - `SKILL.md`, `DECISIONS.md` (ADR-072/073), `PLAN.md`, `BENCHMARKS.md` (D2 session)
 - **Locked Invariants / Gotchas Discovered:**
-  - The draw's cover fit crops a CANVAS-SIZED quad: to slide footage, draw it at its full
-    width (w = H x aspect, h = H) and move x; moving a cover quad shows black.
-  - A transition's `from` texture is sampled with the INCOMING quad's uv: give it
-    `fromShift` when the two shots are framed differently, or it jumps mid-whip.
-  - Landscape drafts must keep their exact draw commands/shader text (segment keys):
-    aspect-dependent values go into the shader text or new keys only when TALL.
-  - lavfi `drawbox` with an x expression in `t` drew nothing here; use `overlay`.
-  - "Largest face" reframing flips between people; follow one subject (ADR-068).
-  - Video black is ~16 (limited range), not 0: a "dark" test on raw frames needs margin.
-  - ffmpeg lutrgb on a yuv video barely applied its curve here; grade test references in
-    numpy (style._contrast) and encode from rawvideo instead.
-  - A luma-spread measure is blind to contrast on mid-grey or test-pattern tones.
-  - long20.mp4 is the wolf footage again (tighter, pillarboxed), not varied footage.
-  - Mix fades are export-only: the preview's <audio> cannot fade 10 ms.
+  - Fog belongs in the scene before the lens: fogging the blurred picture by the sharp depth
+    rings out-of-focus subjects (depth maps reach past silhouettes). Use kx_focusfog.
+  - A draft's edit.html is a COPY of runtime/draft.html: engine fixes reach an existing
+    draft only by copying it over (then the next review re-renders everything).
+  - Patching /cuts/i/clip leaves that cut's crop from the old clip: set /cuts/i/crop too
+    (D2 did by hand: [[0, 0.49]] for the wolf walk-in).
+  - Draw-object key order may feed segment keys: add new keys, never reorder old ones.
+  - Extra textures (matte, depth) get their own cover fit per layer (`<name>Fit`).
+  - The draw cover fit crops a CANVAS-SIZED quad: slide footage at full width (ADR-068).
+  - Landscape drafts keep exact draw commands/shader text: new shader variants only when used.
+  - Video black is ~16 (limited range); long20.mp4 is a montage of the A9 clips.
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. Close-ups without faces centre on the body's core (black fur, eye at the edge:
-     d1-tall 7.2 s / 35.4 s); dark-background faceless shots still follow motion.
-     Try SAM2 automatic masks / an animal face detector; measure on wolf.mp4 + long20.
-  2. D2 flagship (PLAN): an agent drives everything through MCP on a real 1-minute edit;
-     log the session's timings into BENCHMARKS.md.
-  3. With keys: `uv run python bench/fetch_record.py` (live Pexels/Pixabay/Freesound).
+  1. Re-crop on clip change: when a patch sets /cuts/i/clip (or src) on a reframed draft,
+     recompute /cuts/i/crop from `reframe.subject_path` (an agent had to guess 0.49).
+  2. Darkness: the near-black wolf close-ups read as black in graded drafts; measure a
+     shadow lift for shots whose subject is near-black before changing the grade.
+  3. Still open: multi-take A/B/C (needs real retakes), 9:16 -> 16:9, live provider
+     fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-065..071 | `PLAN.md` Phase D | `resources.md`
+- **Read On Demand:** `DECISIONS.md` ADR-068..073 | `PLAN.md` Phase D | `BENCHMARKS.md` D2

@@ -118,9 +118,14 @@
   };
 
   // The footage shader, and its cutout: the same pixels times the cut's matte (alpha), drawn
-  // again over the title so the subject stands in front of the type (C1, `matte`).
-  const footageGlsl = (cutout) => `
+  // again over the title so the subject stands in front of the type (C1, `matte`). `deep`:
+  // the cut's depth pass focuses and fogs it by distance (D2, `depth`); built only when a cut
+  // has one, so drafts without depth keep their shader text and segment keys.
+  const footageGlsl = (cutout, deep = false) => `
     ${cutout ? 'uniform sampler2D matte;' : ''}
+    ${deep ? `uniform sampler2D depth; uniform float focus; uniform float range;
+      uniform float blur; uniform float fog; uniform vec3 haze;
+      uniform float near; uniform float far;` : ''}
     uniform float sat;    // 0 = monochrome
     uniform vec3 lift; uniform vec3 gain; // the footage's palette split-tone (look.tint)
     uniform float punch;  // zoom punch on drops, 0..1
@@ -128,16 +133,31 @@
     uniform float floor_; // 0..1: the third under the title falls off while it is up
     uniform float top_;   // 1: the title (and the falloff) is in the upper third
     vec4 pixel(vec2 uv) {
-      vec4 c = tex(uv);
+      vec4 c = ${deep ? 'kx_focusfog(uv, depth, focus, range, blur, near, far, haze, fog)' : 'tex(uv)'};
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * reach), punch);
       vec3 graded = kx_grade(c.rgb, lift, vec3(1.0), gain, sat);
       float under = mix(smoothstep(${FALLOFF}, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
       return vec4(graded * (1.0 - 0.7 * floor_ * under), 1.0)${cutout ? ' * texOf(matte, uv).r' : ''};
     }`;
   const footage = k.shader(footageGlsl(false)), cutout = k.shader(footageGlsl(true));
+  const deepShaders = {};
+  const deepOf = (isCutout) => (deepShaders[isCutout] ??= k.shader(footageGlsl(isCutout, true)));
   // Mattes (from `rotoscope`, out= next to this file): /cuts/i/matte = {src, start}, frame k
   // of the matte = clip frame start + k.
   const MATTES = Object.fromEntries(DRAFT.cuts.flatMap((c, i) => (c.matte ? [[i, k.video(c.matte.src)]] : [])));
+  // Depth (from `depth`, out= next to this file): /cuts/i/depth = {src, start, focus, range,
+  // blur, fog, haze, near, far}; frame k of the depth video = clip frame start + k; white =
+  // near. focus: the sharp depth (a number, or k.key stops in shot frames: a rack focus);
+  // blur: px at the farthest from focus (0 = no focus pull); fog 0..1 toward haze past near.
+  const DEPTH_DEFAULTS = { start: 0, focus: 0.8, range: 0.1, blur: 0, fog: 0,
+    haze: [0.86, 0.88, 0.92], near: 0.6, far: 0.1 };
+  const DEPTHS = Object.fromEntries(DRAFT.cuts.flatMap((c, i) => {
+    if (!c.depth) return [];
+    for (const p of Object.keys(c.depth)) {
+      if (p !== 'src' && !(p in DEPTH_DEFAULTS)) throw new Error(`/cuts/${i}/depth: no ${p}; it takes src, ${Object.keys(DEPTH_DEFAULTS).join(', ')}`);
+    }
+    return [[i, { ...DEPTH_DEFAULTS, ...c.depth, video: k.video(c.depth.src) }]];
+  }));
   // A whip only where the footage moves: in the outgoing shot's own flow direction.
   const whip = k.shader(`
     uniform float p; uniform float deg; uniform float sat; uniform float floor_;
@@ -237,6 +257,20 @@
     const w = (H * nw) / nh;
     return { x: W / 2 + (0.5 - K.key(local, cut.crop)) * w * scale, w, h: H };
   };
+  // The clip frame a shot shows on frame f: a matte's or depth pass's frame k is clip frame
+  // start + k, so both index by this.
+  const shownFrame = (cut, f, local) => {
+    const clip = clips[cut.clip];
+    return cut.realTime ? clip.frameAt(local, Math.round(cut.src * clipFps(cut.clip)))
+      : Math.round(clip.frameOf(sourceTime(cut, f)));
+  };
+  const depthOf = (cut, f, local) => {
+    const d = DEPTHS[cut.index];
+    if (!d) return null;
+    const focus = Array.isArray(d.focus) ? K.key(local, d.focus) : d.focus;
+    return { uniforms: { focus, range: d.range, blur: d.blur, fog: d.fog, haze: d.haze,
+      near: d.near, far: d.far }, texture: [d.video, shownFrame(cut, f, local) - d.start] };
+  };
   const shotDraw = (f, cut, local, dx, dy, scale, sat) => {
     // Real-time shots show whole source frames (a 30 fps clip in a 60 fps edit repeats each
     // frame); a fractional `time` would blend neighbours: right for a ramp, ghosting at 1x.
@@ -249,11 +283,13 @@
     // re-rendered all 60 s of a draft instead of its drop segments, A9).
     const punch = hitPulse(f, 20, 3);
     const frame = framing(cut, local, scale);
+    const deep = depthOf(cut, f, local);
     return {
-      ...timing, ...frame, x: frame.x + dx, y: H / 2 + dy, scale, shader: footage, motionBlur: local > 0,
-      flow: FLOWS[cut.clip],
+      ...timing, ...frame, x: frame.x + dx, y: H / 2 + dy, scale,
+      shader: deep ? deepOf(false) : footage, motionBlur: local > 0, flow: FLOWS[cut.clip],
       uniforms: { sat, punch, reach: punch > 0.01 ? LOOK.punch : 0, floor_: floorOf(f), ...TONE,
-        top_: topOf(f) },
+        top_: topOf(f), ...(deep ? deep.uniforms : {}) },
+      ...(deep ? { textures: { depth: deep.texture } } : {}),
     };
   };
 
@@ -324,11 +360,9 @@
       const { cut, local, dx, dy, scale, sat, whipping } = pose(f);
       const matte = MATTES[cut.index];
       if (!matte || whipping) return;
-      const clip = clips[cut.clip];
-      const shown = cut.realTime ? clip.frameAt(local, Math.round(cut.src * clipFps(cut.clip)))
-        : Math.round(clip.frameOf(sourceTime(cut, f)));
-      s.draw(clip, { ...shotDraw(f, cut, local, dx, dy, scale, sat), shader: cutout,
-        textures: { matte: [matte, shown - cut.matte.start] } });
+      const drawn = shotDraw(f, cut, local, dx, dy, scale, sat);
+      s.draw(clips[cut.clip], { ...drawn, shader: DEPTHS[cut.index] ? deepOf(true) : cutout,
+        textures: { ...drawn.textures, matte: [matte, shownFrame(cut, f, local) - cut.matte.start] } });
     });
   }
 

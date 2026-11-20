@@ -183,9 +183,10 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       `draft(style=<clip>)` takes a reference's pacing, palette, contrast and saturation
       (ADR-070; grain does not survive an export, type not measured); [ ] multi-take A/B/C
       rough cuts (needs real retakes to test against).
-- [ ] **D2 Flagship**: an agent drives everything through MCP on a real 1-minute music
-      edit (wolf + clips + music): roto behind type, depth, SFX, ramps, captions; lint 100;
-      the whole session's timings logged into BENCHMARKS.md.
+- [x] **D2 Flagship** (ADR-073): an agent drove a 60 s 9:16 styled edit through MCP only:
+      roto behind type, depth rack focus through fog (new /cuts/i/depth), sfx, ramps,
+      captions; lint 100; 14 calls, 110.5 s tool time (BENCHMARKS.md). Faceless close-ups
+      measured and left as they are (ADR-072).
 
 ## Done (details in DECISIONS.md)
 M0 doctor, tiers, pins (ADR-001/009/010/013) · M1 analysis + all-intra proxy (016/019) ·

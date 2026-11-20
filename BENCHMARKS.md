@@ -70,6 +70,34 @@ hardware WebCodecs encoder. Bitrates land within 11.2-14.2 Mbit/s for all three.
 | offline, `/lib` and fonts missing | `new_edit`: one note, "23 pinned files unavailable (...)" + `uv run kinetix setup-vendor`; an edit using GSAP fails with "/lib/gsap.min.js is not on this machine" and the same fix |
 | hard kill mid-render / mid-proxy-build, via `uv run` and via the venv launcher | 0 of 11-14 started processes (Chrome, Node driver, ffmpeg) alive 5 s later, in all four |
 
+## D2 flagship session: one agent, MCP only (`bench/media/d2/session.jsonl`)
+
+A 60 s 9:16 music edit of the A9 folder (wolf, bunny, dance, pan, talk + music), every step a
+tool call through `bench/mcp_call.py` against one warm `kinetix mcp --http` server:
+styled draft (`style=example_dance.mp4`, ramps, drops, sfx, captions on the talking clip),
+the wolf walk-in moved under the big drop with the title BEHIND it (`rotoscope`, 52 frames),
+a rack focus through fog on another wolf shot (`depth`, 73 frames), a whoosh and a
+slam-to-slow ramp patched in, `variants` to diagnose a ring, export. Lint 100 at every review.
+
+| Call | Seconds | Reply chars |
+|---|---|---|
+| draft (9:16, style) | 2.16 | 3421 |
+| review (first: full export) | 34.56 | 1919 |
+| inspect_frames (pick roto clicks) | 0.17 | 189 |
+| rotoscope (SAM 0.94, 7.6 fps, 1.1 GB) | 18.95 | 297 |
+| depth (19.9 fps, 3.1 GB) | 4.75 | 325 |
+| patch (8 ops, one call) | 0.09 | 337 |
+| review (2 of 60 s re-rendered) | 8.55 | 1874 |
+| render_frames (12 frames) | 1.74 | 243 |
+| variants x3 (2 values x 1-2 frames) | 1.08-2.43 | 188-197 |
+| review (full: engine file replaced mid-session) | 33.71 | 1864 |
+| export | 0.15 | 396 |
+| inspect_frames (the MP4) | 0.71 | 224 |
+
+Tool time 110.5 s over 14 calls; without the forced full re-review (a code fix landed
+mid-session, so the edit's engine changed) ~85 s. Wall time (676 s) includes writing and
+testing that fix, so it is not an agent's think time.
+
 ## KinetixHTML's own budgets
 
 The regression guards (re-export, review loop, ingest, 20-minute export, proxies, suite)
