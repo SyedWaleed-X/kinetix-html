@@ -175,9 +175,9 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       brighter = louder; click selects + seeks + names /sfx/i, X removes it (guarded patch).
 
 ## Phase D — power features + flagship
-- [ ] **D1** 16:9 <-> 9:16 auto-reframe (faces + motion saliency, smoothed crop path);
-      speech ducking (word timestamps -> gain envelope) and 10 ms audio crossfades at
-      cuts; multi-take A/B/C rough cuts; "steal this look" style DNA (palette, contrast,
+- [~] **D1** 16:9 <-> 9:16 auto-reframe (faces + motion saliency, smoothed crop path);
+      [x] speech ducking (word timestamps -> the music's gain curve, `voice.gain`) and
+      [x] 10 ms fades wherever the mix cuts into a waveform (ADR-067); multi-take A/B/C rough cuts; "steal this look" style DNA (palette, contrast,
       grain, cut-length distribution, type) from a reference clip -> timeline defaults.
 - [ ] **D2 Flagship**: an agent drives everything through MCP on a real 1-minute music
       edit (wolf + clips + music): roto behind type, depth, SFX, ramps, captions; lint 100;

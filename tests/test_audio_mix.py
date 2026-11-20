@@ -55,3 +55,32 @@ def test_in_point_length_and_fade_are_where_the_edit_puts_them(tmp_path: Path) -
     steady = np.abs(t - np.round(t * 2) / 2) > 0.06  # skip windows straddling a boundary
     error = np.abs(rms - expected)[steady]
     assert error.max() < 0.03, list(zip(t[steady].round(2), rms[steady].round(3), strict=True))
+
+
+def test_a_cut_into_a_waveform_is_faded_not_clicked(tmp_path: Path) -> None:
+    # A 440 Hz sine cut in at a phase far from zero and cut out the same way: without the
+    # 10 ms edge fades the mix stepped 9-10x the sine's steepest slope at both edges.
+    ffmpeg = which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("needs ffmpeg")
+    sine = "aevalsrc=0.5*sin(2*PI*440*t):s=48000:d=3"
+    assert run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", sine, str(tmp_path / "s.wav")]).ok
+    edit = tmp_path / "edit.html"
+    edit.write_text("<!doctype html>", encoding="utf-8")
+    track = {"src": "s.wav", "at": 30, "gain": 1, "from": 0.0123, "length": 45}  # 60 fps
+    mix = export._audio_track(edit, [track], {"fps": [60, 1], "frames": 120})
+    raw = run_bytes([ffmpeg, "-v", "error", "-i", str(mix), "-ac", "1", "-ar", "48000",
+                     "-f", "f32le", "-"])  # fmt: skip
+    x = np.frombuffer(raw, np.float32).astype(np.float64)
+    step = np.abs(np.diff(x))
+    slope = 2 * np.pi * 440 / 48000 * 0.5  # the sine's own steepest step
+
+    def edge(t: float) -> float:
+        return float(step[int((t - 0.003) * 48000) : int((t + 0.003) * 48000)].max())
+
+    assert edge(0.5) < slope and edge(1.25) < slope, (edge(0.5), edge(1.25))
+    # The fades shape 10 ms; they move nothing: full level 20 ms in, silence 5 ms out.
+    inside = np.sqrt((x[int(0.52 * 48000) : int(1.23 * 48000)] ** 2).mean())
+    assert inside == pytest.approx(0.5 / np.sqrt(2), rel=0.02)
+    assert np.abs(x[: int(0.495 * 48000)]).max() < 0.01
+    assert np.abs(x[int(1.255 * 48000) :]).max() < 0.01

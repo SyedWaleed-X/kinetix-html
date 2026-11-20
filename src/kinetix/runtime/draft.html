@@ -53,8 +53,10 @@
   // music ducks under them (gain stops, 0.2 s ramps) and the words are captioned.
   const VOICE = DRAFT.voice || null;
   const duckFrom = VOICE ? at(VOICE.at) : 0, duckTo = VOICE ? at(VOICE.end) : 0;
-  const duck = VOICE ? [[duckFrom - 12, 1], [duckFrom, VOICE.duck], [duckTo, VOICE.duck],
-    [duckTo + 12, 1]].filter(([f]) => f >= 0) : 1;
+  // voice.gain: the music follows the words (down at the shot, back up 0.3 s after the last
+  // word, short pauses held down); without it, ducked for the whole shot.
+  const duck = VOICE ? VOICE.gain || [[duckFrom - 12, 1], [duckFrom, VOICE.duck],
+    [duckTo, VOICE.duck], [duckTo + 12, 1]].filter(([f]) => f >= 0) : 1;
   k.audio(DRAFT.music, { gain: duck });
   if (VOICE) {
     const length = duckTo - duckFrom;

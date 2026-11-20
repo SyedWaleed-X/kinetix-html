@@ -1,7 +1,8 @@
-# HANDOFF (Last Updated: 2026-11-20 12:30)
+# HANDOFF (Last Updated: 2026-11-20 13:40)
 
-- **Phase / Milestone:** Phases A, B and C done. C3 `fetch` (ADR-065), drop hits scaled by
-  strength + the Studio sfx row (ADR-066) landed this turn. Next: Phase D (PLAN.md).
+- **Phase / Milestone:** Phases A-C done. D1 in progress: the audio half landed (ADR-067:
+  10 ms fades where the mix cuts a waveform; music under a voice follows the words).
+  Next: the 9:16 reframe (bench/reframe_spike.py written, not yet run).
 - **Active Goal:** two equal doors over one timeline.json + patch log: agents (MCP/CLI) and
   people (`kinetix studio`); drafts that sound and hit like an editor made them.
 
@@ -13,8 +14,10 @@
   pane closed, viewport reset.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 271 green, 135 s (139 s wall; a first run
-    with cold model loads took 168 s: roto 17.8 vs 9.1 s).
+  - Gate: ruff + format + ty clean; pytest 273 green, 142.6 s (earlier 135-139 s; a
+    run with cold model loads took 168 s: roto 17.8 vs 9.1 s).
+  - clicks: a sine cut mid-cycle stepped 9-10x its slope at the edges, now 0.2-0.3x.
+  - duck: A9 draft (bench/media/a9/d1-duck) music back 0.4 s sooner, lint 100.
   - fetch (live, Openverse): search 7.5 s cold (Openverse itself 0.5-9 s; one 500, one
     504 seen), 0.49 s cached via MCP, ~1.2K-char replies; download 1.0 s, cached 0.8 s.
   - hits: A9 draft 7 full + 9 light; impacts -20..-23 vs -25..-29 dBFS; big drop -5 dBFS.

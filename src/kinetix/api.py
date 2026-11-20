@@ -862,9 +862,11 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
         (edit_dir / captions_file).write_bytes(json.dumps(chosen, separators=(",", ":")).encode())
     tone = director.palette_look(shadow, highlight)
     effects = director.sound_effects(made, director.beat_period(music))
+    spoken = [(w.start_s, w.end_s) for p in voice_phrases for w in p.words]
     data = director.timeline_json(
-        made, clips, rel(music.name), title or named, band, flows, captions_file, tone, effects
-    )
+        made, clips, rel(music.name), title or named, band, flows, captions_file, tone,
+        effects, spoken,
+    )  # fmt: skip
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.
     (edit_dir / DATA_FILE).write_bytes(data.encode("utf-8"))

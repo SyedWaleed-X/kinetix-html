@@ -150,7 +150,10 @@ exists before `K.edit`, so it can size the edit).
 - `k.video(src)`, `k.html(selectorOrElement)`, `k.canvas(anyCanvas)` (three.js, 2D, Pixi),
   `k.shader(glsl)`, `k.audio(src, {at, gain, from, length})` (at: edit frame; from: seconds
   into the file; length: edit frames; gain: a number or `[[editFrame, gain], ...]` joined
-  linearly: duck music under a voice, fade out; the export mixes the same curve),
+  linearly: duck music under a voice, fade out; the export mixes the same curve; where
+  `from` cuts into a file or `length` cuts it off, and at the edit's last frame, the export
+  fades 10 ms so a cut never clicks: no fades needed for that, the attack of a file played
+  from its start is kept),
   `k.scene(name, start, end, fn)`.
 - In a scene: `s.frame` (scene-local), `s.globalFrame`, `s.t` (seconds), `s.progress` 0..1,
   `s.duration`, `s.width`, `s.height`, `s.planning`.

@@ -318,6 +318,44 @@ DUCK = 0.25  # music gain under the voice (-12 dB): present, never competing wit
 # is heard as the energy of the 0.5 s after it. A drop 0.43 s before a voice moment lost its
 # rise in the export and lint called its cut off-beat (measured).
 VOICE_CLEAR_S = 1.0
+# The music under a voice moment follows the words, not the shot (D1): down 0.2 s before the
+# shot (as before), held DUCK_HOLD_S past each word, back up over DUCK_RELEASE_S after the
+# last. A pause too short for the music to rise and come back stays ducked: a bed that
+# swells between every phrase pumps. A9's moment: the music returns 0.4 s sooner than at
+# the shot's end, through 1 s of room tone after "is never the edit."
+DUCK_ATTACK_S = 0.2
+DUCK_HOLD_S = 0.3
+DUCK_RELEASE_S = 0.5
+DUCK_MIN_UP_S = 0.5  # a pause must leave the music up at least this long
+
+
+def duck_curve(
+    window: tuple[float, float], src_s: float, words: Sequence[tuple[float, float]]
+) -> list[list[float]]:
+    """The music's gain stops [[edit frame, gain], ...] under a voice moment: ``window`` in
+    edit seconds, the voice shot showing clip second ``src_s`` at its start, ``words``
+    (start, end) in clip seconds. Without words: ducked over the whole window."""
+    at, end = window
+    spans = sorted(
+        (max(at, at + s - src_s), min(end, at + e - src_s + DUCK_HOLD_S))
+        for s, e in words
+        if at + e - src_s > at and at + s - src_s < end
+    ) or [(at, end)]
+    spans[0] = (at, spans[0][1])  # the cut to the talking shot ducks at once
+    room = DUCK_RELEASE_S + DUCK_MIN_UP_S + DUCK_ATTACK_S
+    merged = [list(spans[0])]
+    for a, b in spans[1:]:
+        if a - merged[-1][1] < room:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    stops: list[list[float]] = []
+    for a, b in merged:
+        down = a - DUCK_ATTACK_S if a > at else at - DUCK_ATTACK_S
+        stops += [[down, 1.0], [a, DUCK], [b, DUCK], [b + DUCK_RELEASE_S, 1.0]]
+    return [[round(t * EDIT_FPS, 2), g] for t, g in stops if t >= 0]
+
+
 # A voice moment is a moment: at most this share of the edit. A 3.3 s line in a 4.5 s edit
 # turned the export into speech, and lint (rightly) found no beat left to judge.
 VOICE_SHARE = 1 / 3
@@ -836,6 +874,7 @@ def timeline_json(
     captions: str = "",
     palette: dict[str, list[float]] | None = None,
     sfx: list[Effect] | None = None,
+    words: Sequence[tuple[float, float]] = (),
 ) -> str:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
@@ -870,7 +909,7 @@ def timeline_json(
             name: [src, fps.numerator, fps.denominator] for name, (src, fps) in clips.items()
         },
         "music": music_src,
-        "voice": _voice_json(plan, captions),
+        "voice": _voice_json(plan, captions, words),
         "flows": {
             clip: [src, [list(r) for r in ranges]] for clip, (src, ranges) in (flows or {}).items()
         },
@@ -931,9 +970,12 @@ def sound_effects(plan: Plan, period_s: float) -> list[Effect]:
     return sorted(placed, key=lambda e: e.at)
 
 
-def _voice_json(plan: Plan, captions: str) -> dict[str, object] | None:
+def _voice_json(
+    plan: Plan, captions: str, words: Sequence[tuple[float, float]]
+) -> dict[str, object] | None:
     """The voice moment for the edit: its shot's clip and clip seconds, its edit seconds,
-    the caption file (phrases in clip seconds) and the music's gain under it."""
+    the caption file (phrases in clip seconds) and the music's gain under it: `duck` the
+    level, `gain` its curve along the words (duck_curve)."""
     cut = next((c for c in plan.cuts if c.voice), None)
     if cut is None or plan.voice is None:
         return None
@@ -945,6 +987,7 @@ def _voice_json(plan: Plan, captions: str) -> dict[str, object] | None:
         "end": end,
         "captions": captions,
         "duck": DUCK,
+        "gain": duck_curve((at, end), cut.src_s, words),
     }
 
 

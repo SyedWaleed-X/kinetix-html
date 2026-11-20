@@ -283,7 +283,11 @@ def gain_filter(gain: float | list[list[float]], rate: float) -> str:
     return f"volume='{expr}':eval=frame"
 
 
-MIX_VERSION = 2  # part of the audio cache key: 2 = the limiter after amix
+MIX_VERSION = 3  # part of the audio cache key: 2 = the limiter after amix, 3 = edge fades
+# A cut into a waveform mid-cycle is a click: a 440 Hz sine cut in and out at arbitrary
+# phases stepped 9-10x its own steepest slope (bench/click_spike.py). 10 ms is below what
+# reads as a fade and long enough to round off any audible frequency's step.
+EDGE_FADE_S = 0.01
 LIMIT = 0.955  # -0.4 dBFS: the mix's ceiling (AAC overshoots a little past its input peak)
 
 
@@ -316,11 +320,20 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     for index, (track, source) in enumerate(zip(tracks, sources, strict=True)):
         inputs += ["-i", str(source)]
         delay_ms = round(track["at"] / rate * 1000)
-        trim = f"atrim=start={float(track.get('from', 0)):.6f}"
+        start = float(track.get("from", 0))
+        trim = f"atrim=start={start:.6f}"
         if track.get("length"):
             trim += f":duration={track['length'] / rate:.6f}"
+        trim += ",asetpts=PTS-STARTPTS"
+        # Fade only where the mix cuts into the signal: a file's own start keeps its attack
+        # (an impact's transient is the point of it).
+        if start > 0:
+            trim += f",afade=t=in:d={EDGE_FADE_S}"
+        if track.get("length"):
+            end = track["length"] / rate
+            trim += f",afade=t=out:st={max(0.0, end - EDGE_FADE_S):.6f}:d={EDGE_FADE_S}"
         chains.append(
-            f"[{index}:a]{trim},asetpts=PTS-STARTPTS,adelay={delay_ms}:all=1,"
+            f"[{index}:a]{trim},adelay={delay_ms}:all=1,"
             f"{gain_filter(track['gain'], rate)}[a{index}]"
         )
     labels = "".join(f"[a{i}]" for i in range(len(tracks)))
@@ -332,6 +345,9 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     # leaves the mix 5 ms short (-t trims the pad). Below LIMIT it is transparent: music
     # through it = music to 1 LSB (ADR-064).
     limiter = f"apad=pad_dur=0.05,alimiter=limit={LIMIT}:level=0:latency=1"
+    # The picture's end cuts whatever still plays (music outlasting the edit): fade it too.
+    last = info["frames"] / rate
+    limiter += f",afade=t=out:st={max(0.0, last - EDGE_FADE_S):.6f}:d={EDGE_FADE_S}"
     mixed = f"{labels}amix=inputs={len(tracks)}:normalize=0,{limiter}[mix]"
     graph = ";".join([*chains, mixed])
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)

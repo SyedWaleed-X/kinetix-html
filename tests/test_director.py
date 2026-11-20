@@ -350,9 +350,11 @@ def test_a_talking_clip_gets_a_voice_moment_with_the_music_ducked(
 
     tracks, caption = in_page(edit, look)
     music_track, talk_track = tracks
-    # Ramps of 12 frames either side; a stop before frame 0 is dropped (the voice may open).
-    duck = [[a - 12, 1], [a, 0.25], [b, 0.25], [b + 12, 1]]
-    assert music_track["gain"] == [s for s in duck if s[0] >= 0], music_track
+    # The music follows the words: down at the shot, up again after the last word.
+    words = [(w["start_s"], w["end_s"]) for p in said for w in p["words"]]
+    curve = director.duck_curve((voice["at"], voice["end"]), voice["src"], words)
+    assert music_track["gain"] == voice["gain"] == curve, music_track
+    assert [a, 0.25] in curve and curve[-1][0] <= b + 12, curve
     assert talk_track["at"] == a and talk_track["from"] == voice["src"], talk_track
     assert talk_track["length"] == b - a, talk_track
     assert "cut" in caption.lower(), caption  # the words are on screen mid-moment
@@ -434,3 +436,17 @@ def test_each_drop_hits_as_hard_as_the_music_and_the_phrasing_say() -> None:
     cuts = json.loads(director.timeline_json(plan, {}, "music.m4a", ""))["cuts"]
     assert [c.get("hit") for c in cuts if c["drop"]] == [0.5, 1.0]
     assert all("hit" not in c for c in cuts if not c["drop"])
+
+
+def test_the_music_ducks_under_the_words_and_holds_through_short_pauses() -> None:
+    at, end = 10.0, 20.0  # edit seconds; the shot shows clip second 5.0 at 10.0
+    # One word right at the shot, one 2.9 s later: room for the music to come up between.
+    apart = director.duck_curve((at, end), 5.0, [(5.1, 6.0), (8.9, 10.0)])
+    assert apart == [[588.0, 1.0], [600.0, 0.25], [678.0, 0.25], [708.0, 1.0],  # 11.0 + 0.3
+                     [822.0, 1.0], [834.0, 0.25], [918.0, 0.25], [948.0, 1.0]]  # fmt: skip
+    # 0.9 s apart: too short to rise and come back, so it stays down (no pumping).
+    held = director.duck_curve((at, end), 5.0, [(5.1, 6.0), (6.9, 7.5)])
+    assert held == [[588.0, 1.0], [600.0, 0.25], [768.0, 0.25], [798.0, 1.0]]
+    # No words heard: the whole shot, as drafts did before.
+    assert director.duck_curve((at, 14.0), 0.0, []) == [[588.0, 1.0], [600.0, 0.25],
+                                                        [840.0, 0.25], [870.0, 1.0]]  # fmt: skip
