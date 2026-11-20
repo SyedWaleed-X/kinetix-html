@@ -351,9 +351,10 @@ Colour, type, layout
   Depth is per shot, normalised over +-15 frames: compare values within a shot only.
   No per-pixel 2.5D warps: soft depth edges ghost silhouettes (measured). For parallax,
   move matte-cut layers instead.
-- **Halation + grain:** warm bloom on highlights only, fine grain last, both subtle. Hash
-  grain from `floor(gl_FragCoord.xy)` plus a *hashed* frame offset — adding `frame * c`
-  directly makes visible diagonal bands.
+- **Halation + grain:** warm bloom on highlights only, grain last, both subtle. Use
+  `kx_grain`: grain one pixel across is erased by the export's encoder (6 % survives at
+  12 Mbps); it draws smooth noise ~2.7 px across at 1080p (72 % survives), re-seeded by a
+  *hashed* frame offset — adding `frame * c` directly makes visible diagonal bands.
 - **Match cuts:** `match_cuts` lists where one clip's move continues in another (same
   direction and speed, scored 0.5..1). Cut out at `out_s`, in at `in_s`, same speed on both
   sides, no transition: the eye follows the motion through the cut. Best on camera moves;

@@ -1,12 +1,15 @@
 """GLSL toolkit + motion helpers: every snippet compiles, includes resolve, helpers are pure."""
 
 from pathlib import Path
+from shutil import which
 
+import numpy as np
 import pytest
 
 from conftest import in_page
 from kinetix import api, project
 from kinetix.errors import KinetixError
+from kinetix.proc import run_bytes
 
 # Every public toolkit function, called once, in one shader. If any snippet stops compiling,
 # or a `// needs:` dependency is missing, this edit fails to render.
@@ -26,6 +29,7 @@ ALL_EFFECTS = """
       c += kx_speedlines(uv, vec2(0.5), 90.0, 0.0) + kx_hash(uv) * 0.0 + kx_ign(uv) * 0.0;
       c += (kx_whip(uv, 0.3, 0.0, 0.4) + kx_zoomthrough(uv, 0.3, vec2(0.5), 1.0)
         + kx_lumawipe(uv, 0.3, 0.1, 0.0) + kx_from(uv)).rgb * 0.0;
+      c += kx_grainNoise(uv, 2.0, vec2(0.0)) * 0.0;
       return vec4(kx_grain(c, 0.02) + kx_luma(c) * 0.0, 1.0);
     }`);
   const base = k.shader(`vec4 pixel(vec2 uv) { return vec4(uv, 0.5, 1.0); }`);
@@ -118,3 +122,35 @@ def test_runtime_is_valid_javascript() -> None:
     source = Path(project.__file__).parent / "runtime" / "kinetix.js"
     result = run([node, "--check", str(source)])
     assert result.ok, result.stderr
+
+
+GRAIN_PAGE = """<!doctype html><meta charset="utf-8"><script src="/kinetix.js"></script><script>
+  const k = Kinetix.edit({ size: [1920, 1080], fps: 60, frames: 90 });
+  const grain = k.shader('vec4 pixel(vec2 uv) { return vec4(kx_grain(vec3(0.5), 0.12), 1.0); }');
+  k.scene('g', 0, 90, (s) => s.fill(grain));
+</script>"""
+
+
+@pytest.mark.slow
+def test_grain_keeps_its_strength_and_survives_the_export(tmp_path: Path) -> None:
+    # amount means the same as before (std 0.289 x amount at mid-grey), and it is now a few
+    # pixels across: per-pixel grain kept 6 % through the export's H.264 at 12 Mbps.
+    folder = tmp_path / "grain"
+    folder.mkdir()
+    (folder / "edit.html").write_text(GRAIN_PAGE, encoding="utf-8")
+    target = 0.12 / np.sqrt(12)
+
+    def gray(path: str, frames: str) -> np.ndarray:
+        ffmpeg = which("ffmpeg")
+        assert ffmpeg is not None
+        cmd = [ffmpeg, "-v", "error", "-i", path, "-vf", f"select='{frames}',format=gray"]
+        raw = run_bytes([*cmd, "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+        return np.frombuffer(raw, np.uint8).reshape(-1, 1080, 1920).astype(np.float32) / 255
+
+    shot = api.render_frames(str(folder), "40")  # one frame: the lossless PNG, full size
+    before = gray(shot.path, "1")[0]
+    assert before[100:-100, 100:-100].std() == pytest.approx(target, rel=0.08)
+    done = api.export(str(folder))
+    frames = gray(done.path, "between(n,30,61)")
+    kept = ((frames[:-1] - frames[1:]) / np.sqrt(2))[:, 100:-100, 100:-100].std()
+    assert kept > 0.5 * target, kept / target
