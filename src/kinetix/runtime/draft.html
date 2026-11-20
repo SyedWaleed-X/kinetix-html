@@ -32,6 +32,11 @@
   #cap .w[data-state="active"] { translate: 0 calc(pow(1 - var(--p), 3) * 0.28em); }
   #cap .w[data-state="past"] { color: #d8d1c6; }
   #title .gap { width: 0.3em; }
+  /* A vertical draft (size [1080, 1920]): the same type, sized for 1080 px across and kept
+     above the bottom fifth, where phone apps put their own controls. */
+  .tall #title { width: 960px; text-align: center; }
+  .tall #voice { width: 1080px; height: 1920px; }
+  .tall #cap { left: 80px; width: 920px; bottom: 440px; font-size: 68px; }
 </style>
 <div id="title"></div>
 <div id="voice"><div id="cap"></div></div>
@@ -44,7 +49,14 @@
 
   const K = Kinetix;
   const FPS = 60;
-  const k = K.edit({ size: [1920, 1080], fps: FPS, frames: DRAFT.frames });
+  const [W, H] = DRAFT.size || [1920, 1080];
+  const TALL = H > W;
+  if (TALL) document.documentElement.classList.add('tall');
+  const k = K.edit({ size: [W, H], fps: FPS, frames: DRAFT.frames });
+  // Where the picture falls off under low type (uv.y from, to). A vertical title sits at
+  // 65 % of the height, where the landscape band (55-95 %) darkened 9 %: lint found it at
+  // 1.3:1 over a white jacket. Written into the shader text, so landscape keeps its bytes.
+  const FALLOFF = TALL ? '0.42, 0.62' : '0.55, 0.95';
   const at = (seconds) => Math.round(seconds * FPS);
   const clips = Object.fromEntries(
     Object.entries(DRAFT.clips).map(([name, [src]]) => [name, k.video(src)]));
@@ -119,7 +131,7 @@
       vec4 c = tex(uv);
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * reach), punch);
       vec3 graded = kx_grade(c.rgb, lift, vec3(1.0), gain, sat);
-      float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
+      float under = mix(smoothstep(${FALLOFF}, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
       return vec4(graded * (1.0 - 0.7 * floor_ * under), 1.0)${cutout ? ' * texOf(matte, uv).r' : ''};
     }`;
   const footage = k.shader(footageGlsl(false)), cutout = k.shader(footageGlsl(true));
@@ -133,7 +145,7 @@
     uniform float top_;
     vec4 pixel(vec2 uv) {
       vec3 c = kx_grade(kx_whip(uv, p, deg, 0.45).rgb, lift, vec3(1.0), gain, sat);
-      float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
+      float under = mix(smoothstep(${FALLOFF}, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
       return vec4(c * (1.0 - 0.7 * floor_ * under), 1.0);
     }`);
   // Effect stack (B4): a cut may carry `fx`, an ordered list like
@@ -212,6 +224,15 @@
       : cut.whip !== null && i && local < WHIP ? [CUTS[i - 1], cut] : null;
     return { i, cut, local, dx, dy, scale, sat: saturation(f), whipping };
   };
+  // Reframed shots (/cuts/i/crop, vertical drafts): the footage is drawn at its full width
+  // and slid so the subject's x (k.key stops: still, or one eased pan) sits mid-frame. A
+  // canvas-sized quad cannot slide: its cover fit crops the centre and the rest is black.
+  const framing = (cut, local, scale) => {
+    if (!cut.crop) return { x: W / 2 };
+    const [nw, nh] = clips[cut.clip].naturalSize;
+    const w = (H * nw) / nh;
+    return { x: W / 2 + (0.5 - K.key(local, cut.crop)) * w * scale, w, h: H };
+  };
   const shotDraw = (f, cut, local, dx, dy, scale, sat) => {
     // Real-time shots show whole source frames (a 30 fps clip in a 60 fps edit repeats each
     // frame); a fractional `time` would blend neighbours: right for a ramp, ghosting at 1x.
@@ -223,8 +244,9 @@
     // so a value that changes no pixels must not change the commands (patching look/punch
     // re-rendered all 60 s of a draft instead of its drop segments, A9).
     const punch = hitPulse(f, 20, 3);
+    const frame = framing(cut, local, scale);
     return {
-      ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage, motionBlur: local > 0,
+      ...timing, ...frame, x: frame.x + dx, y: H / 2 + dy, scale, shader: footage, motionBlur: local > 0,
       flow: FLOWS[cut.clip],
       uniforms: { sat, punch, reach: punch > 0.01 ? LOOK.punch : 0, floor_: floorOf(f), ...TONE,
         top_: topOf(f) },
@@ -238,10 +260,15 @@
       const [from, to] = whipping;
       const p = (f - to.start + WHIP) / (2 * WHIP);
       const fromFrame = Math.round(clips[from.clip].frameOf(sourceTime(from, f)));
+      const frame = framing(to, Math.max(0, f - to.start), scale);
+      // The outgoing shot keeps its own crop (fromShift; 0 when neither is reframed).
+      const cx = (c, local) => (c.crop ? K.key(local, c.crop) : 0.5);
+      const shift = to.crop ? cx(from, f - from.start) - cx(to, Math.max(0, f - to.start)) : 0;
       s.draw(clips[to.clip], {
-        time: sourceTime(to, Math.max(f, to.start)), x: 960 + dx, y: 540 + dy, scale,
+        time: sourceTime(to, Math.max(f, to.start)), ...frame, x: frame.x + dx, y: H / 2 + dy, scale,
         shader: whip,
-        uniforms: { p, deg: to.whip, sat, floor_: floorOf(f), top_: topOf(f), ...TONE },
+        uniforms: { p, deg: to.whip, sat, floor_: floorOf(f), top_: topOf(f), ...TONE,
+          ...(shift ? { fromShift: [shift, 0] } : {}) },
         textures: { from: [clips[from.clip], fromFrame] },
       });
       for (const e of cut.stack) s.post(e.shader, e.uniforms); // the shot on screen's own stack
@@ -259,6 +286,9 @@
     if (ch === ' ') span.className = 'gap'; else span.textContent = ch;
     return document.querySelector('#title').appendChild(span);
   });
+  // 1080 px across holds ~11 letters of the title at 132 px: longer titles get smaller.
+  if (TALL) document.querySelector('#title').style.fontSize =
+    `${Math.min(132, Math.floor(1500 / Math.max(DRAFT.title.length, 1)))}px`;
   const landing = (BIG + 2) / FPS;
   gsap.timeline({ delay: landing })
     .from(letters, { y: 110, opacity: 0, filter: 'blur(12px)', duration: 0.7, ease: 'expo.out',
@@ -267,7 +297,8 @@
     .to(letters, { y: -70, opacity: 0, duration: 0.45, ease: 'power2.in',
       stagger: { each: 0.025, from: 'edges' } }, 2.4);
   // Lower third unless faces own it (the draft checked the shots under the title).
-  k.scene('title', TITLE_IN, TITLE_OUT, (s) => s.draw(title, { y: TOP ? 220 : 860 }));
+  const titleY = TALL ? (TOP ? 420 : 1240) : (TOP ? 220 : 860);
+  k.scene('title', TITLE_IN, TITLE_OUT, (s) => s.draw(title, { y: titleY }));
 
   if (VOICE && LINES) {
     const stage = k.html('#voice'), cap = document.getElementById('cap');

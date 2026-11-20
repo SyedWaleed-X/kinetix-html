@@ -225,6 +225,29 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     patch("/title", data["title"])
     patch("/cuts/[all]/matte/src", "black.mp4")
     assert np.abs(at_title() - with_title).max() <= 1, "an empty matte changes nothing"
+    # Vertical (D1): a reframed shot slides its footage so the crop's x sits mid-frame.
+    # Known answer: a clip white on its left half, black on its right; a crop at 0.25 fills
+    # the whole 1080x1920 frame with white (edges included: no black bars from a slid
+    # canvas-sized quad), at 0.75 with black.
+    halves = "color=white:s=320x360:r=30:d=6[l];color=black:s=320x360:r=30:d=6[r];[l][r]hstack"
+    cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", halves, "-c:v", "libx264"]
+    assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(Path(folder_of) / "halves.mp4")]).ok
+    patch("/title", "")
+    patch("/size", [1080, 1920], op="add")
+    patch("/clips/halves.mp4", ["halves.mp4", 30, 1], op="add")
+    patch("/cuts/[all]/clip", "halves.mp4")
+    patch("/cuts/[all]/src", 0.5)
+    patch("/cuts/[all]/fx", [])
+
+    def framed(x: float) -> tuple[float, float]:
+        patch("/cuts/[all]/crop", [[0, x]], op="add")
+        image = frame()
+        assert image.shape[:2] == (1920, 1080)
+        middle_band = image[200:1000]  # above the floor that darkens under low type
+        return float(middle_band[:, 0:40].mean()), float(middle_band[:, -40:].mean())
+
+    assert min(framed(0.25)) > 150, "white edge to edge"
+    assert max(framed(0.75)) < 60, "black edge to edge"
     with pytest.raises(KinetixError, match="already exists"):
         api.draft(str(folder))
 

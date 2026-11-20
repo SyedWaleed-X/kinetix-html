@@ -89,13 +89,13 @@ all can always be better, faster.
 | Studio click -> SAM2 mask on screen (model loaded, `bench/click_roto_spike.py`) | < 150 ms | 30-82 ms |
 | Synthesise one sound effect (`bench/sfx_spike.py`) | < 100 ms | 1.4-33 ms |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
-| Draft, warm (10 s montage / 60 s six clips) | < 1 s | 0.15 / 0.33 s |
+| Draft, warm (10 s montage / 60 s six clips; 9:16 reframed 60 s) | < 1 s | 0.15 / 0.33 s; 0.41 s |
 | Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
 | Agent session, 60 s edit: draft -> review -> 3 patches -> export, tool time (A9) | < 90 s | 64.9 s |
 | First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
 | Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.6K (fetch +1.2K) |
 | Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s) |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 135-139 s gate wall (271 tests; 168 s with cold model loads; ADR-061) |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 127-143 s (276 tests; 168 s with cold model loads; ADR-061) |
 | Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## One capability, three doors (humans and agents are both first-class)

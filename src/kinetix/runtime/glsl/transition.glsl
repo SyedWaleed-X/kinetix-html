@@ -7,10 +7,14 @@
 // the outgoing frame and p = 1 exactly the incoming one, so the cut points stay clean.
 uniform sampler2D from;
 uniform vec2 fromFit; // set by the runtime: the outgoing clip's own cover fit (any aspect)
+// Where the outgoing shot was framed relative to the incoming one, in uv (0 = the same):
+// a reframed vertical draft slides each shot to its subject, and without it the outgoing
+// shot jumped to the incoming crop for the whip's first half (lint saw a cut 5 frames early).
+uniform vec2 fromShift;
 
 // The outgoing shot at p, fitted on its own and held inside the picture.
 vec4 kx_from(vec2 p) {
-  vec2 q = 0.5 + (clamp(p, 0.5 / resolution, 1.0 - 0.5 / resolution) - 0.5) * fromFit;
+  vec2 q = 0.5 + (clamp(p + fromShift, 0.5 / resolution, 1.0 - 0.5 / resolution) - 0.5) * fromFit;
   return texture(from, q);
 }
 

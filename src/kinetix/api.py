@@ -45,6 +45,7 @@ from kinetix import faces as faces_pass
 from kinetix import fetch as fetch_pass
 from kinetix import flow as flow_pass
 from kinetix import proxy as proxy_pass
+from kinetix import reframe as reframe_pass
 from kinetix import (
     review as review_pass,
 )
@@ -787,6 +788,35 @@ def _faces_under_title(
     ]
 
 
+ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920)}
+
+
+def _draft_crops(
+    root: Path, made: director.Plan, size: tuple[int, int]
+) -> dict[int, list[list[float | str]]]:
+    """Cut index -> its crop stops (reframe.shot_crop) over exactly the source frames the
+    shot plays (its speed curve integrated), for clips wider than the edit."""
+    crops: dict[int, list[list[float | str]]] = {}
+    paths: dict[str, list[float]] = {}
+    for i, cut in enumerate(made.cuts):
+        info = media.probe(root / cut.clip)
+        video = info.video
+        if video is None:
+            continue
+        window = (size[0] / size[1]) / (video.width / video.height)
+        if window >= 1:  # a clip as tall as the edit or taller: nothing to choose
+            continue
+        if cut.clip not in paths:
+            thumb = Path(proxy_pass.build_proxy(info).thumb)
+            paths[cut.clip] = reframe_pass.subject_path(info, thumb, window)
+        frames = max(1, round(cut.length_s * director.EDIT_FPS))
+        fps = video.fps_num / video.fps_den
+        first = round(cut.src_s * fps)
+        last = max(first + 1, round((cut.src_s + director.consumed_s(cut.speed, frames)) * fps))
+        crops[i] = reframe_pass.shot_crop(paths[cut.clip][first:last], window, frames)
+    return crops
+
+
 def _draft_flows(
     root: Path, edit_dir: Path, made: director.Plan, footage: list[director.Footage]
 ) -> dict[str, tuple[str, list[tuple[int, int, int]]]]:
@@ -806,15 +836,22 @@ def _draft_flows(
     return flows
 
 
-def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> Draft:
+def draft(
+    folder: str, out: str = "", title: str = "", seconds: float = 0.0, aspect: str = "16:9"
+) -> Draft:
     """First edit from a folder of clips in one call: ingests (cached), cuts to the
     music's beats and drops, ramps, whips, flow slow motion, a voice moment if someone talks
     (GPU whisper), the footage's own palette, a title off faces. Writes timeline.json (the
     data you `patch`) and edit.html (plain SDK code) to `out` (default <folder>-draft).
     Cost: the ingest, then ~4-8 s cold, ~0.3 s cached. `cut_list` "#i" is /cuts/i. Next:
     `review`. seconds: cap the length (0 = all the music); title: default the folder name.
+    aspect "9:16": a vertical edit; wider footage is reframed on the subject it follows
+    (faces, else motion), one still crop or eased pan per shot in /cuts/i/crop.
     """
     started = time.perf_counter()
+    if aspect not in ASPECTS:
+        raise KinetixError(f"aspect {aspect!r}", fix="aspect is one of: " + ", ".join(ASPECTS))
+    size = ASPECTS[aspect]
     root = Path(folder).resolve()
     ingested = ingest(str(root))
     videos = [c for c in ingested.clips if c.kind == "video"]
@@ -843,6 +880,7 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
         made = director.plan(footage, music, seconds, voice)
         flowing = pool.submit(_draft_flows, root, edit_dir, made, footage)
         band = director.title_band(_faces_under_title(root, made, footage))
+        crops = _draft_crops(root, made, size) if size[1] > size[0] else {}
         flows = flowing.result()
         shadow, highlight = toning.result()
     if voice_note:
@@ -865,7 +903,7 @@ def draft(folder: str, out: str = "", title: str = "", seconds: float = 0.0) -> 
     spoken = [(w.start_s, w.end_s) for p in voice_phrases for w in p.words]
     data = director.timeline_json(
         made, clips, rel(music.name), title or named, band, flows, captions_file, tone,
-        effects, spoken,
+        effects, spoken, size, crops,
     )  # fmt: skip
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.

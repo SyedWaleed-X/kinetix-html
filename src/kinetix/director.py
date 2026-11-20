@@ -875,6 +875,8 @@ def timeline_json(
     palette: dict[str, list[float]] | None = None,
     sfx: list[Effect] | None = None,
     words: Sequence[tuple[float, float]] = (),
+    size: tuple[int, int] = (1920, 1080),
+    crops: dict[int, list[list[float | str]]] | None = None,
 ) -> str:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
@@ -882,8 +884,10 @@ def timeline_json(
     not stored: it runs to the next cut's `at` (the edit sorts cuts by `at`). ``flows``:
     clip -> (its flow video relative to the edit, ranges [start, end, offset]) covering
     slow_spans; the runtime finds the range of each frame itself."""
+    crops = crops or {}
     data = {
         "frames": math.ceil(plan.duration_s * EDIT_FPS),
+        "size": list(size),
         "title": title.upper(),
         "titleTop": band == "high",
         # tint scales the palette split-tone (0 = neutral): compare with variants /look/tint.
@@ -900,8 +904,10 @@ def timeline_json(
                 "match": c.match,
                 # How hard a drop lands (0.3..1): its punch, shake, scale-in and impact.
                 **({"hit": c.hit} if c.on_drop else {}),
+                # Reframed (9:16): [[frame in the shot, subject x 0..1 of the source], ...].
+                **({"crop": crops[i]} if i in crops else {}),
             }
-            for c in plan.cuts
+            for i, c in enumerate(plan.cuts)
         ],
         "drops": list(plan.drops_s),
         "big": plan.big_drop_s,

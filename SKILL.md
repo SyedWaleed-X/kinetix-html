@@ -36,6 +36,10 @@ and rewriting files. Today:
    hit), whoosh (centre it on the move), glitch; synthesised offline, same name = same
    sound, so patching a value needs no files. In your own code: `k.audio('sfx:...', {at})`.
    A recorded sound works the same way: `fetch` it (below) and put its `path` in `src`.
+   Vertical: `draft(aspect="9:16")` reframes wider footage per shot: `/cuts/i/crop` =
+   `[[0, x]]` (still, x = the subject's centre, 0..1 of the source width) or
+   `[[0, x0], [n, x1, "inOutCubic"]]` (one pan). Without a face it follows motion, which
+   can pick a moving hand over a still subject: look at the frames and patch the crop.
    How hard a drop lands: `/cuts/i/hit` on a drop cut (0.3..1; drafts set it from the
    music's rise, lighter for a drop that follows another within 3 s): punch, shake and
    scale-in scale with it, only hits >= 0.75 get the negative frame. Do not hit every drop
