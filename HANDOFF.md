@@ -1,4 +1,4 @@
-# HANDOFF (Last Updated: 2026-11-20 23:40)
+# HANDOFF (Last Updated: 2026-11-21 00:30)
 
 - **Phase / Milestone:** Phases A-C done. D1 done except multi-take rough cuts (no retake
   footage) and 9:16 -> 16:9. D2 flagship done (ADR-073). Faceless close-ups measured and
@@ -14,8 +14,9 @@
   spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 283 green but 164-167 s (3 runs): OVER the 150 s
-    budget. Same day 143-147 s with the same slowest tests; this session's tests add ~5.5 s.
+  - Gate: ruff + format + ty clean; pytest 283 green, 142.5 s (budget 150). A/B against
+    c452582 (worktree, shared venv/cache, back to back): 134.9 s; the +6 s is D2's draft-test
+    checks. Earlier 164-167 s runs followed heavy MCP drafting and did not reproduce.
   - Knee via MCP: 9:16 A9 draft 1.97 s, lint 100; landscape lint 100; wolf shot 7 p90 9 -> 20.
   - Re-crop via MCP: cut 23 wolf -> example_dance @2.0 s: 3 ops (clip, src, crop 0.842),
     0.09 s; frames centred on the dancer; one undo restored all three (edit left as before).
@@ -54,11 +55,9 @@
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. Suite over budget (164-167 s vs 150): `pytest --durations=30` against a 143 s run's
-     list; check GPU clocks/background load first (no project processes were left over).
-  2. The Studio shows /cuts/i/crop nowhere: draw the 9:16 window on its player and let a
+  1. The Studio shows /cuts/i/crop nowhere: draw the 9:16 window on its player and let a
      drag patch the crop (ADR-068 Revisit).
-  3. Still open: multi-take A/B/C (needs real retakes), 9:16 -> 16:9, live provider
+  2. Still open: multi-take A/B/C (needs real retakes), 9:16 -> 16:9, live provider
      fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.
 
