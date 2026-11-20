@@ -86,13 +86,14 @@ all can always be better, faster.
 | `review` after one change, 5-min edit, warm (`bench/bench_review.py`) | < 3 s | 2.30 s |
 | `review` unchanged, 5-min edit | < 0.5 s | 0.27 s |
 | Rotoscope / depth / flow pass at 720p | >= 8 / >= 20 / >= 15 fps | 10 / 22 / 19 fps |
+| Studio click -> SAM2 mask on screen (model loaded, `bench/click_roto_spike.py`) | < 150 ms | 30-82 ms |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K |
 | Draft, warm (10 s montage / 60 s six clips) | < 1 s | 0.15 / 0.33 s |
 | Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
 | Agent session, 60 s edit: draft -> review -> 3 patches -> export, tool time (A9) | < 90 s | 64.9 s |
 | First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
 | Tool list + instructions an agent loads (18 tools) | < 15K chars | 13.2K |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 125-141 s gate wall (258 tests; ADR-061) |
+| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 125-143 s gate wall (259 tests; ADR-061) |
 | Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## One capability, three doors (humans and agents are both first-class)

@@ -191,6 +191,39 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     patch("/cuts/0/fx/0/fx", "kx_invret")
     with pytest.raises(KinetixError, match=r"/cuts/0/fx/0: no effect .kx_invret.; one of kx_zoom"):
         frame()
+    # Type behind the subject (C1): a cut's matte redraws its subject over the type. Known
+    # answers with synthetic mattes: all white hides the title wholly (the frame then equals
+    # the same frame with no title), all black changes nothing, and only the segments where
+    # type is up re-render.
+    patch("/cuts/[all]/fx", [])
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg is not None
+    for name in ("white", "black"):
+        solid = f"color=c={name}:s=320x180:r=30:d=6"
+        cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", solid, "-c:v", "libx264"]
+        out = Path(folder_of) / f"{name}.mp4"
+        assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(out)], timeout=60.0).ok
+    titled = round(data["big"] * 60) + 2 + 40  # the title is up (letters in) here
+
+    def at_title() -> np.ndarray:
+        png, _ = export_pass.render_frame(Path(made.path), titled)
+        return np.asarray(cv2.imread(str(png)), dtype=np.int16)
+
+    with_title = at_title()
+    plain = api.export(folder_of)
+    patch("/cuts/[all]/matte", {"src": "white.mp4", "start": 0}, op="add")
+    hidden = at_title()
+    behind = api.export(folder_of)
+    title_frames = (titled - 40, min(made.duration_s * 60, titled - 40 + round(3.2 * 60)))
+    spans = {f // 60 for f in range(int(title_frames[0]), int(title_frames[1]))}
+    assert behind.segments_rendered == len(spans) < plain.segments, (behind, spans)
+    patch("/title", "")
+    no_title = at_title()
+    assert np.abs(hidden - no_title).max() <= 3, "the subject covers the whole title"
+    assert np.abs(with_title - no_title).max() > 100, "the title was there to hide"
+    patch("/title", data["title"])
+    patch("/cuts/[all]/matte/src", "black.mp4")
+    assert np.abs(at_title() - with_title).max() <= 1, "an empty matte changes nothing"
     with pytest.raises(KinetixError, match="already exists"):
         api.draft(str(folder))
 

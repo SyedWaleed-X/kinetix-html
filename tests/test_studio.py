@@ -266,34 +266,45 @@ def test_the_studio_page_edits_the_timeline_through_patches(clip: Path, tmp_path
             page.wait_for_function("() => studio.model.cuts[0].fx.length === 1")
             page.keyboard.press("1")
             page.wait_for_function("() => studio.model.cuts[0].fx[0].on === false")
-        speed = json.loads(data.read_text(encoding="utf-8"))["cuts"][0]["speed"]
-        bezier = [float(v) for v in speed[1][2][len("cubic-bezier(") : -1].split(",")]
-        assert bezier[:2] == [0.32, 0.0], "the other handle stays where inCubic put it"
-        assert bezier[3] > 0, "dragged up: the speed arrives sooner than inCubic"
-        assert speed[0] == [0, 0.5, "linear"] and speed[1][0] == span - 2 and speed[1][1] < 0.9
-        last = [(e.kind, e.file) for e in timeline.log(edit.parent)][-5:]
-        assert last == [("patch", "timeline.json")] * 5, last
-        # B5: R runs the agent's own review; its findings become markers. Then known
-        # findings are written as a review keeps them, on known frames, for the page.
-        reviewed = _post(server.url("__kinetix/studio/review"), {})
-        with urllib.request.urlopen(server.url("__kinetix/studio/model"), timeout=30) as reply:
-            kept = json.loads(reply.read())["review"]
-        assert kept["score"] == reviewed["score"] and kept["stale"] is False
-        assert len(kept["findings"]) == reviewed["findings"]
-        with urllib.request.urlopen(
-            server.url("__kinetix/studio/review.png?which=sheet"), timeout=30
-        ) as reply:
-            assert reply.read()[:4] == b"\x89PNG"
-        file = edit.parent / api.LAST_REVIEW
-        written = json.loads(file.read_bytes())
-        written["findings"] = [
-            {"frame": 40, "rule": "off_beat_cut", "message": "cut 3 frames late", "fix": "move it"},
-            {"frame": 150, "rule": "low_contrast", "message": "2.1:1", "fix": "darken under it"},
-            {"frame": None, "rule": "code", "message": "Math.random", "fix": "K.random"},
-        ]
-        file.write_bytes(json.dumps(written).encode())
-        with chromium_page(server.url("__kinetix/studio"), width=1280, height=720) as (page, _):
-            page.evaluate("() => studio.ready")
+            speed = json.loads(data.read_text(encoding="utf-8"))["cuts"][0]["speed"]
+            bezier = [float(v) for v in speed[1][2][len("cubic-bezier(") : -1].split(",")]
+            assert bezier[:2] == [0.32, 0.0], "the other handle stays where inCubic put it"
+            assert bezier[3] > 0, "dragged up: the speed arrives sooner than inCubic"
+            assert speed[0] == [0, 0.5, "linear"] and speed[1][0] == span - 2 and speed[1][1] < 0.9
+            last = [(e.kind, e.file) for e in timeline.log(edit.parent)][-5:]
+            assert last == [("patch", "timeline.json")] * 5, last
+            # B5: R runs the agent's own review; its findings become markers. Then known
+            # findings are written as a review keeps them, on known frames, for the page.
+            reviewed = _post(server.url("__kinetix/studio/review"), {})
+            with urllib.request.urlopen(server.url("__kinetix/studio/model"), timeout=30) as reply:
+                kept = json.loads(reply.read())["review"]
+            assert kept["score"] == reviewed["score"] and kept["stale"] is False
+            assert len(kept["findings"]) == reviewed["findings"]
+            with urllib.request.urlopen(
+                server.url("__kinetix/studio/review.png?which=sheet"), timeout=30
+            ) as reply:
+                assert reply.read()[:4] == b"\x89PNG"
+            file = edit.parent / api.LAST_REVIEW
+            written = json.loads(file.read_bytes())
+            written["findings"] = [
+                {
+                    "frame": 40,
+                    "rule": "off_beat_cut",
+                    "message": "cut 3 frames late",
+                    "fix": "move it",
+                },
+                {
+                    "frame": 150,
+                    "rule": "low_contrast",
+                    "message": "2.1:1",
+                    "fix": "darken under it",
+                },
+                {"frame": None, "rule": "code", "message": "Math.random", "fix": "K.random"},
+            ]
+            file.write_bytes(json.dumps(written).encode())
+            # The page picks the written review up through its own poll.
+            page.wait_for_function("() => studio.model.review?.findings.length === 3")
+            page.keyboard.press("e")  # close the inspector: the timeline as usual
             page.evaluate("() => studio.seek(0)")
             page.keyboard.press("f")
             page.wait_for_function("() => studio.frame === 40")
@@ -399,3 +410,38 @@ def test_the_page_and_python_get_the_same_bezier_speed_curves(tmp_path: Path) ->
 
     exact = sum(speed(i + 0.5) for i in range(100)) / 60
     assert page["ramps"][0][2] == pytest.approx(exact, abs=1e-11)
+
+
+def test_a_bake_covers_exactly_what_the_shot_plays_and_sets_its_matte(
+    clip: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "roto"
+    folder.mkdir()
+    shutil.copyfile(clip, folder / "a.mp4")  # 30 fps, 135 frames
+    (folder / "edit.html").write_text("<!doctype html><script>const MATTES = {};</script>", "utf-8")
+    doc = {**_doc(), "clips": {"a.mp4": ["a.mp4", 30, 1]}}
+    (folder / api.DATA_FILE).write_bytes(json.dumps(doc).encode())
+    edit = folder / "edit.html"
+    # Cut 0 plays source 1.0 s at 1x for 120 edit frames (2 s): clip frames 30..90, + 1.
+    assert studio.shot_source(edit, doc, 0) == ((folder / "a.mp4").resolve(), 30, 91)
+    # Cut 2 plays 0.5x -> 1.5x (outExpo) from 3.0 s: past the clip's end, so it stops there.
+    assert studio.shot_source(edit, doc, 2)[1:] == (90, 135)
+    calls = []
+
+    def fake_rotoscope(src: str, include: str, start: int, end: int, exclude: str, out: str):
+        calls.append((Path(src).name, include, start, end, exclude, Path(out).relative_to(folder)))
+
+    monkeypatch.setattr(api, "rotoscope", fake_rotoscope)
+    request = {"cut": 0, "include": [[0.5, 0.25]], "exclude": [[0.1, 0.9]]}
+    studio.bake_matte(edit, request)
+    assert calls == [
+        ("a.mp4", "0.5000,0.2500", 30, 91, "0.1000,0.9000", Path("mattes/a-30-91.mp4"))
+    ]
+    after = json.loads((folder / api.DATA_FILE).read_bytes())
+    assert after["cuts"][0]["matte"] == {"src": "mattes/a-30-91.mp4", "start": 30}
+    for bad, why in (
+        ({"cut": 0, "include": []}, "no point"),
+        ({"cut": 0, "include": [[2, 0]]}, "leave"),
+    ):
+        with pytest.raises(KinetixError, match=why):
+            studio.bake_matte(edit, bad)

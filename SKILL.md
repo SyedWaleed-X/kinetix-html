@@ -31,6 +31,8 @@ and rewriting files. Today:
    "amount":0.012}, {"fx":"kx_grain","on":true}]` (each a pass over the one before; missing
    values take the engine's defaults; names and values are the `FX` table in edit.html).
    Switch with `/cuts/[drops]/fx/0/on` = false: an effect that is off renders nothing, so
+   it costs no re-render. Type behind a subject: `rotoscope` the shot's source frames with
+   `out="mattes/x.mp4"`, then `/cuts/i/matte` = `{"src": "mattes/x.mp4", "start": <start>}`.
    it costs no re-render. Eases: a name or CSS `cubic-bezier(x1, y1, x2, y2)` anywhere a
    stop takes one (speed curves, `K.key`).
    Unsure between values? `variants` shows 2-4
@@ -72,7 +74,7 @@ exists before `K.edit`, so it can size the edit).
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
-| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews) | `kinetix studio <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte | `kinetix studio <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and

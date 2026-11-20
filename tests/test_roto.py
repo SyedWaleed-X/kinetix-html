@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -40,11 +41,24 @@ def _gpu_roto_ready() -> bool:
 @pytest.mark.skipif(not _gpu_roto_ready(), reason="needs the roto tier and a CUDA GPU")
 def test_rotoscope_writes_a_cached_frame_exact_matte(clip: Path, tmp_path: Path) -> None:
     try:
+        # C1: a click in the Studio shows SAM2's mask from a model that stays loaded, on a
+        # frame encoded once; a second click there runs only the prompt decoder.
+        clicked, score = roto.click_mask(clip, 5, [(0.5, 0.5)], [])
+        again_clicked, _ = roto.click_mask(clip, 5, [(0.5, 0.5)], [])
         matte = api.rotoscope(str(clip), "0.5,0.5", start=5, end=17, out=str(tmp_path / "m.mp4"))
     except KinetixError as exc:
         if "vendor/" in str(exc) or "model" in str(exc):
             pytest.skip(f"roto assets not set up: {exc}")
         raise
+    assert not roto._clicker, "the bake freed the click model first (one CUDA model at a time)"
+    assert np.array_equal(clicked, again_clicked) and score == pytest.approx(
+        matte.sam_score, abs=1e-3
+    )
+    # The bake seeds from the same mask: its first matte frame is that mask, refined.
+    first = next(iter(eyes.gray_frames(Path(matte.path)))) > 127  # thumbnail size
+    seed = cv2.resize(clicked, first.shape[::-1], interpolation=cv2.INTER_AREA) > 127
+    overlap = (first & seed).sum() / max((first | seed).sum(), 1)
+    assert overlap > 0.85, overlap  # measured 0.924 (the matte refines the edges)
     assert (matte.start, matte.end, matte.frames) == (5, 17, 12)
     assert matte.peak_vram_mb > 0 and Path(matte.path) == (tmp_path / "m.mp4").resolve()
     ffprobe = which("ffprobe")

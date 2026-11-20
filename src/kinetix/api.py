@@ -568,7 +568,8 @@ def rotoscope(
     effects on the background. include/exclude: points on/off the subject in frame `start`,
     'x,y;x,y' as 0..1 fractions (read them off a one-frame inspect_frames). start/end: clip
     frames (end 0 = to the end). Cost: ~10 fps at 720p (GPU), cached. out: copy next to
-    edit.html. In the edit: k.video(matte); `textures: { matte: [m, f - start] }`.
+    edit.html. In a draft: patch /cuts/i/matte = {"src": out, "start": start}: the subject is
+    drawn over the title/captions. Own code: k.video(matte); `textures: { matte: [m, f - start] }`.
     """
     matte = roto.rotoscope(
         Path(src), start, end, roto.parse_points(include), roto.parse_points(exclude)

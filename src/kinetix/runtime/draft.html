@@ -88,7 +88,10 @@
     return lo;
   };
 
-  const footage = k.shader(`
+  // The footage shader, and its cutout: the same pixels times the cut's matte (alpha), drawn
+  // again over the title so the subject stands in front of the type (C1, `matte`).
+  const footageGlsl = (cutout) => `
+    ${cutout ? 'uniform sampler2D matte;' : ''}
     uniform float sat;    // 0 = monochrome
     uniform vec3 lift; uniform vec3 gain; // the footage's palette split-tone (look.tint)
     uniform float punch;  // zoom punch on drops, 0..1
@@ -100,8 +103,12 @@
       if (punch > 0.01) c = mix(c, kx_zoomblur(uv, vec2(0.5, 0.45), punch * reach), punch);
       vec3 graded = kx_grade(c.rgb, lift, vec3(1.0), gain, sat);
       float under = mix(smoothstep(0.55, 0.95, uv.y), smoothstep(0.45, 0.05, uv.y), top_);
-      return vec4(graded * (1.0 - 0.7 * floor_ * under), 1.0);
-    }`);
+      return vec4(graded * (1.0 - 0.7 * floor_ * under), 1.0)${cutout ? ' * texOf(matte, uv).r' : ''};
+    }`;
+  const footage = k.shader(footageGlsl(false)), cutout = k.shader(footageGlsl(true));
+  // Mattes (from `rotoscope`, out= next to this file): /cuts/i/matte = {src, start}, frame k
+  // of the matte = clip frame start + k.
+  const MATTES = Object.fromEntries(DRAFT.cuts.flatMap((c, i) => (c.matte ? [[i, k.video(c.matte.src)]] : [])));
   // A whip only where the footage moves: in the outgoing shot's own flow direction.
   const whip = k.shader(`
     uniform float p; uniform float deg; uniform float sat; uniform float floor_;
@@ -175,18 +182,41 @@
   const floorOf = (f) => Math.max(floorAt(f), voiceFloor(f));
   const topOf = (f) => (voiceFloor(f) > 0 ? 0 : TOP);
 
-  k.scene('picture', 0, DRAFT.frames, (s) => {
-    const f = s.frame;
+  // Where the shot is on frame f: the picture draws it, the subject redraws it identically.
+  const pose = (f) => {
     const i = shotAt(f), cut = CUTS[i];
     const local = f - cut.start;
     const [dx, dy] = K.shake(f, 12 * K.pulse(f, DROPS, 14, 2), 3);
     const progress = local / (cut.len * FPS);
     const scale = cut.drop ? K.key(local, [[0, 1.14], [10, 1.03, 'outExpo']])
       : cut.section === 'run' ? 1.03 + 0.05 * progress : 1.0 + 0.04 * progress;
-    const sat = saturation(f);
     const next = CUTS[i + 1];
     const whipping = next && next.whip !== null && next.start - f <= WHIP ? [cut, next]
       : cut.whip !== null && i && local < WHIP ? [CUTS[i - 1], cut] : null;
+    return { i, cut, local, dx, dy, scale, sat: saturation(f), whipping };
+  };
+  const shotDraw = (f, cut, local, dx, dy, scale, sat) => {
+    // Real-time shots show whole source frames (a 30 fps clip in a 60 fps edit repeats each
+    // frame); a fractional `time` would blend neighbours: right for a ramp, ghosting at 1x.
+    const timing = cut.realTime
+      ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
+    // motionBlur: punches and shakes move the whole frame; never on a shot's first frame,
+    // where the previous pose belongs to another shot.
+    // reach only where the punch shows: a frame's draw commands are its segment's cache key,
+    // so a value that changes no pixels must not change the commands (patching look/punch
+    // re-rendered all 60 s of a draft instead of its drop segments, A9).
+    const punch = K.pulse(f, DROPS, 20);
+    return {
+      ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage, motionBlur: local > 0,
+      flow: FLOWS[cut.clip],
+      uniforms: { sat, punch, reach: punch > 0.01 ? LOOK.punch : 0, floor_: floorOf(f), ...TONE,
+        top_: topOf(f) },
+    };
+  };
+
+  k.scene('picture', 0, DRAFT.frames, (s) => {
+    const f = s.frame;
+    const { i, cut, local, dx, dy, scale, sat, whipping } = pose(f);
     if (whipping) {
       const [from, to] = whipping;
       const p = (f - to.start + WHIP) / (2 * WHIP);
@@ -200,22 +230,7 @@
       for (const e of cut.stack) s.post(e.shader, e.uniforms); // the shot on screen's own stack
       return;
     }
-    // Real-time shots show whole source frames (a 30 fps clip in a 60 fps edit repeats each
-    // frame); a fractional `time` would blend neighbours: right for a ramp, ghosting at 1x.
-    const timing = cut.realTime
-      ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
-    // motionBlur: punches and shakes move the whole frame; never on a shot's first frame,
-    // where the previous pose belongs to another shot.
-    // reach only where the punch shows: a frame's draw commands are its segment's cache key,
-    // so a value that changes no pixels must not change the commands (patching look/punch
-    // re-rendered all 60 s of a draft instead of its drop segments, A9).
-    const punch = K.pulse(f, DROPS, 20);
-    s.draw(clips[cut.clip], {
-      ...timing, x: 960 + dx, y: 540 + dy, scale, shader: footage, motionBlur: local > 0,
-      flow: FLOWS[cut.clip],
-      uniforms: { sat, punch, reach: punch > 0.01 ? LOOK.punch : 0, floor_: floorOf(f), ...TONE,
-        top_: topOf(f) },
-    });
+    s.draw(clips[cut.clip], shotDraw(f, cut, local, dx, dy, scale, sat));
     for (const e of cut.stack) s.post(e.shader, e.uniforms);
   });
 
@@ -242,6 +257,26 @@
     k.scene('voice', duckFrom, duckTo, (s) => {
       K.captionInto(cap, K.caption(VOICE.src + s.frame / FPS, LINES.value));
       s.draw(stage);
+    });
+  }
+
+  // Type behind the subject (C1): where the shot on screen has a matte and type is up, the
+  // subject is drawn again over the type, through its matte. Only there: frames without type
+  // keep exactly their commands (a matte added re-renders the title's segments, not the edit).
+  // The cut's effect stack is not applied to the redrawn subject (ADR-063).
+  const typeUp = (f) => (f >= TITLE_IN && f < TITLE_OUT) || (VOICE && f >= duckFrom && f < duckTo);
+  if (Object.keys(MATTES).length) {
+    k.scene('subject', 0, DRAFT.frames, (s) => {
+      const f = s.frame;
+      if (!typeUp(f)) return;
+      const { cut, local, dx, dy, scale, sat, whipping } = pose(f);
+      const matte = MATTES[cut.index];
+      if (!matte || whipping) return;
+      const clip = clips[cut.clip];
+      const shown = cut.realTime ? clip.frameAt(local, Math.round(cut.src * clipFps(cut.clip)))
+        : Math.round(clip.frameOf(sourceTime(cut, f)));
+      s.draw(clip, { ...shotDraw(f, cut, local, dx, dy, scale, sat), shader: cutout,
+        textures: { matte: [matte, shown - cut.matte.start] } });
     });
   }
 

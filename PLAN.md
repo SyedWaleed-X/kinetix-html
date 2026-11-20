@@ -37,7 +37,7 @@ frames looked at); a measured number against the budgets in `AGENTS.md`; docs + 
 | A9 lean audit: real agent session timed, surface 22 -> 18 tools | done |
 | **Phase A** — finish the engine, make the look-and-fix loop near-instant, prove it | done (A8 rest on demand) |
 | **Phase B** — Kinetix Studio (human GUI over the same data) | done (B1-B5) |
-| **Phase C** — interactive roto, procedural SFX, stock fetch | **next (C1)** |
+| **Phase C** — interactive roto, procedural SFX, stock fetch | **in progress (C1 done, C2 next)** |
 | Phase D — power features + flagship showcase | after C |
 
 ## The speed-of-light loop (why Phase A starts where it does)
@@ -147,10 +147,12 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       shows in an open Studio within 0.3 s; no new tool.
 
 ## Phase C — interactive roto, procedural SFX, stock fetch
-- [ ] **C1 Click roto**: positive/negative clicks (or a text prompt via SAM 3) on a Studio
-      frame -> mask preview in < 150 ms (SAM2 image embeddings cached per frame; only the
-      prompt decoder runs per click) -> bake with MatAnyone2 over a range, cached; one CUDA
-      model resident at a time, freed after.
+- [x] **C1 Click roto** (ADR-063): Studio O shows a shot's first source frame; clicks ->
+      SAM2 mask in 30-82 ms (model resident, 8 embeddings cached, decoder only per click);
+      Enter bakes MatAnyone2 over exactly what the shot plays (7.2 s for 17 frames warm) and
+      sets /cuts/i/matte; drafts draw the subject over the title and captions (type behind
+      the subject), re-rendering only the title's segments. SAM 3 text prompts: no weights
+      on disk yet.
 - [ ] **C2 `sfx`**: offline numpy synthesis of BPM-synced sub drops, risers, whooshes,
       impacts, glitches in < 100 ms each, deterministic by seed; no network, no licences.
 - [ ] **C3 `fetch`**: adapters for Pexels, Pixabay, Freesound (CC0 by default), Openverse

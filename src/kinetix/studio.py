@@ -10,6 +10,7 @@ draws) and `hosted`, which serves the page and its endpoints next to the edit.
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 from collections.abc import Callable, Generator
@@ -21,7 +22,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from kinetix import api, cache, director, media, project, sheet, timeline
+from kinetix import api, cache, director, media, project, roto, sheet, timeline
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import LocalServer, Route
@@ -405,6 +406,91 @@ def last_review(edit: Path) -> dict[str, Json] | None:
     return {**{k: kept.get(k) for k in keys}, "stale": kept.get("state") != now}
 
 
+def shot_source(edit: Path, doc: Json, i: int) -> tuple[Path, int, int]:
+    """Cut i's clip and the clip frames [start, end) it plays (its speed curve integrated as
+    k.ramp does), one frame past the last so a rounding never leaves the matte short."""
+    start_f, end_f = _span(doc, i)
+    cut = doc["cuts"][i]
+    entry = (doc.get("clips") or {}).get(cut["clip"])
+    if not entry:
+        raise KinetixError(f"no clip {cut['clip']!r} in timeline.json", fix="check `clips`")
+    src = (edit.parent / entry[0]).resolve()
+    video = media.probe(src).video
+    if video is None:
+        raise KinetixError(f"{cut['clip']} has no video stream", fix="clips are video files")
+    rate = float(video.fps)
+    first = float(cut["src"])
+    last = first + director.consumed_s(tuple(_stops(cut)), end_f - start_f)
+    start = max(0, math.floor(first * rate + 1e-9))
+    return src, start, min(video.frames, math.ceil(last * rate - 1e-9) + 1)
+
+
+def roto_frame(edit: Path, i: int) -> Route:
+    """Cut i's first source frame as a JPEG: what the person clicks on (C1). It is encoded
+    for clicks on the way, so the first click runs only SAM2's prompt decoder."""
+    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    src, start, _ = shot_source(edit, doc, i)
+    image = roto.click_frame(src, start)
+    ok, encoded = cv2.imencode(".jpg", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+    if not ok:
+        raise KinetixError("could not encode the frame")
+    return encoded.tobytes(), "image/jpeg"
+
+
+def _points(value: Json) -> list[tuple[float, float]]:
+    """[[x, y], ...] in 0..1 of the frame, as the page sends them."""
+    try:
+        points = [(float(x), float(y)) for x, y in value or []]
+    except (TypeError, ValueError) as exc:
+        raise KinetixError(f"bad points {value!r}", fix="[[x, y], ...] in 0..1") from exc
+    if not all(0 <= x <= 1 and 0 <= y <= 1 for x, y in points):
+        raise KinetixError(f"points {value!r} leave the frame", fix="[[x, y], ...] in 0..1")
+    return points
+
+
+def _as_text(points: list[tuple[float, float]]) -> str:
+    """`rotoscope`'s point syntax: 'x,y;x,y'."""
+    return ";".join(f"{x:.4f},{y:.4f}" for x, y in points)
+
+
+def roto_mask(edit: Path, request: Json) -> dict[str, Json]:
+    """The mask clicks on cut i's first source frame make: a PNG (white = subject) as a
+    data URL, and SAM2's score. Exactly the mask a bake seeds from."""
+    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    i = int(request["cut"])
+    src, start, _ = shot_source(edit, doc, i)
+    mask, score = roto.click_mask(
+        src, start, _points(request.get("include")), _points(request.get("exclude"))
+    )
+    ok, encoded = cv2.imencode(".png", mask)
+    if not ok:
+        raise KinetixError("could not encode the mask")
+    data = base64.b64encode(encoded.tobytes()).decode("ascii")
+    return {"mask": f"data:image/png;base64,{data}", "score": round(score, 3)}
+
+
+def bake_matte(edit: Path, request: Json) -> api.Patched:
+    """Bake the clicks into a matte over everything cut i plays (`rotoscope`, cached), copy
+    it to mattes/ next to edit.html and set /cuts/i/matte: the draft draws the subject
+    over its type there. Guarded on the cut's source, so a moved shot fails instead."""
+    data = edit.parent / api.DATA_FILE
+    doc, _ = timeline.read(data)
+    i = int(request["cut"])
+    src, start, end = shot_source(edit, doc, i)
+    include, exclude = _points(request.get("include")), _points(request.get("exclude"))
+    if not include:
+        raise KinetixError("no point on the subject", fix="click on the subject first")
+    name = f"mattes/{src.stem}-{start}-{end}.mp4"
+    api.rotoscope(
+        str(src), _as_text(include), start, end, _as_text(exclude), str(edit.parent / name)
+    )
+    ops = [
+        {"op": "test", "path": f"/cuts/{i}/src", "value": doc["cuts"][i]["src"]},
+        {"op": "add", "path": f"/cuts/{i}/matte", "value": {"src": name, "start": start}},
+    ]
+    return api.patch(str(edit.parent), json.dumps(ops))
+
+
 def review_image(edit: Path, which: str) -> Route:
     """The last review's sheet or map PNG (only those two: the paths come from the file)."""
     if which not in ("sheet", "map"):
@@ -453,7 +539,7 @@ def model(edit: Path) -> dict[str, Json]:
         cuts.append({"i": i, "at": cut["at"], "end": end, "clip": cut["clip"],
                      "src": cut["src"], "drop": bool(cut.get("drop")),
                      "section": cut.get("section", ""), "speed": cut.get("speed", []),
-                     "fx": cut.get("fx", [])})  # fmt: skip
+                     "fx": cut.get("fx", []), "matte": bool(cut.get("matte"))})  # fmt: skip
     music = str(doc.get("music") or "")
     beats, energy, rate = (
         api.music_beats((edit.parent / music).resolve()) if music else ([], [], 1.0)
@@ -537,11 +623,20 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             raise KinetixError(f"studio request is not JSON: {exc}") from exc
         if isinstance(request, dict) and request.get("kind") == "note":
             patched = add_note(edit, request)
+        elif isinstance(request, dict) and request.get("kind") == "roto":
+            patched = bake_matte(edit, request)
         else:
             ops = ops_for(doc, request, lambda name: clip_seconds(edit, doc, name))
             patched = api.patch(folder, json.dumps(ops))
-        return _json({"ops": patched.ops, "paths": patched.paths, "changed": patched.changed,
-                      "key": data_key(edit)})  # fmt: skip
+        answer = {"ops": patched.ops, "paths": patched.paths, "changed": patched.changed,
+                  "key": data_key(edit)}  # fmt: skip
+        if request.get("kind") == "roto" and "MATTES" not in edit.read_text(encoding="utf-8"):
+            # A draft keeps the engine it was made with: one made before C1 ignores mattes.
+            answer["note"] = (
+                f"{edit.name} does not read /cuts/i/matte (drafted before C1): "
+                f"copy {director.DRAFT_HTML} over it, or draw the matte yourself"
+            )
+        return _json(answer)
 
     def review_request(_query: dict[str, str], _body: bytes) -> Route:
         # The agent's own review (the same function, the same sheet): its findings land in
@@ -565,11 +660,18 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             ),
             "/__kinetix/studio/thumb": lambda q: thumb(edit, q.get("clip", ""), q.get("t", "0")),
             "/__kinetix/studio/review.png": lambda q: review_image(edit, q.get("which", "sheet")),
+            "/__kinetix/studio/roto/frame": lambda q: roto_frame(edit, int(q.get("cut", "0"))),
         },
         posts={
             "/__kinetix/studio/edit": edit_request,
             "/__kinetix/studio/undo": undo_request,
             "/__kinetix/studio/review": review_request,
+            "/__kinetix/studio/roto/mask": lambda _q, body: _json(
+                roto_mask(edit, json.loads(body or b"{}"))
+            ),
         },
     ) as server:
-        yield server
+        try:
+            yield server
+        finally:
+            roto.release_clicks()  # the click model is this Studio's; free it with it
