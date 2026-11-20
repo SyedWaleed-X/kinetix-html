@@ -33,8 +33,9 @@ FPS = director.EDIT_FPS
 MIN_SHOT_FRAMES = 3  # a split, roll or delete never leaves a shot shorter than this
 ENERGY_POINTS = 2400  # the energy row: enough for a 2400 px wide timeline
 THUMB_WIDTH = 160
+MAX_THUMB = 960  # the crop view: enough to see a face; a 720p proxy frame at most
 STUDIO_PAGE = Path(__file__).parent / "runtime" / "studio.html"
-EDIT_KINDS = ("split", "roll", "delete", "marker", "apply", "speed", "fx", "remove_sfx")
+EDIT_KINDS = ("split", "roll", "delete", "marker", "apply", "speed", "fx", "remove_sfx", "crop")
 MAX_SPEED = 16.0  # the curve editor's ceiling: past it a shot is a flash, not a ramp
 
 
@@ -346,12 +347,33 @@ def ops_for(
             return fx_ops(doc, int(request["cut"]), request)
         if kind == "remove_sfx":
             return remove_sfx_ops(doc, int(request["i"]), str(request["src"]))
+        if kind == "crop":
+            end = bool(request.get("end", False))
+            return crop_ops(doc, int(request["cut"]), float(request["x"]), end=end)
     except (KeyError, TypeError, ValueError, IndexError) as exc:
         raise KinetixError(
             f"studio {kind} request is missing or has a bad field: {exc}",
             fix='e.g. {"kind": "split", "cut": 4, "frame": 310}',
         ) from exc
     raise KinetixError(f"unknown studio edit {kind!r}", fix=f"one of {', '.join(EDIT_KINDS)}")
+
+
+def crop_ops(doc: Json, i: int, x: float, *, end: bool = False) -> list[dict[str, Json]]:
+    """Set where cut i's 9:16 window sits (x = its centre, 0..1 of the source width): a still
+    crop, or with `end` a pan from where the shot starts now to x over the whole shot.
+    Guarded by a test op on the crop the page drew, so a lost race fails."""
+    start, stop = _span(doc, i)
+    if not 0 <= x <= 1:
+        raise KinetixError(f"crop x {x} is outside the frame", fix="x in 0..1 of the source width")
+    crop = doc["cuts"][i].get("crop")
+    x = round(x, 4)
+    if end:
+        first = crop[0][1] if isinstance(crop, list) and crop else 0.5
+        value: Json = [[0, first], [max(1, stop - start - 1), x, "inOutCubic"]]
+    else:
+        value = [[0, x]]
+    guard = [{"op": "test", "path": f"/cuts/{i}/crop", "value": crop}] if crop is not None else []
+    return [*guard, {"op": "add", "path": f"/cuts/{i}/crop", "value": value}]
 
 
 def remove_sfx_ops(doc: Json, i: int, src: str) -> list[dict[str, Json]]:
@@ -579,7 +601,8 @@ def model(edit: Path) -> dict[str, Json]:
         cuts.append({"i": i, "at": cut["at"], "end": end, "clip": cut["clip"],
                      "src": cut["src"], "drop": bool(cut.get("drop")),
                      "section": cut.get("section", ""), "speed": cut.get("speed", []),
-                     "fx": cut.get("fx", []), "matte": bool(cut.get("matte"))})  # fmt: skip
+                     "fx": cut.get("fx", []), "matte": bool(cut.get("matte")),
+                     "crop": cut.get("crop")})  # fmt: skip
     music = str(doc.get("music") or "")
     beats, energy, rate = (
         api.music_beats((edit.parent / music).resolve()) if music else ([], [], 1.0)
@@ -591,6 +614,7 @@ def model(edit: Path) -> dict[str, Json]:
         "fps": FPS,
         "frames": frames,
         "title": doc.get("title", ""),
+        "size": doc.get("size", [1920, 1080]),  # a vertical draft crops its shots (C, crop)
         "cuts": cuts,
         "drops": list(doc.get("drops", [])),
         "sfx": [effect_row(edit, i, e) for i, e in enumerate(doc.get("sfx") or [])],
@@ -616,21 +640,25 @@ def clip_seconds(edit: Path, doc: Json, clip: str) -> float:
     return float(video.frames / video.fps)
 
 
-def thumb(edit: Path, clip: str, at: str) -> Route:
-    """A small JPEG of a clip's frame at `at` seconds, from its cached proxy."""
+def thumb(edit: Path, clip: str, at: str, width: str = "") -> Route:
+    """A JPEG of a clip's frame at `at` seconds, from its cached proxy: THUMB_WIDTH wide
+    for the timeline, up to MAX_THUMB for the crop view (`width`)."""
     try:
         seconds = float(at)
+        wide = min(MAX_THUMB, max(THUMB_WIDTH, int(width))) if width else THUMB_WIDTH
     except ValueError as exc:
-        raise KinetixError(f"t={at!r} is not seconds", fix="e.g. t=2.5") from exc
+        raise KinetixError(
+            f"t={at!r} / w={width!r} are not numbers", fix="e.g. t=2.5&w=960"
+        ) from exc
     doc, _ = timeline.read(edit.parent / api.DATA_FILE)
     entry = (doc.get("clips") or {}).get(clip) if isinstance(doc, dict) else None
     if not entry:
         raise KinetixError(f"no clip {clip!r} in timeline.json", fix="use a name from `clips`")
     proxy = build_proxy(media.probe((edit.parent / entry[0]).resolve()))
     frame = min(max(0, round(seconds * proxy.fps_num / proxy.fps_den)), proxy.frames - 1)
-    out = cache.entry("thumbs", cache.key_of("thumb", proxy.path, frame, THUMB_WIDTH), ".jpg")
+    out = cache.entry("thumbs", cache.key_of("thumb", proxy.path, frame, wide), ".jpg")
     if not out.is_file():
-        tile = sheet.proxy_tiles(proxy, [frame], THUMB_WIDTH)[0]
+        tile = sheet.proxy_tiles(proxy, [frame], wide)[0]
         ok, encoded = cv2.imencode(".jpg", tile, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if not ok:
             raise KinetixError(f"could not encode a thumbnail of {clip}")
@@ -699,7 +727,9 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             "/__kinetix/studio/select": lambda q: _json(
                 {"cuts": selected(edit, q.get("spec", ""))}
             ),
-            "/__kinetix/studio/thumb": lambda q: thumb(edit, q.get("clip", ""), q.get("t", "0")),
+            "/__kinetix/studio/thumb": lambda q: thumb(
+                edit, q.get("clip", ""), q.get("t", "0"), q.get("w", "")
+            ),
             "/__kinetix/studio/review.png": lambda q: review_image(edit, q.get("which", "sheet")),
             "/__kinetix/studio/roto/frame": lambda q: roto_frame(edit, int(q.get("cut", "0"))),
         },

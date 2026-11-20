@@ -98,7 +98,7 @@ exists before `K.edit`, so it can size the edit).
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
 | Stock footage / photos / sounds (free for commercial use, credited in CREDITS.txt) | `kinetix fetch <folder> --query "ocean at dusk" --kind video`, then `--id <hit id>` | `fetch` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
-| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte; the sfx row shows /sfx (click one: its path; X removes it) | `kinetix studio <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte; C = a vertical shot's 9:16 window on its source frame (drag it; Shift+drag sets a pan's end); the sfx row shows /sfx (click one: its path; X removes it) | `kinetix studio <folder>` | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and

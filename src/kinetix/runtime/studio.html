@@ -43,6 +43,11 @@
   #roto.open { display: block; }
   #roto img, #roto canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #roto canvas { mix-blend-mode: screen; pointer-events: none; }
+  /* Crop (D2, C): a vertical draft's shot on its source frame, its 9:16 window draggable. */
+  #crop { position: absolute; inset: 0; display: none; background: #000; cursor: ew-resize; }
+  #crop.open { display: block; }
+  #crop img, #crop canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #crop canvas { pointer-events: none; }
   #tl { width: 100%; height: 224px; display: block; background: var(--panel);
     border-top: 1px solid var(--line); cursor: crosshair; }
   footer { display: flex; gap: 16px; padding: 5px 14px; color: var(--dim); font-size: 12px;
@@ -78,7 +83,8 @@
   <span class="keys">Space play · ←/→ frame (Shift 10) · ↑/↓ cut · J/K/L shuttle · S split ·
     X delete · M marker · N note for the agent · B snap · drag a cut edge to roll ·
     Ctrl/Shift-click select · A apply · E speed curve + effects · R review · F next finding ·
-    O roto (type behind the subject) · click a sound (sfx row), X removes it ·
+    O roto (type behind the subject) · C crop (9:16: drag the window, Shift = pan's end) ·
+    click a sound (sfx row), X removes it ·
     Ctrl+Z/Y</span>
   <span id="lint">not reviewed · R</span>
   <button id="snap" class="on" title="B: snap drags and markers to beats">snap</button>
@@ -87,7 +93,8 @@
 </header>
 <div id="stage"><iframe id="player" title="edit"></iframe>
   <div id="overlay"></div><div id="box" class="box"></div>
-  <div id="roto"><img id="roto-img" alt="the shot's first source frame"><canvas id="roto-mask"></canvas></div></div>
+  <div id="roto"><img id="roto-img" alt="the shot's first source frame"><canvas id="roto-mask"></canvas></div>
+  <div id="crop"><img id="crop-img" draggable="false" alt="the shot's first source frame"><canvas id="crop-window"></canvas></div></div>
 <div id="inspect"><canvas id="curve"></canvas><div id="fx"></div></div>
 <canvas id="tl"></canvas>
 <div id="note"><input id="note-text" spellcheck="true"
@@ -218,6 +225,7 @@
   function onKey(e) {
     if (!model) return;
     if (rotoState && rotoKey(e)) return;
+    if (cropState && cropKey(e)) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.code === 'KeyZ') { e.preventDefault(); undo(e.shiftKey); return; }
     if (mod && e.code === 'KeyY') { e.preventDefault(); undo(true); return; }
@@ -265,6 +273,7 @@
       case 'KeyE': toggleInspect(); break;
       case 'KeyR': runReview(); break;
       case 'KeyO': openRoto(); break;
+      case 'KeyC': openCrop(); break;
       case 'KeyF': { // the next (Shift: previous) finding of the last review
         const at = placed().map((f) => f.frame);
         const to = e.shiftKey ? [...at].reverse().find((f) => f < frame) : at.find((f) => f > frame);
@@ -517,6 +526,7 @@
     if (effect && model.sfx[effect.i]?.src !== effect.src) effect = null; // the list changed
     if (reloadEdit && changed) reloadPlayer();
     draw();
+    if (cropState) drawCrop();
   }
   async function poll() { // anyone's change (an agent's patch, an editor) shows up here
     try {
@@ -976,13 +986,114 @@
     }
     return e.code !== 'Space'; // the picture is the roto's while it is open
   }
-  addEventListener('resize', () => { if (rotoState) drawRoto(); });
+  addEventListener('resize', () => { if (rotoState) drawRoto(); if (cropState) drawCrop(); });
+
+  // ---- crop (D2, C): a vertical draft frames each shot through a 9:16 window on wider
+  // footage (/cuts/i/crop, k.key stops of its centre x). The shot's first source frame,
+  // the window where the shot starts (solid) and ends (dashed, a pan); a drag slides it
+  // and the release patches a still crop, Shift+drag the pan's end. Esc closes.
+  const cropEl = document.getElementById('crop'), cropImg = document.getElementById('crop-img');
+  const cropCanvas = document.getElementById('crop-window'), cropCtx = cropCanvas.getContext('2d');
+  let cropState = null;
+  function openCrop() {
+    const [w, h] = model.size;
+    if (h <= w) { say('crop: only a vertical edit crops its shots (draft aspect="9:16")', true); return; }
+    if (playing()) togglePlay();
+    stopShuttle();
+    const c = inspected();
+    cropState = { cut: c.i, drag: null };
+    cropEl.classList.add('open');
+    cropImg.src = `/__kinetix/studio/thumb?clip=${encodeURIComponent(c.clip)}&t=${c.src}&w=960`;
+    say(`crop #${c.i}: loading its first source frame`);
+  }
+  cropImg.addEventListener('load', () => {
+    if (!cropState) return;
+    if (cropWidth() >= 1) { say(`crop #${cropState.cut}: this clip is not wider than the edit: nothing to choose`, true); }
+    else say(`crop #${cropState.cut}: drag the window · Shift+drag sets where a pan ends · Esc closes`);
+    drawCrop();
+  });
+  cropImg.addEventListener('error', () => say('crop: the frame did not load (see the Studio terminal)', true));
+  function closeCrop() { cropState = null; cropEl.classList.remove('open'); cropImg.removeAttribute('src'); }
+  function cropRect() { // the image inside the box, object-fit: contain
+    const box = cropEl.getBoundingClientRect(), w = cropImg.naturalWidth, h = cropImg.naturalHeight;
+    if (!w) return null;
+    const scale = Math.min(box.width / w, box.height / h);
+    return { left: (box.width - w * scale) / 2, top: (box.height - h * scale) / 2, width: w * scale, height: h * scale };
+  }
+  // The window's width as a fraction of the source's: the edit's aspect over the clip's.
+  const cropWidth = () => (model.size[0] / model.size[1]) / (cropImg.naturalWidth / cropImg.naturalHeight);
+  const inside = (x) => { const half = cropWidth() / 2; return Math.min(Math.max(x, half), 1 - half); };
+  function cropStops() { // [start x, end x] the window shows (the drag's preview included)
+    // Live from the model: an undo (Ctrl+Z works here) redraws what the data now says.
+    const stops = model.cuts.find((c) => c.i === cropState.cut)?.crop || [[0, 0.5]];
+    const ends = [stops[0][1], stops[stops.length - 1][1]];
+    const d = cropState.drag;
+    if (d) ends[d.end ? 1 : 0] = d.x;
+    if (d && !d.end) ends[1] = d.x; // a plain drag makes it still
+    return ends;
+  }
+  function drawCrop() {
+    const box = cropEl.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    cropCanvas.width = Math.round(box.width * dpr); cropCanvas.height = Math.round(box.height * dpr);
+    cropCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cropCtx.clearRect(0, 0, box.width, box.height);
+    const r = cropRect();
+    if (!cropState || !r || cropWidth() >= 1) return;
+    const [x0, x1] = cropStops(), ww = cropWidth() * r.width;
+    const left = (x) => r.left + x * r.width - ww / 2;
+    cropCtx.fillStyle = 'rgba(0, 0, 0, 0.6)'; // what the edit does not show
+    cropCtx.fillRect(r.left, r.top, left(x0) - r.left, r.height);
+    cropCtx.fillRect(left(x0) + ww, r.top, r.left + r.width - left(x0) - ww, r.height);
+    cropCtx.lineWidth = 2; cropCtx.strokeStyle = '#ffd228';
+    cropCtx.strokeRect(left(x0), r.top + 1, ww, r.height - 2);
+    if (Math.abs(x1 - x0) > 1e-4) {
+      cropCtx.setLineDash([8, 6]); cropCtx.strokeRect(left(x1), r.top + 1, ww, r.height - 2); cropCtx.setLineDash([]);
+    }
+  }
+  const cropX = (e) => { // the pointer's x in 0..1 of the source
+    const r = cropRect(), box = cropEl.getBoundingClientRect();
+    return (e.clientX - box.left - r.left) / r.width;
+  };
+  cropEl.addEventListener('mousedown', (e) => {
+    if (!cropState || !cropRect() || cropWidth() >= 1 || e.button !== 0) return;
+    e.preventDefault(); // an <img> starts a native drag a few px in, eating moves and the release
+    const [x0, x1] = cropStops(), end = e.shiftKey;
+    cropState.drag = { end, from: cropX(e), base: end ? x1 : x0, x: end ? x1 : x0 };
+  });
+  cropEl.addEventListener('mousemove', (e) => {
+    const d = cropState && cropState.drag;
+    if (!d) return;
+    d.x = inside(d.base + cropX(e) - d.from);
+    drawCrop();
+  });
+  addEventListener('mouseup', async () => {
+    const d = cropState && cropState.drag;
+    if (!d) return;
+    const { cut } = cropState, x = Number(d.x.toFixed(4));
+    await edit({ kind: 'crop', cut, x, end: d.end }, `crop #${cut}`);
+    if (!cropState || cropState.cut !== cut) return;
+    cropState.drag = null; // refused or landed: the model says which
+    drawCrop();
+  });
+  function cropKey(e) { // true when the key was the crop's
+    if (e.code === 'Escape') { closeCrop(); say('crop closed'); return true; }
+    if (e.ctrlKey || e.metaKey) return false; // undo/redo stay the Studio's
+    return e.code !== 'Space';
+  }
 
   window.studio = {
     get model() { return model; }, get frame() { return frame; }, get key() { return key; },
     get selected() { return [...selected]; }, seek, edit, undo, onKey,
     xOfFrame: (f) => xOf(f / model.fps), // timeline x of a frame (tests click markers)
     get effect() { return effect; },
+    // The crop view's window on the page: its centre and the source width in page px.
+    cropWindow() {
+      const r = cropRect(), box = cropEl.getBoundingClientRect();
+      if (!cropState || !r) return null;
+      const [x0, x1] = cropStops();
+      return { cut: cropState.cut, y: box.top + r.top + r.height / 2, width: r.width,
+        x0: box.left + r.left + x0 * r.width, x1: box.left + r.left + x1 * r.width };
+    },
     sfxBlocks: () => sfxBlocks().map((b) => ({ i: b.e.i, x: (b.x0 + b.x1) / 2, y: b.y + b.h / 2 })),
     // Where the inspected cut's stops and ease handles are on the page (tests drive drags).
     curvePoints() {

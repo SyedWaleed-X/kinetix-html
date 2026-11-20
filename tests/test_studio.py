@@ -488,3 +488,83 @@ def test_a_bake_covers_exactly_what_the_shot_plays_and_sets_its_matte(
     ):
         with pytest.raises(KinetixError, match=why):
             studio.bake_matte(edit, bad)
+
+
+def test_a_crop_is_a_still_window_or_a_pan_and_a_lost_race_fails() -> None:
+    doc = _doc()
+    # No crop yet: a plain add; a still crop at x.
+    assert studio.crop_ops(doc, 0, 0.3) == [
+        {"op": "add", "path": "/cuts/0/crop", "value": [[0, 0.3]]}
+    ]
+    doc["cuts"][1]["crop"] = [[0, 0.4]]
+    guard = {"op": "test", "path": "/cuts/1/crop", "value": [[0, 0.4]]}
+    assert studio.crop_ops(doc, 1, 0.61234) == [
+        guard,
+        {"op": "add", "path": "/cuts/1/crop", "value": [[0, 0.6123]]},
+    ]
+    # end: a pan from where the shot starts now to x, over the whole shot (2 s to 5 s).
+    pan = studio.crop_ops(doc, 1, 0.7, end=True)[1]["value"]
+    assert pan == [[0, 0.4], [179, 0.7, "inOutCubic"]]
+    assert timeline.apply(doc, studio.crop_ops(doc, 1, 0.7, end=True))["cuts"][1]["crop"] == pan
+    with pytest.raises(KinetixError, match="outside the frame"):
+        studio.crop_ops(doc, 1, 1.2)
+    ops = studio.crop_ops(doc, 1, 0.5)  # drawn over 0.4
+    doc["cuts"][1]["crop"] = [[0, 0.9]]  # someone else moved it meanwhile
+    with pytest.raises(KinetixError):
+        timeline.apply(doc, ops)
+
+
+@pytest.mark.slow
+def test_the_crop_view_drags_a_vertical_shots_window(clip: Path, tmp_path: Path) -> None:
+    folder = tmp_path / "tall" / "clips"
+    folder.mkdir(parents=True)
+    shutil.copyfile(clip, folder / "a.mp4")
+    edit = Path(api.draft(str(folder), title="Tall", aspect="9:16").path)
+    data = edit.parent / "timeline.json"
+
+    def crop() -> list:
+        return json.loads(data.read_text(encoding="utf-8"))["cuts"][0]["crop"]
+
+    half = (9 / 16) / (16 / 9) / 2  # the window's half width on 16:9 footage
+    first = crop()[0][1]
+    step = -0.2 if first > 0.5 else 0.2
+    with (
+        studio.hosted(edit) as server,
+        chromium_page(server.url("__kinetix/studio"), width=1280, height=720) as (page, _),
+    ):
+        page.evaluate("() => studio.ready")
+        page.evaluate("() => studio.seek(0)")
+        page.keyboard.press("c")
+        page.wait_for_function(
+            "() => { const w = studio.cropWindow(); return w && w.width > 100; }"
+        )
+        w = page.evaluate("() => studio.cropWindow()")
+        assert w["cut"] == 0
+        # Drag the window `step` of the source width: a still crop lands there.
+        page.mouse.move(w["x0"], w["y"])
+        page.mouse.down()
+        page.mouse.move(w["x0"] + step * w["width"] / 2, w["y"], steps=4)
+        page.mouse.move(w["x0"] + step * w["width"], w["y"], steps=4)
+        page.mouse.up()
+        page.wait_for_function(f"() => studio.model.cuts[0].crop[0][1] !== {first}")
+        moved = crop()
+        target = min(max(first + step, half), 1 - half)  # the window stays in the frame
+        assert len(moved) == 1 and moved[0][1] == pytest.approx(target, abs=0.005)
+        # Shift+drag: where the pan ends; the start stays.
+        w = page.evaluate("() => studio.cropWindow()")
+        back = -step / 2
+        page.keyboard.down("Shift")
+        page.mouse.move(w["x1"], w["y"])
+        page.mouse.down()
+        page.mouse.move(w["x1"] + back * w["width"], w["y"], steps=4)
+        page.mouse.up()
+        page.keyboard.up("Shift")
+        page.wait_for_function("() => studio.model.cuts[0].crop.length === 2")
+        pan = crop()
+        assert pan[0][1] == moved[0][1]
+        assert pan[1][1] == pytest.approx(min(max(moved[0][1] + back, half), 1 - half), abs=0.005)
+        page.keyboard.press("Control+z")  # works inside the crop view
+        page.wait_for_function("() => studio.model.cuts[0].crop.length === 1")
+        page.keyboard.press("Escape")
+        assert page.evaluate("() => studio.cropWindow()") is None
+    assert crop() == moved

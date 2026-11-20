@@ -1,9 +1,10 @@
-# HANDOFF (Last Updated: 2026-11-21 00:30)
+# HANDOFF (Last Updated: 2026-11-21 01:40)
 
 - **Phase / Milestone:** Phases A-C done. D1 done except multi-take rough cuts (no retake
   footage) and 9:16 -> 16:9. D2 flagship done (ADR-073). Faceless close-ups measured and
   left as shipped (ADR-072). Patched vertical shots re-crop themselves (ADR-074). Type's
-  falloff is a knee: black subjects under titles keep their faces (ADR-075).
+  falloff is a knee: black subjects under titles keep their faces (ADR-075). The Studio
+  crops vertical shots by hand: C, drag the window (ADR-076).
 - **Active Goal:** two equal doors over one timeline.json + patch log: agents (MCP/CLI) and
   people (`kinetix studio`); drafts that sound, hit and frame like an editor made them.
 
@@ -14,9 +15,10 @@
   spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 283 green, 142.5 s (budget 150). A/B against
-    c452582 (worktree, shared venv/cache, back to back): 134.9 s; the +6 s is D2's draft-test
-    checks. Earlier 164-167 s runs followed heavy MCP drafting and did not reproduce.
+  - Gate: ruff + format + ty clean; pytest 285 green, 149.8 s: AT the 150 s budget.
+    (A/B vs c452582 back to back: 134.9 vs 142.5 s at 283 tests; +6 s = D2 draft checks.)
+  - Studio crop in the built-in browser on d2/flag: shot 23's window drawn; a mouse drag
+    of 72 px -> crop 0.4501 -> 0.3311; player reloaded; undone (flag left as delivered).
   - Knee via MCP: 9:16 A9 draft 1.97 s, lint 100; landscape lint 100; wolf shot 7 p90 9 -> 20.
   - Re-crop via MCP: cut 23 wolf -> example_dance @2.0 s: 3 ops (clip, src, crop 0.842),
     0.09 s; frames centred on the dancer; one undo restored all three (edit left as before).
@@ -29,6 +31,9 @@
   - Close-ups: mass window centre 0.27-0.29, face 0.30-0.42; interior detail chased the
     glove/sword; thick-core detail and DINO "animal face." within ~0.03 of mass.
 - **Files Changed This Turn (paths + 5-word role):**
+  - `src/kinetix/runtime/studio.html` — C: crop view, drag window
+  - `src/kinetix/studio.py` — crop_ops, model size/crop, thumb w
+  - `tests/test_studio.py` — crop ops + page drag test
   - `src/kinetix/runtime/draft.html` — falloff under type: a knee
   - `bench/shadow_spike.py` — source vs export shadow levels
   - `src/kinetix/api.py` — patch re-crops changed vertical shots
@@ -38,8 +43,10 @@
   - `src/kinetix/api.py` (earlier) — depth docstring: the draft patch
   - `tests/test_director.py` — depth known answers, fog step
   - `bench/closeup_spike.py` — faceless close-up signals compared
-  - `SKILL.md`, `DECISIONS.md` (ADR-072..075), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
+  - `SKILL.md`, `DECISIONS.md` (ADR-072..076), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
 - **Locked Invariants / Gotchas Discovered:**
+  - Dragging over an <img> in a page: native image drag eats moves + mouseup; set
+    draggable=false and preventDefault on mousedown (Studio crop view).
   - Fog belongs in the scene before the lens: fogging the blurred picture by the sharp depth
     rings out-of-focus subjects (depth maps reach past silhouettes). Use kx_focusfog.
   - A draft's edit.html is a COPY of runtime/draft.html: engine fixes reach an existing
@@ -55,10 +62,10 @@
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. The Studio shows /cuts/i/crop nowhere: draw the 9:16 window on its player and let a
-     drag patch the crop (ADR-068 Revisit).
+  1. Suite at 149.8 s (budget 150): before adding slow tests, save time (the two Studio page
+     tests each draft their own edit; one shared tall draft fixture may save a few s: unmeasured).
   2. Still open: multi-take A/B/C (needs real retakes), 9:16 -> 16:9, live provider
      fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-068..075 | `PLAN.md` Phase D | `BENCHMARKS.md` D2
+- **Read On Demand:** `DECISIONS.md` ADR-068..076 | `PLAN.md` Phase D | `BENCHMARKS.md` D2
