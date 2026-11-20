@@ -1,4 +1,4 @@
-# HANDOFF (Last Updated: 2026-11-21 03:00)
+# HANDOFF (Last Updated: 2026-11-21 03:50)
 
 - **Phase / Milestone:** Phases A-C done. D1 done except multi-take rough cuts (no retake
   footage); vertical footage in wide edits shows whole over a blurred fill (ADR-077). D2 flagship done (ADR-073). Faceless close-ups measured and
@@ -15,7 +15,7 @@
   spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 286 green, 146.3 / 150.7 s: AT/OVER the 150 s budget.
+  - Gate: ruff + format + ty clean; pytest 286 green, 144.6 s (other runs 146.3 / 150.7 s).
     (A/B vs c452582 back to back: 134.9 vs 142.5 s at 283 tests; +6 s = D2 draft checks.)
   - Fill via MCP (bench/media/d2/mixed: 9:16 crops of dance + wolf, bunny, pan, music):
     16:9 draft 0.45-6.5 s, lint 100, 35/69 shots whole, 4 whips; with whips it was 70.
@@ -67,8 +67,10 @@
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. Suite 146-150 s (budget 150, noise +-10 s): before adding slow tests, save time (the
-     draft test renders ~15 frames one page load each; batching them is the lever: unmeasured).
+  1. Suite 145-151 s (budget 150, noise +-10 s). Measured: the draft test is 23 renders
+     (0.43 s) + 6 exports + a cold ingest; a render after a patch costs the same as one of
+     an unchanged edit (0.22 s), so reloads are not the lever. Next lever: xdist with a
+     pinned GPU group (ADR-061), or the user raises the budget.
   2. Still open: multi-take A/B/C (needs real retakes), live provider
      fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.

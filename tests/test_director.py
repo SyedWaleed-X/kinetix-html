@@ -276,11 +276,12 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     patch("/cuts/[all]/clip", "halves.mp4")
     patch("/cuts/[all]/src", 0.5)
 
-    def edge_width() -> int:
-        row = frame()[300:700].mean(axis=(0, 2))  # above the floor under low type
+    def edge_width(image: np.ndarray) -> int:
+        row = image[300:700].mean(axis=(0, 2))  # above the floor under low type
         return int(((row > 40) & (row < 200)).sum())  # columns between black and white
 
-    sharp, sharp_edge = frame(), edge_width()
+    sharp = frame()
+    sharp_edge = edge_width(sharp)
     patch("/cuts/[all]/depth", {"src": "white.mp4", "fog": 1, "blur": 12, "focus": 1}, op="add")
     assert np.abs(frame() - sharp).max() <= 1, "near and in focus: unchanged"
     patch("/cuts/[all]/depth/src", "black.mp4")
@@ -290,7 +291,8 @@ def test_draft_turns_a_folder_of_clips_into_an_exportable_edit(clip: Path, tmp_p
     assert np.abs(sharp - fogged).max() > 100, "there was footage to hide"
     patch("/cuts/[all]/clip", "halves.mp4")
     patch("/cuts/[all]/depth/fog", 0)
-    assert edge_width() >= sharp_edge + 8, (edge_width(), sharp_edge)
+    soft_edge = edge_width(frame())
+    assert soft_edge >= sharp_edge + 8, (soft_edge, sharp_edge)
     # Fog is in the scene, the lens blurs it: a depth map's near region reaching past the
     # dark subject (here 0.55 of the width against the picture's 0.5, as Video Depth
     # Anything's soft edges do) must not leave a hard step where the fog begins: the out of
