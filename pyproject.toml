@@ -44,7 +44,12 @@ all = ["kinetix-html[roto,audio]"]
 kinetix = "kinetix.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.17", "ty>=0.0.100"]
+dev = [
+    "pytest>=8",
+    "pytest-xdist==3.8.0",
+    "ruff>=0.17",
+    "ty>=0.0.100",
+]
 
 [build-system]
 requires = ["hatchling"]

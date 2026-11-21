@@ -28,8 +28,9 @@ agent experience (AX), without breaking anything.
 - Health: `uv run kinetix doctor` (`--quick`, `--json`) · Capabilities: `uv run kinetix --help`
 - Vendor: `uv run kinetix setup-vendor` (pinned repos + web libs) · Weights:
   `uv run kinetix models --from <dir>` or `--download`
-- Gate: `uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest`
-  (~2 min, real GPU and browser tests included; `pytest --durations=10` when it feels slow)
+- Gate: `uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 3`
+  (~1.5 min, 3 workers, real GPU and browser tests included; ADR-079. One test or `-k`: drop
+  `-n 3`. `pytest --durations=10` when it feels slow)
 - Dogfood as an agent: `uv run kinetix mcp --http --port 8765` (long-lived, warm browser),
   then `uv run python bench/mcp_call.py <tool> '<json args>'` (`--list` for tools). Restart
   the server after any code change: it keeps running the code it started with.
@@ -95,7 +96,7 @@ all can always be better, faster.
 | First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
 | Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.6K (fetch +1.2K) |
 | Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s) |
-| Full test suite (one warm browser via `in_page`; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 144.6-150.7 s (286 tests; run noise +-10 s). This session's checks added ~10 s; a render after a patch costs what an unchanged one does (0.22 s), so page reloads are not the lever | Three 164-167 s runs right after heavy MCP drafting did not reproduce: rerun before blaming code |
+| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 71-91 s (286 tests, 5 runs, 0 failures; serial 145-151 s; ADR-079) | Three 164-167 s runs right after heavy MCP drafting did not reproduce: rerun before blaming code |
 | Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## One capability, three doors (humans and agents are both first-class)

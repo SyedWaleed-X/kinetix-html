@@ -71,7 +71,7 @@ The `roto` tier uses research models under **non-commercial licenses** (`DECISIO
 ## Develop
 
 ```bash
-uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 3
 ```
 
 Docs: `AGENTS.md` (rules + how we work) · `ARCHITECTURE.md` · `DECISIONS.md` · `PLAN.md` ·

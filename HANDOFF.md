@@ -1,4 +1,4 @@
-# HANDOFF (Last Updated: 2026-11-21 03:50)
+# HANDOFF (Last Updated: 2026-11-21 05:00)
 
 - **Phase / Milestone:** Phases A-C done. D1 done except multi-take rough cuts (no retake
   footage); vertical footage in wide edits shows whole over a blurred fill (ADR-077). D2 flagship done (ADR-073). Faceless close-ups measured and
@@ -15,7 +15,8 @@
   spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; pytest 286 green, 144.6 s (other runs 146.3 / 150.7 s).
+  - Gate (`pytest -n 3`, ADR-079): 286 green in 71-91 s over 5 parallel runs, 0 failures;
+    serial was 145-151 s.
     (A/B vs c452582 back to back: 134.9 vs 142.5 s at 283 tests; +6 s = D2 draft checks.)
   - Fill via MCP (bench/media/d2/mixed: 9:16 crops of dance + wolf, bunny, pan, music):
     16:9 draft 0.45-6.5 s, lint 100, 35/69 shots whole, 4 whips; with whips it was 70.
@@ -48,7 +49,7 @@
   - `src/kinetix/api.py` (earlier) — depth docstring: the draft patch
   - `tests/test_director.py` — depth known answers, fog step
   - `bench/closeup_spike.py` — faceless close-up signals compared
-  - `SKILL.md`, `DECISIONS.md` (ADR-072..078), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
+  - `SKILL.md`, `DECISIONS.md` (ADR-072..079), `PLAN.md`, `BENCHMARKS.md`, `AGENTS.md` (suite)
 - **Locked Invariants / Gotchas Discovered:**
   - Dragging over an <img> in a page: native image drag eats moves + mouseup; set
     draggable=false and preventDefault on mousedown (Studio crop view).
@@ -67,12 +68,11 @@
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. Suite 145-151 s (budget 150, noise +-10 s). Measured: the draft test is 23 renders
-     (0.43 s) + 6 exports + a cold ingest; a render after a patch costs the same as one of
-     an unchanged edit (0.22 s), so reloads are not the lever. Next lever: xdist with a
-     pinned GPU group (ADR-061), or the user raises the budget.
+  1. Phone clips: `media.probe` ignores rotation metadata, so a rotated vertical clip reads
+     as wide and is cover-cropped, not filled (ADR-077). Make a rotated test clip
+     (ffmpeg display rotation), check what probe and the decoder report, then fix.
   2. Still open: multi-take A/B/C (needs real retakes), live provider
      fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.
 
-- **Read On Demand:** `DECISIONS.md` ADR-068..078 | `PLAN.md` Phase D | `BENCHMARKS.md` D2
+- **Read On Demand:** `DECISIONS.md` ADR-068..079 | `PLAN.md` Phase D | `BENCHMARKS.md` D2
