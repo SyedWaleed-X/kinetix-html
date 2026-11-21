@@ -15,8 +15,10 @@
   spike. No MCP server, Studio or browser pane left running.
 
 - **Last Verified Command & Result:**
-  - Gate (`pytest -n 3`, ADR-079): 286 green in 71-91 s over 5 parallel runs, 0 failures;
+  - Gate (`pytest -n 3`, ADR-079): 286 green in 71-91 s over 6 parallel runs, 0 failures;
     serial was 145-151 s.
+  - Phone clips: a 90-degree display-rotated clip probes as 360x640 (media.probe swaps),
+    the proxy bakes the rotation, and the draft fills it (checked end to end).
     (A/B vs c452582 back to back: 134.9 vs 142.5 s at 283 tests; +6 s = D2 draft checks.)
   - Fill via MCP (bench/media/d2/mixed: 9:16 crops of dance + wolf, bunny, pan, music):
     16:9 draft 0.45-6.5 s, lint 100, 35/69 shots whole, 4 whips; with whips it was 70.
@@ -68,10 +70,7 @@
   - Bash: `grep -l ... | xargs sed -i` with no match hangs on stdin.
 
 - **Exact Next 1–3 Steps:**
-  1. Phone clips: `media.probe` ignores rotation metadata, so a rotated vertical clip reads
-     as wide and is cover-cropped, not filled (ADR-077). Make a rotated test clip
-     (ffmpeg display rotation), check what probe and the decoder report, then fix.
-  2. Still open: multi-take A/B/C (needs real retakes), live provider
+  1. Still open: multi-take A/B/C (needs real retakes), live provider
      fixtures when keys exist (`bench/fetch_record.py`).
 - **Open questions for the user:** none.
 
