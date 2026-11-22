@@ -55,6 +55,12 @@ the rivals are pinned and unchanged; `BENCH_TOOLS=kinetix uv run python bench/ri
 2.8 s; 60 s cold 20.4 s, warm 1.1 s, one change 3.1 s; frame-exact on every frame. Same as
 above within run-to-run noise: the new shader branches cost nothing when unused.
 
+**Rerun on v1.0.0** (2026-11-22, KinetixHTML only, same command): 10 s cold 10.8 s, warm
+1.1 s, one change 3.2 s; 60 s cold 20.1 s, warm 1.2 s, one change 3.4 s; frame-exact on
+every frame. Full re-render of the 60 s composition (segment cache cleared, proxy kept, two
+runs): 13.6 s and 12.8 s (160-171 fps). 3-10 % slower than the 2026-11-18 runs on cold and
+one-change; within the ±20 % GPU-clock swing this machine shows, but not identical.
+
 Honest caveats: one machine, Windows (HyperFrames reports `screenshot capture` here;
 BeginFrame capture on Linux may be faster); Remotion encodes with x264 on the CPU (no
 NVENC option on Windows), at its default concurrency; KinetixHTML encodes with Chrome's
@@ -97,6 +103,33 @@ slam-to-slow ramp patched in, `variants` to diagnose a ring, export. Lint 100 at
 Tool time 110.5 s over 14 calls; without the forced full re-review (a code fix landed
 mid-session, so the edit's engine changed) ~85 s. Wall time (676 s) includes writing and
 testing that fix, so it is not an agent's think time.
+
+## Stress test: a 50 s anime edit, one agent, MCP only (2026-11-22)
+
+Nine Demon Slayer S4E08 clips (47 s of 1080p23.976 footage, not in the repo) and a CC0 track
+from Openverse, cut into a 50 s 1080p60 edit through `bench/mcp_call.py` against one warm
+`kinetix mcp --http` server: draft (three takes), a 30-cut re-cut as one `patch`, a rotoscoped
+title, a depth rack focus, flow slow motion on every clip, a custom red-ink GLSL effect, a
+spoken line, procedural SFX. Lint 100 (its beat rules skipped: the mix has no steady pulse).
+
+| Call | Seconds |
+|---|---|
+| ingest 9 clips, cold (reply 5.35K chars: over the 4K budget) | 13.1 |
+| fetch: search / download (Openverse, cold) | 9-13 / 16-22 |
+| draft, takes=3, 48 s | 21.7 |
+| rotoscope 60 frames (SAM 0.62, 6.2 fps incl. model load, 1.3 GB) | 21.2 |
+| depth 62 frames (16.9 fps, 3.6 GB) | 4.8 |
+| flow, 9 whole clips (1,133 frames) | 41 total |
+| patch: 10 ops (30 cuts, sfx, voice, title, flows, depth) | 0.006 |
+| review, first (full export) / after a 6-op patch | 16.8 / 3.9 |
+| full re-render, 3,000 frames | 13.4 (240 fps) |
+| one value changed, re-export | 1.21 (1 of 50 segments) |
+
+Found on the way: real-time shots (speed exactly 1) after a draft's first shot all showed
+their clip's last frame (fixed in `draft.html`, test added); `patch` does not extend /flows
+when a cut is re-timed; `analyze` refuses an audio-only file. Warm one-change re-export on
+the wolf example (`bench/bench_reedit.py examples/wolf 1`): 0.92-1.36 s (1-2 segments),
+not the 0.83 s recorded before.
 
 ## KinetixHTML's own budgets
 

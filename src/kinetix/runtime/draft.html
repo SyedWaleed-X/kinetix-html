@@ -292,8 +292,10 @@
   const shotDraw = (f, cut, local, dx, dy, scale, sat) => {
     // Real-time shots show whole source frames (a 30 fps clip in a 60 fps edit repeats each
     // frame); a fractional `time` would blend neighbours: right for a ramp, ghosting at 1x.
+    // The exact frame, counted from the CUT: `start` counts from the scene's first frame,
+    // and this scene spans the whole edit (every later real-time shot showed its last frame).
     const timing = cut.realTime
-      ? { start: Math.round(cut.src * clipFps(cut.clip)) } : { time: sourceTime(cut, f) };
+      ? { frame: shownFrame(cut, f, local) } : { time: sourceTime(cut, f) };
     // motionBlur: punches and shakes move the whole frame; never on a shot's first frame,
     // where the previous pose belongs to another shot.
     // reach only where the punch shows: a frame's draw commands are its segment's cache key,

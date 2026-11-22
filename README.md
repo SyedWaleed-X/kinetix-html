@@ -1,12 +1,21 @@
 # KinetixHTML
 
-**A local-first video editor where an edit is code.** Drop clips in a folder and get a
-first cut on the beat in seconds; open it in a keyboard-first Studio, or let an AI agent
-(MCP) look at the frames, patch the timeline and export, through the same functions. Every
-edit is an `edit.html` (HTML, CSS, JS, GLSL; GSAP, three.js and Lottie included), rendered
-frame-exact on your GPU, and only the parts that changed re-render.
+**A local-first video editor where an edit is code.** Every edit is an `edit.html`
+(HTML, CSS, JS, GLSL; GSAP, three.js and Lottie included) rendered frame-exact on your GPU.
+Drop clips in a folder and get a beat-cut draft in seconds; refine it in a keyboard-first
+Studio, or let an AI agent drive it over MCP: look at frames, patch the timeline, export.
+Both go through the same functions, and only the 1-second segments that changed re-render.
 
 No cloud, no account, no API keys.
+
+<p align="center">
+  <img src="docs/media/demon-slayer.webp" width="880" alt="A Demon Slayer fan edit made through KinetixHTML's MCP tools: a red-ink manga impact frame, then the title MUZAN rotoscoped behind the character">
+</p>
+
+<p align="center"><sub>Built only through the MCP tools: rotoscoped title, red-ink manga impact
+frames (a 12-line custom GLSL effect), depth rack focus, flow slow motion, procedural SFX.
+Fan edit of <i>Demon Slayer</i> S4E08, shown for demonstration; the anime belongs to
+its owners; this repository holds only the 5-second loop above, no source footage.</sub></p>
 
 ## Start (2 commands)
 
@@ -15,97 +24,123 @@ Needs [uv](https://docs.astral.sh/uv/getting-started/installation/),
 
 ```bash
 git clone https://github.com/SyedWaleed-X/kinetix-html && cd kinetix-html
-uv sync --extra audio      # the editor + beat detection (no torch)
-uv run kinetix studio      # opens the Studio Home in your browser
+uv sync --extra audio && uv run kinetix studio
 ```
 
 Or double-click **`KinetixStudio.bat`** (Windows) / **`KinetixStudio.command`** (macOS).
+The Studio Home lists your edits, drafts a clips folder (16:9 or 9:16, an optional style
+reference, or three takes on one comparison sheet) and exports MP4. No clips? It downloads a
+public-domain starter pack from Wikimedia Commons. `uv run kinetix doctor` reports what your
+machine supports, with one-line fixes.
 
-The Home lists your edits and the examples, browses to a clips folder (videos plus one
-music track), and makes a draft: 16:9 or 9:16, an optional style clip to copy pacing and
-colour from, or **three takes** (tight / on the beat / long takes) on one comparison sheet.
-Open any edit in the Studio, export an MP4. No clips? **Download a free starter pack**
-(public-domain shots and music from Wikimedia Commons) from the same page.
-
-`uv run kinetix doctor` says what your machine supports, with one-line fixes.
+<p align="center">
+  <img src="docs/media/studio.webp" width="880" alt="The Studio: playing a draft, O click-to-roto with the SAM2 mask, E speed curve and effect stack, A apply to many cuts">
+</p>
 
 ## Fast, measured
 
 One composition (a graded 1080p30 clip, an animated title, a per-frame DOM progress bar)
-rendered by three tools' own CLIs on one machine (RTX 3060, Windows 11), frame-exact on
-every frame for all three. Full method, versions and caveats: [BENCHMARKS.md](BENCHMARKS.md).
+rendered by three tools' own CLIs on one machine (RTX 3060 12 GB, Windows 11), checked
+frame-exact on every frame for all three by a frame counter burned into the clip.
 
-| 60 s edit, 1080p30 | cold | full re-render | change one fade |
+| 60 s, 1080p30 | cold | full re-render | change one fade |
 |---|---|---|---|
-| **KinetixHTML** | **19.2 s** | **13.2-13.6 s** | **3.1 s** (2 of 60 segments) |
+| **KinetixHTML** | **20.1 s** | **12.8-13.6 s** | **3.4 s** (2 of 60 segments) |
 | HyperFrames 0.9.9 | 134.2 s | 122.4 s | 123.3 s |
 | Remotion 4.0.540 | 261.7 s | 244.3 s | 240.6 s |
 
-Like for like, 5.6-9x faster than HyperFrames and 11-18x faster than Remotion on that
-machine; after a change, KinetixHTML re-renders only the 1-second segments whose draw
-commands changed. One machine, one composition: rerun `bench/rivals/run.py` before quoting.
+Like for like that is 5.6-9x faster than HyperFrames and 11-18x faster than Remotion.
+After a change KinetixHTML re-renders only the segments whose draw commands changed; the
+others render every frame again. Rival numbers are from 2026-11-18 with the pins above
+(HyperFrames ships several releases a day); KinetixHTML's were re-run on this commit.
+Method, versions and caveats: [BENCHMARKS.md](BENCHMARKS.md).
+
+**The edit at the top, end to end** (50 s, 1080p60, 30 cuts, 9 source clips; every step an
+MCP tool call against one warm `kinetix mcp --http` server):
+
+| Step | Time |
+|---|---|
+| ingest 9 clips (proxies, shots, beats, contact sheets), cold | 13.1 s |
+| draft, three takes to choose from | 21.7 s |
+| rotoscope 60 frames (SAM 2.1 + MatAnyone2, model load included) | 21.2 s |
+| depth, 62 frames / optical flow, all 9 clips | 4.8 s / 41 s |
+| patch: 30-cut re-cut, sound, title, flows (10 ops) | 6 ms |
+| first review (full export + lint + sheet) | 31.6 s (16.8 s once warm) |
+| full render, all 3000 frames | 13.4 s (240 fps) |
+| change one value, re-export | 1.2 s (1 of 50 segments) |
 
 ## What it does
 
-- **Drafts that sound like an editor cut them**: cuts on beats, every drop a cut that hits,
-  speed ramps, whips only where the footage moves, flow-based slow motion, a voice moment
-  with the music ducked under the words, procedural sound effects, a title kept off faces.
-- **Vertical from horizontal**: 9:16 drafts follow faces (else the subject) per shot;
-  drag the crop window by hand in the Studio (C).
-- **Steal a look**: `style=<clip>` takes a reference's pacing, palette, contrast and saturation.
-- **Type behind the subject, rack focus through fog**: rotoscope (SAM 2.1 + MatAnyone2)
-  and depth (Video Depth Anything) as cached passes; click the subject in the Studio (O).
+- **Drafts that cut like an editor**: on beats and drops, speed ramps that hang on the hit,
+  whips only where the footage moves (in its own flow direction), flow-warped slow motion,
+  a spoken line with the music ducked under it, procedural sound effects, a title off faces.
+- **Type behind the subject, rack focus through fog**: rotoscope (SAM 2.1 + MatAnyone2) and
+  depth (Video Depth Anything) as cached passes; click the subject in the Studio (O).
+- **Any look you can write**: a shot's effect stack is GLSL passes, and an edit can add its own
+  (the red-ink impact frame above is 12 lines in the edit's `FX` table).
 - **Web motion, frame-exact**: the runtime owns time, so GSAP timelines, CSS `@keyframes`,
-  `element.animate()`, rAF loops and `Math.random` all follow the frame.
-- **A review loop**: `review` exports only what changed, runs a taste linter (rhythm, dead
-  drops, flashes, contrast, type over faces) and returns one sheet of the frames that matter.
-- **Free stock, zero keys**: `kinetix fetch` searches Wikimedia Commons (video, photos,
-  sound), the Internet Archive (public-domain films) and Openverse; CC0 / public domain
-  only, every file credited in `CREDITS.txt`. Pexels, Pixabay and Freesound keys are optional
-  upgrades (`resources.md`).
-- **Fast**: ~180 fps 1080p export, a one-line change re-exported in under a second, a
-  20-minute edit in ~4 minutes, a 20-minute clip ingested in ~70 s.
+  `element.animate()`, rAF loops and `Math.random` all follow the frame being rendered.
+- **A review loop**: `review` exports only what changed, lints the MP4 the viewer gets (rhythm,
+  dead drops, frozen picture, flashes, type contrast, type over faces) and returns one sheet of
+  the frames that matter.
+- **Vertical from horizontal**: 9:16 drafts follow faces (else the subject) per shot.
+- **Free stock, zero keys**: `kinetix fetch` searches Wikimedia Commons, the Internet Archive
+  and Openverse; CC0 / public domain only, every file credited in `CREDITS.txt`.
 
-## The Studio (for people)
+## How it works
 
-The edit's own player over a Canvas timeline. Space play, J/K/L shuttle, S split, X delete,
-drag a cut edge to roll, E speed curves and effects, A apply to many cuts at once, R review
-(findings show as markers, F jumps to them), N leaves a note for the agent, Ctrl+Z undo.
-Every change is a logged JSON Patch on `timeline.json`: the same ops an agent sends, so a
-person and an agent can edit the same cut at the same time.
+```
+clips/ ─► ingest once, cached by content: proxies, shots, motion, beats, drops, words
+          AI passes on chosen ranges only: rotoscope · depth · optical flow
+                         │
+edit.html  (your code: HTML/CSS/JS/GLSL; timeline.json is the data agents patch)
+   └─ kinetix.js owns time ─► record draw commands ─► decode + DOM snapshot ─► one WebGL2 canvas
+                         │  same frame => same pixels
+export: hash each frame's commands ─► re-render dirty 1 s segments only
+        ─► in-page hardware H.264 (WebCodecs) ─► byte concat ─► ffmpeg -c copy + audio mix
+```
+
+Every capability (`ingest`, `draft`, `rotoscope`, `depth`, `flow`, `render_frames`, `review`,
+`patch`, `export`, `fetch` and nine more) is one typed Python function in `kinetix.api`,
+registered once; the registry generates the CLI command and the MCP tool. The Studio edits the
+same `timeline.json` through the same JSON Patch ops an agent sends, so a person and an agent
+can work on one cut at the same time. More: [ARCHITECTURE.md](ARCHITECTURE.md),
+[DECISIONS.md](DECISIONS.md) (every decision with the measurement behind it).
 
 ## Agents (MCP)
 
 ```bash
-claude mcp add kinetix -- uv run kinetix mcp       # stdio; or: uv run kinetix mcp --http --port 8765
+claude mcp add kinetix -- uv run kinetix mcp      # stdio; or: uv run kinetix mcp --http --port 8765
 ```
 
-19 tools, each one typed Python function that is also a CLI command (`--json`). The loop an
-agent runs: `draft` -> `review` (read the sheet) -> `patch` -> `review` -> `export`.
-`SKILL.md` is the editing skill: the SDK and the craft rules.
+19 tools, ~15K characters of tool definitions. The loop: `draft` -> `review` (read the sheet)
+-> `patch` -> `review` -> `export`. [SKILL.md](SKILL.md) is the editing skill: the SDK and the
+craft rules the linter enforces.
 
 ## CLI
 
 ```bash
 uv run kinetix draft clips/ --aspect 9:16          # first cut, written to clips-draft/
-uv run kinetix draft clips/ --takes 3              # three paces + compare.png to choose from
-uv run kinetix review clips-draft                  # export changed segments, lint, one sheet
+uv run kinetix draft clips/ --takes 3              # three paces + one comparison sheet
+uv run kinetix review clips-draft                  # export what changed, lint, one sheet
 uv run kinetix studio clips-draft                  # the Studio on one edit
 uv run kinetix export clips-draft                  # out.mp4
-uv run kinetix fetch clips/ --query "ocean waves"  # free stock (then --id <hit> to download)
-uv run kinetix new-edit my-edit                    # an empty edit.html to write by hand
+uv run kinetix fetch clips/ --query "ocean waves"  # free stock (then --id <hit>)
 uv run kinetix --help                              # everything else
 ```
 
 ## Examples
 
-`examples/` holds hand-written edits: `manga` (inked screentone panels, impact frames,
-speed lines, onomatopoeia behind the subject), `opener` and `wolf` (titles behind a
-rotoscoped subject, rack focus), `velocity` (speed ramps and transitions on the beat),
-`montage`, `captions` (word-timed kinetic captions). They are written over a clip at
-`../wolf.mp4` next to this folder (any clip works; the mattes come from
-`kinetix rotoscope`, see each file's header), so they need footage of your own. The Studio
-Home's starter pack is the zero-footage way in.
+`examples/` holds hand-written edits: `manga` (screentone panels, impact frames, speed lines,
+type behind the subject), `opener` and `wolf` (titles behind a rotoscoped subject, rack
+focus), `velocity` (speed ramps on the beat), `montage`, `captions` (word-timed kinetic
+captions). They are written over a clip at `../wolf.mp4` next to this folder, which is not
+included: use any clip of your own, or start from the Studio Home's starter pack.
+
+<p align="center">
+  <img src="docs/media/manga.webp" width="436" alt="examples/manga: ink and screentone impact frame">
+  <img src="docs/media/wolf.webp" width="436" alt="examples/wolf: title behind the rotoscoped wolf, rack focus">
+</p>
 
 ## Optional AI tiers
 
@@ -114,10 +149,19 @@ uv sync --extra all                     # + torch (CUDA / MPS / CPU): rotoscopin
 uv run kinetix models --download        # model weights (sha256-verified)
 ```
 
-The roto and depth models are research releases under **non-commercial licenses**
-(`DECISIONS.md`, ADR-006). Everything else (the editor, the drafts, the libraries in `/lib`,
-the 13 type families) is free for commercial use. No usable GPU?
-`KINETIX_BROWSER_ARGS=--disable-gpu` renders on the CPU (same picture, slower).
+KinetixHTML is MIT ([LICENSE](LICENSE)). The roto models it downloads keep their upstream
+licences: **MatAnyone2 is non-commercial** (ADR-006), SAM 2.1 and Video Depth Anything Small
+are Apache-2.0. No usable GPU? `KINETIX_BROWSER_ARGS=--disable-gpu` renders on the CPU
+(same picture, much slower).
+
+## Honest caveats
+
+- Developed and measured on one Windows 11 machine (RTX 3060 12 GB). macOS and Linux paths
+  exist (VideoToolbox, VAAPI/QSV probes, MPS/CPU torch) but are not tested here.
+- Export needs system Chrome or Edge: bundled Chromium has no H.264 encoder.
+- The taste linter skips its beat rules when the mix has no steady pulse (speech, free-time
+  music); a 100 then means "no frozen picture, flashes or unreadable type", not "on the beat".
+- The examples need footage of your own at `../wolf.mp4`.
 
 ## Develop
 
@@ -125,5 +169,5 @@ the 13 type families) is free for commercial use. No usable GPU?
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 3
 ```
 
-~300 tests with real browser and GPU checks, ~1.5 minutes. Read `AGENTS.md` (how we work),
-`ARCHITECTURE.md`, `DECISIONS.md` (every decision with its measurement) and `PLAN.md`.
+295 tests with real browser and GPU checks, ~1.8 minutes on 3 workers. Start with
+[AGENTS.md](AGENTS.md) (how we work).

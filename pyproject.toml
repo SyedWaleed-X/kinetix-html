@@ -3,6 +3,8 @@ name = "kinetix-html"
 version = "1.0.0"
 description = "Local-first single-HTML motion-graphics video editor, AI roto studio and zero-PNG GPU exporter."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # Core tier: CLI + analyzer basics + exporter. No torch, installs in seconds.

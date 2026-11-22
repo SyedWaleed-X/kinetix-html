@@ -1,0 +1,41 @@
+MIT License
+
+Copyright (c) 2026 SyedWaleed-X
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+Third-party components that are NOT covered by the MIT License above
+
+The MIT License covers the KinetixHTML source in this repository. The optional
+AI tier (`uv sync --extra roto`, `kinetix setup-vendor`, `kinetix models`)
+downloads research code and model weights into the gitignored `vendor/` and
+`models/` folders. They are not part of this repository and keep their own
+upstream licences (see vendor.toml and DECISIONS.md, ADR-006), including:
+
+  - MatAnyone2 code and weights: NTU S-Lab License 1.0 (NON-COMMERCIAL)
+  - SAM2Matting: CC BY-NC-SA 4.0 (NON-COMMERCIAL)
+  - SAM 3: SAM License
+  - SAM 2.1 and Video Depth Anything (Small checkpoint): Apache-2.0
+
+Rotoscoping with MatAnyone2 is therefore for non-commercial use unless you
+obtain a licence from its authors or swap the model. The pinned web libraries
+(GSAP, three.js, Lottie, anime.js) and type families that `kinetix setup-vendor`
+fetches keep their own licences (MIT, GSAP Standard "No Charge" License, SIL
+Open Font License), all of which allow commercial use.

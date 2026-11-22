@@ -77,7 +77,7 @@ all can always be better, faster.
 ## Performance budgets (regression guards — measured; beat them, never silently lose them)
 | What | Budget | Now |
 |---|---|---|
-| One-change re-export, warm (MCP / watch) | < 1 s | 0.83 s |
+| One-change re-export, warm (MCP / watch) | < 1 s | 0.92-1.36 s (wolf, 1-2 segments, 2026-11-22: OVER at times; was 0.83 s) |
 | Plan (hash) cost per frame | < 5 µs | 3.4 µs |
 | Encode floor (fill-only 1080p, Chrome HW encoder) | ceiling, not a target | 270-310 fps |
 | Render, simple 1080p edit, one tab | >= 150 fps | 177-245 fps |
@@ -90,14 +90,14 @@ all can always be better, faster.
 | Rotoscope / depth / flow pass at 720p | >= 8 / >= 20 / >= 15 fps | 10 / 22 / 19 fps |
 | Studio click -> SAM2 mask on screen (model loaded, `bench/click_roto_spike.py`) | < 150 ms | 30-82 ms |
 | Synthesise one sound effect (`bench/sfx_spike.py`) | < 100 ms | 1.4-33 ms |
-| Any capability response, any footage length | < 4K chars | ingest 1.5K |
+| Any capability response, any footage length | < 4K chars | ingest 1.5K (one clip); OVER: 5.35K for a 9-clip folder (2026-11-22) |
 | Draft, warm (10 s montage / 60 s six clips; 9:16 reframed 60 s) | < 1 s | 0.15 / 0.33 s; 0.41 s |
 | Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
 | Agent session, 60 s edit: draft -> review -> 3 patches -> export, tool time (A9) | < 90 s | 64.9 s |
 | First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
 | Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.97K (descriptions + input schemas + instructions, 2026-11-22; 15.02K before takes by the same count) |
 | Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s, Commons 0.8-1.5 s, Archive 1.2-5 s) |
-| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 82.9-95.7 s (294 tests, 2026-11-22; was 71-91 s at 286; serial 145-151 s; ADR-079) |
+| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 107 s wall incl. uv (295 tests, 2026-11-22); 82.9-95.7 s (294 tests; was 71-91 s at 286; serial 145-151 s; ADR-079) |
 | Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## One capability, three doors (humans and agents are both first-class)

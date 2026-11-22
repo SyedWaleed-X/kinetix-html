@@ -624,3 +624,47 @@ def test_takes_are_three_full_drafts_and_one_sheet_to_choose_from(
     with pytest.raises(KinetixError, match="takes=4") as error:
         api.draft(str(folder), takes=4)
     assert error.value.fix == "takes is 1..3"
+
+
+@pytest.mark.slow
+def test_a_real_time_shot_later_in_the_edit_plays_its_own_source_frames(
+    clip: Path, tmp_path: Path
+) -> None:
+    # Real-time shots (speed exactly 1) drew with `start`, which the runtime counts from the
+    # scene's first frame; the draft's picture scene spans the whole edit, so every real-time
+    # shot after the first showed the clip's LAST frame (a black frame on a clip that fades
+    # out: found on Demon Slayer footage). Two identical real-time shots at 0 s and 2 s must
+    # show the same picture 6 frames in (source frame 3, shot one of the clip); the old code
+    # showed source frame 63 (another test pattern) in the second.
+    folder = tmp_path / "rt" / "clips"
+    folder.mkdir(parents=True)
+    shutil.copyfile(clip, folder / "a.mp4")
+    made = api.draft(str(folder))
+    edit = str(Path(made.path).parent)
+    shot = {
+        "clip": "a.mp4",
+        "src": 0.0,
+        "section": "build",
+        "drop": False,
+        "speed": [[0, 1.0, "linear"]],
+        "whip": None,
+        "match": None,
+    }
+    ops = [
+        {"op": "replace", "path": "/frames", "value": 240},
+        {"op": "replace", "path": "/cuts", "value": [{**shot, "at": 0.0}, {**shot, "at": 2.0}]},
+        {"op": "replace", "path": "/drops", "value": []},
+        {"op": "replace", "path": "/big", "value": 0},
+        {"op": "replace", "path": "/title", "value": ""},
+        {"op": "replace", "path": "/voice", "value": None},
+        {"op": "replace", "path": "/sfx", "value": []},
+        {"op": "replace", "path": "/look/grain", "value": 0},
+    ]
+    api.patch(edit, json.dumps(ops))
+
+    def frame(f: int) -> np.ndarray:
+        png, _ = export_pass.render_frame(Path(made.path), f)
+        return np.asarray(cv2.imread(str(png)), dtype=np.int16)
+
+    first, second = frame(6), frame(126)
+    assert np.abs(first - second).mean() < 1.0, np.abs(first - second).mean()
