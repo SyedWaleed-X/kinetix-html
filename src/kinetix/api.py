@@ -8,6 +8,7 @@ as tool descriptions. Write them for someone who has never seen the code.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import os
@@ -628,9 +629,17 @@ class Draft:
     export: str  # the command that renders it
     seconds: float
     notes: list[str]
+    takes: list[str]  # takes > 1: "A tight: <folder> 41 cuts, median 0.75 s", one per take
+    compare: str  # takes > 1: one PNG, per take its cut rhythm + frames at the same moments
 
 
-DRAFT_LISTED = 60  # cut_list lines (~45 chars each): a 5-minute draft has ~300 cuts
+DRAFT_LISTED = 60
+# Rough cuts to choose from (D1): the same footage and music at three paces, so a person
+# picks a rhythm instead of describing one. The multiplier scales every shot's length in
+# beats (director.cut_times), on top of a style reference's own pace.
+TAKES = (("A", "tight", 0.5), ("B", "on the beat", 1.0), ("C", "long takes", 2.0))
+COMPARE_MOMENTS = 6  # frames per take on the sheet: the same edit seconds in every take
+RHYTHM_STRIP_PX = 46  # cut_list lines (~45 chars each): a 5-minute draft has ~300 cuts
 GENERIC_FOLDER_NAMES = frozenset({"clips", "footage", "media", "video", "videos", "src", "input"})
 
 
@@ -975,17 +984,99 @@ def draft(
     seconds: float = 0.0,
     aspect: str = "16:9",
     style: str = "",
+    takes: int = 1,
 ) -> Draft:
     """First edit from a folder of clips in one call: ingests (cached), cuts to the
-    music's beats and drops, ramps, whips, flow slow motion, a voice moment if someone talks
-    (GPU whisper), the footage's own palette, a title off faces. Writes timeline.json (the
-    data you `patch`) and edit.html (plain SDK code) to `out` (default <folder>-draft).
-    Cost: the ingest, then ~4-8 s cold, ~0.3 s cached. `cut_list` "#i" is /cuts/i. Next:
-    `review`. seconds: cap the length (0 = all the music); title: default the folder name.
-    aspect "9:16": a vertical edit; wider footage is reframed on the subject it follows
-    (faces, else motion), one still crop or eased pan per shot in /cuts/i/crop.
-    style: a reference video whose pacing, palette, contrast and saturation the draft takes.
+    music's beats and drops, ramps, whips, flow slow motion, a voice moment if someone talks,
+    the footage's palette, a title off faces. Writes timeline.json (the data you `patch`) and
+    edit.html to `out` (default <folder>-draft). ~4-8 s cold, ~0.3 s cached. cut_list "#i"
+    is /cuts/i. Next: `review`. seconds: cap the length (0 = all the music). aspect "9:16":
+    wider footage reframed per shot on faces, else motion (/cuts/i/crop). style: a video
+    whose pacing, palette, contrast, saturation to take. takes 3: A tight / B on the beat /
+    C long takes in <out>/A.., + `compare` sheet.
     """
+    if not 1 <= takes <= len(TAKES):
+        raise KinetixError(f"takes={takes}", fix=f"takes is 1..{len(TAKES)}")
+    if takes == 1:
+        return _draft_one(folder, out, title, seconds, aspect, style, 1.0, ahead=True)
+    started = time.perf_counter()
+    root = Path(folder).resolve()
+    base = Path(out) if out else root.parent / f"{root.name}-takes"
+    made = []
+    for letter, _, scale in TAKES[:takes]:
+        # No render ahead: three exports queued on the session would hold up the sheet's
+        # frames behind ~60 s of rendering nobody asked for yet.
+        made.append(_draft_one(folder, str(base / letter), title, seconds, aspect, style, scale))
+    compare = _compare_takes([Path(m.path) for m in made], base / "compare.png")
+    lines = []
+    for (letter, name, _), one in zip(TAKES, made, strict=False):
+        shots = _shot_lengths(Path(one.path).parent)
+        lines.append(f"{letter} {name}: {Path(one.path).parent.as_posix()} {one.cuts} cuts, "
+                     f"median {float(np.median(shots)):.2f} s")  # fmt: skip
+    first = made[min(1, len(made) - 1)]  # B, on the beat, when there is one: the default cut
+    return replace(
+        first,
+        takes=lines,
+        compare=str(compare),
+        seconds=round(time.perf_counter() - started, 3),
+        notes=[*first.notes, f"pick a take: open {compare.name}; each is a normal draft"],
+    )
+
+
+def _shot_lengths(edit_dir: Path) -> list[float]:
+    doc = json.loads((edit_dir / DATA_FILE).read_text(encoding="utf-8"))
+    starts = [*sorted(float(c["at"]) for c in doc["cuts"]), doc["frames"] / director.EDIT_FPS]
+    return [b - a for a, b in itertools.pairwise(starts)]
+
+
+def _compare_takes(pages: list[Path], target: Path) -> Path:
+    """One sheet for choosing: per take, a strip of its cuts over the whole edit (the rhythm
+    at a glance) above its frames at the same edit seconds (what each take shows there)."""
+    docs = [json.loads((p.parent / DATA_FILE).read_text(encoding="utf-8")) for p in pages]
+    frames = min(int(d["frames"]) for d in docs)
+    moments = [round(frames * (k + 0.5) / COMPARE_MOMENTS) for k in range(COMPARE_MOMENTS)]
+    spec = ",".join(str(f) for f in moments)
+    rows = []
+    for (letter, name, _), page, doc in zip(TAKES, pages, docs, strict=False):
+        grid = cv2.imread(render_frames(str(page), spec, COMPARE_MOMENTS).path)
+        if grid is None:
+            raise KinetixError(f"no frames rendered for {page}", fix=f'kinetix review "{page}"')
+        width = grid.shape[1]
+        strip = np.full((RHYTHM_STRIP_PX, width, 3), 24, np.uint8)
+        total = doc["frames"] / director.EDIT_FPS
+        for cut in doc["cuts"]:
+            x = round(float(cut["at"]) / total * (width - 1))
+            color = (60, 180, 255) if cut.get("drop") else (200, 200, 200)
+            cv2.line(strip, (x, 26), (x, RHYTHM_STRIP_PX - 4), color, 2 if cut.get("drop") else 1)
+        for f in moments:  # where the frames below come from
+            x = round(f / doc["frames"] * (width - 1))
+            cv2.line(strip, (x, RHYTHM_STRIP_PX - 6), (x, RHYTHM_STRIP_PX - 1), (90, 120, 230), 3)
+        label = f"{letter}  {name}  {len(doc['cuts'])} cuts, median shot " + (
+            f"{float(np.median(_shot_lengths(page.parent))):.2f} s"
+        )
+        cv2.putText(strip, label, (10, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (235, 235, 235), 1,
+                    cv2.LINE_AA)  # fmt: skip
+        rows.append(np.vstack([strip, grid]))
+    width = max(r.shape[1] for r in rows)
+    sheet_img = np.vstack([cv2.copyMakeBorder(r, 0, 8, 0, width - r.shape[1],
+                                              cv2.BORDER_CONSTANT, value=(17, 17, 17))
+                           for r in rows])  # fmt: skip
+    target.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(target), sheet_img)
+    return target.resolve()
+
+
+def _draft_one(
+    folder: str,
+    out: str,
+    title: str,
+    seconds: float,
+    aspect: str,
+    style: str,
+    pace_scale: float,
+    *,
+    ahead: bool = False,
+) -> Draft:
     started = time.perf_counter()
     if aspect not in ASPECTS:
         raise KinetixError(f"aspect {aspect!r}", fix="aspect is one of: " + ", ".join(ASPECTS))
@@ -1020,7 +1111,8 @@ def draft(
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="kinetix-draft") as pool:
         toning = pool.submit(palette, [root / c.name for c in videos])
         voice, voice_phrases, voice_note = _voice(root, videos, music.name)
-        made = director.plan(footage, music, seconds, voice, styled.pace if styled else 1.0)
+        pace = (styled.pace if styled else 1.0) * pace_scale
+        made = director.plan(footage, music, seconds, voice, pace)
         flowing = pool.submit(_draft_flows, root, edit_dir, made, footage)
         band = director.title_band(_faces_under_title(root, made, footage))
         crops = _draft_crops(root, made, size) if size[1] > size[0] else {}
@@ -1056,7 +1148,7 @@ def draft(
     page.write_bytes(director.DRAFT_HTML.read_text(encoding="utf-8").encode("utf-8"))
     # The agent's next call is `review`, whose first export is the longest wait of a session
     # (ADR-056): in the MCP server it starts now, while the agent reads this reply.
-    if session.ACTIVE is not None:
+    if ahead and session.ACTIVE is not None:
         session.ACTIVE.ahead_of_time(export_pass.render, page, edit_dir / "out.mp4")
     listed = [
         f"#{i} {c.at_s:.2f}s {c.section} {c.clip} @{c.src_s:.2f}s ({c.length_s:.2f}s)"
@@ -1077,6 +1169,8 @@ def draft(
         export=f'uv run kinetix export "{edit_dir.resolve().as_posix()}"',
         seconds=round(time.perf_counter() - started, 3),
         notes=notes,
+        takes=[],
+        compare="",
     )
 
 
@@ -1803,11 +1897,11 @@ def fetch(
     seconds: float = 0.0,
 ) -> Fetched:
     """Stock footage, photos and sound effects. query -> up to 12 hits (kind video|image|audio,
-    seconds = at most this long); then id=<a hit's id> downloads it into edit's folder (an edit
-    or a clips folder before `draft`) as assets/<provider>/..., credited in CREDITS.txt. Free
-    for commercial use only (Pexels/Pixabay licences, CC0). Keys: KINETIX_PEXELS_KEY,
-    KINETIX_PIXABAY_KEY, KINETIX_FREESOUND_TOKEN; audio and images work without (Openverse).
-    Searches cached 24 h; prefer sfx:<kind> names for whooshes and hits (offline, instant).
+    seconds = at most this long); then id=<a hit's id> downloads it into edit's folder (or a
+    clips folder before `draft`) as assets/<provider>/..., credited in CREDITS.txt. CC0, PD,
+    Pexels/Pixabay licences only. No key needed (Wikimedia Commons, Openverse,
+    provider=archive); KINETIX_PEXELS_KEY etc. add Pexels... Cached 24 h; prefer sfx:<kind>
+    for whooshes and hits (offline).
     """
     started = time.perf_counter()
     root = Path(edit)

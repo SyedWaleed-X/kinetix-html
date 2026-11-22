@@ -223,15 +223,37 @@ def preview(
 
 @app.command()
 def studio(
-    edit: Annotated[Path, typer.Argument(help="Edit folder (with timeline.json) or edit.html.")],
+    edit: Annotated[
+        Path | None,
+        typer.Argument(help="Edit folder or edit.html. None: the Home (edits, new draft)."),
+    ] = None,
+    root: Annotated[
+        Path, typer.Option(help="Home only: the folder whose edits are listed.")
+    ] = Path(),
+    browser: Annotated[bool, typer.Option(help="Open the page in your browser.")] = True,
 ) -> None:
     """Open the Studio: the edit's player over a timeline you edit with the keyboard; every
-    change is a logged patch to timeline.json, shared with agents (Ctrl+C to stop)."""
+    change is a logged patch to timeline.json, shared with agents (Ctrl+C to stop). With no
+    edit: the Home, which lists edits, drafts a clips folder, opens and exports (no terminal)."""
     import time
+    import webbrowser
 
-    from kinetix import api, project, session, timeline
+    from kinetix import api, home, project, session, timeline
     from kinetix import studio as studio_page
 
+    if edit is None:
+        with session.activated(), home.hosted(root) as server:
+            url = server.url("/")
+            console.print(f"Kinetix Studio Home: {url}", highlight=False)
+            console.print("keep this window open while you edit; Ctrl+C stops", style="dim")
+            if browser:
+                webbrowser.open(url)
+            try:
+                while True:
+                    time.sleep(3600)
+            except KeyboardInterrupt:
+                console.print("stopped", style="dim")
+        return
     try:
         source = project.locate(edit)
         timeline.read(source.parent / api.DATA_FILE)  # no timeline.json: fail now, with a fix
@@ -241,6 +263,8 @@ def studio(
     # One warm browser for the reviews R runs (each would otherwise start Chrome cold).
     with session.activated(), studio_page.hosted(source) as server:
         console.print(f"studio: {server.url('__kinetix/studio')}", highlight=False)
+        if browser:
+            webbrowser.open(server.url("__kinetix/studio"))
         console.print(
             "space play, arrows step, J/K/L shuttle, S split, X delete, M marker, B snap, "
             "E curve + effects, R review, F next finding, Ctrl+Z/Ctrl+Y undo/redo, Ctrl+C stop",

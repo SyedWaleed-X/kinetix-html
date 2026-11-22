@@ -584,3 +584,43 @@ def test_the_music_ducks_under_the_words_and_holds_through_short_pauses() -> Non
     # No words heard: the whole shot, as drafts did before.
     assert director.duck_curve((at, 14.0), 0.0, []) == [[588.0, 1.0], [600.0, 0.25],
                                                         [840.0, 0.25], [870.0, 1.0]]  # fmt: skip
+
+
+def test_a_slower_pace_cuts_fewer_longer_shots_on_the_same_beats() -> None:
+    music = director.Music("m.m4a", 60.0, tuple(i * 0.5 for i in range(120)), (16.0, 40.0))
+    takes = {s: director.cut_times(music, 60.0, s) for _, _, s in api.TAKES}
+    counts = [len(takes[s]) for _, _, s in api.TAKES]
+    assert counts[0] > counts[1] > counts[2], counts
+    for starts in takes.values():
+        # Every cut on the beat grid (0.5 s), and both drops are cuts at every pace.
+        assert all(abs(t * 2 - round(t * 2)) < 1e-9 for t, _ in starts)
+        assert {16.0, 40.0} <= {t for t, _ in starts}
+    medians = [float(np.median(np.diff([t for t, _ in takes[s]]))) for _, _, s in api.TAKES]
+    assert medians[0] < medians[1] < medians[2], medians
+
+
+@pytest.mark.slow
+def test_takes_are_three_full_drafts_and_one_sheet_to_choose_from(
+    clip: Path, tmp_path: Path
+) -> None:
+    folder = tmp_path / "clips"
+    folder.mkdir()
+    shutil.copyfile(clip, folder / "a.mp4")
+    made = api.draft(str(folder), takes=3)
+    base = tmp_path / "clips-takes"
+    assert Path(made.path) == (base / "B" / "edit.html").resolve()  # on the beat: the default
+    assert [line.split(":")[0] for line in made.takes] == [
+        "A tight",
+        "B on the beat",
+        "C long takes",
+    ]
+    cuts = [len(json.loads((base / t / "timeline.json").read_text())["cuts"]) for t in "ABC"]
+    assert cuts[0] >= cuts[1] >= cuts[2] and cuts[0] > cuts[2], cuts
+    sheet = cv2.imread(made.compare)
+    assert sheet is not None and Path(made.compare) == (base / "compare.png").resolve()
+    # Three rows of one strip + one row of frames each (tiles 16:9 at the grid's width).
+    tile_h = sheet.shape[1] / api.COMPARE_MOMENTS * 9 / 16
+    assert sheet.shape[0] == pytest.approx(3 * (api.RHYTHM_STRIP_PX + tile_h + 8), abs=12)
+    with pytest.raises(KinetixError, match="takes=4") as error:
+        api.draft(str(folder), takes=4)
+    assert error.value.fix == "takes is 1..3"

@@ -183,12 +183,22 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
       [x] 10 ms fades wherever the mix cuts into a waveform (ADR-067); [x] "steal this look":
       `draft(style=<clip>)` takes a reference's pacing, palette, contrast and saturation
       (ADR-070; grain does not survive an export, type not measured); [x] vertical footage in a
-      wide edit: whole over a blurred fill, cut not whipped (ADR-077); [ ] multi-take A/B/C
-      rough cuts (needs real retakes to test against).
+      wide edit: whole over a blurred fill, cut not whipped (ADR-077); [x] A/B/C takes:
+      `draft(takes=3)`, three paces + one compare sheet (ADR-081; real actor retakes still
+      need footage).
 - [x] **D2 Flagship** (ADR-073): an agent drove a 60 s 9:16 styled edit through MCP only:
       roto behind type, depth rack focus through fog (new /cuts/i/depth), sfx, ramps,
       captions; lint 100; 14 calls, 110.5 s tool time (BENCHMARKS.md). Faceless close-ups
       measured and left as they are (ADR-072).
+
+## v1.0 — anyone can click and use it (2026-11-22)
+- [x] Studio Home (ADR-080): `kinetix studio` with no edit / `KinetixStudio.bat|.command`:
+      edits + examples, folder picker, draft (16:9/9:16, style, length, takes), open, export,
+      a free starter pack; loopback POSTs refuse foreign origins.
+- [x] Zero-key stock (ADR-082): Wikimedia Commons (video/images/audio), Internet Archive.
+- [x] Manga example (ADR-083): ink + screentone panels, impact frames, speed lines, type
+      behind the subject.
+- [x] README for GitHub: two-command start, measured benchmarks.
 
 ## Done (details in DECISIONS.md)
 M0 doctor, tiers, pins (ADR-001/009/010/013) · M1 analysis + all-intra proxy (016/019) ·
@@ -199,7 +209,7 @@ runtime owns time (027) · type library (028) · speed of light (029) · directo
 · faces (040) · preview == export + colour (041).
 
 ## Creative backlog (pull in when it is the best next visual win)
-Manga pack (halftone, speed lines, panel wipes, impact flash) · kinetic type occluded by
+Manga pack: done as examples/manga (ADR-083) · kinetic type occluded by
 the roto matte · audio-reactive visuals from energy/onsets · light leaks, film burn, gate
 weave, anamorphic streaks · three.js 3D type in the footage via depth · Lottie example.
 

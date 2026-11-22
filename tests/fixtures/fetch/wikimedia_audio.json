@@ -1,0 +1,603 @@
+{
+ "search": {
+  "pages": [
+   {
+    "id": 186987247,
+    "key": "File:Johann_Strauss_II_-_Thunder_and_Lightning_Polka_Op.324.ogg",
+    "title": "File:Johann Strauss II - Thunder and Lightning Polka Op.324.ogg",
+    "excerpt": "Unported license. Attribution: Paul Tien-Chi LIN: Johann Strauss II - <span class=\"searchmatch\">Thunder</span> and Lightning Polka, Op.324 | Free Music Sheet | 4K You are free: to share",
+    "matched_title": null,
+    "anchor": null,
+    "description": null,
+    "thumbnail": {
+     "mimetype": "application/ogg",
+     "width": 60,
+     "height": 60,
+     "duration": null,
+     "url": "//commons.wikimedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png"
+    }
+   },
+   {
+    "id": 94859905,
+    "key": "File:Thunder_1st.mid",
+    "title": "File:Thunder 1st.mid",
+    "excerpt": "MIDI of The <span class=\"searchmatch\">Thunderer&#039;s</span> 1st Strain by John Philip Sousa (6 November 1854 \u2013 6 March 1932) https://creativecommons.org/publicdomain/mark/1.0/PDMCreative",
+    "matched_title": null,
+    "anchor": null,
+    "description": null,
+    "thumbnail": {
+     "mimetype": "audio/midi",
+     "width": 60,
+     "height": 60,
+     "duration": null,
+     "url": "//commons.wikimedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png"
+    }
+   },
+   {
+    "id": 94859633,
+    "key": "File:The_Thunderer_by_John_Philip_Sousa.mid",
+    "title": "File:The Thunderer by John Philip Sousa.mid",
+    "excerpt": "The <span class=\"searchmatch\">Thunderer</span> by John Philip Sousa (6 November 1854 \u2013 6 March 1932) https://creativecommons.org/publicdomain/mark/1.0/PDMCreative Commons Public Domain",
+    "matched_title": null,
+    "anchor": null,
+    "description": null,
+    "thumbnail": {
+     "mimetype": "audio/midi",
+     "width": 60,
+     "height": 60,
+     "duration": null,
+     "url": "//commons.wikimedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png"
+    }
+   },
+   {
+    "id": 106957342,
+    "key": "File:So_Agreed_the_Thunderer_-_Heritage_Winds_-_United_States_Air_Force_Heritage_of_America_Band.mp3",
+    "title": "File:So Agreed the Thunderer - Heritage Winds - United States Air Force Heritage of America Band.mp3",
+    "excerpt": "be incorrect. Composition Performance Recording English &quot;So Agreed the <span class=\"searchmatch\">Thunderer</span>&quot; performed by the Heritage Winds of the United States Air Force Heritage",
+    "matched_title": null,
+    "anchor": null,
+    "description": null,
+    "thumbnail": {
+     "mimetype": "audio/mpeg",
+     "width": 60,
+     "height": 60,
+     "duration": null,
+     "url": "//commons.wikimedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png"
+    }
+   },
+   {
+    "id": 186662026,
+    "key": "File:John_Philip_Sousa_-_The_Thunderer_(1889).ogg",
+    "title": "File:John Philip Sousa - The Thunderer (1889).ogg",
+    "excerpt": "BY-SA 3.0 Creative Commons Attribution-Share Alike 3.0 truetrue English John Philip Sousa - The <span class=\"searchmatch\">Thunderer</span> (1889) determination method or standard: SHA-1",
+    "matched_title": null,
+    "anchor": null,
+    "description": null,
+    "thumbnail": {
+     "mimetype": "application/ogg",
+     "width": 60,
+     "height": 60,
+     "duration": null,
+     "url": "//commons.wikimedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png"
+    }
+   }
+  ]
+ },
+ "info": {
+  "batchcomplete": true,
+  "query": {
+   "pages": [
+    {
+     "ns": 6,
+     "title": "File:John Philip Sousa - The Thunderer (1889).ogg",
+     "missing": true,
+     "known": true,
+     "imagerepository": "shared",
+     "videoinfo": [
+      {
+       "size": 3495709,
+       "width": 0,
+       "height": 0,
+       "duration": 167.992,
+       "thumburl": "https://en.wikipedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png",
+       "thumbwidth": 1920,
+       "thumbheight": 1920,
+       "thumbattribs": [],
+       "url": "https://upload.wikimedia.org/wikipedia/commons/8/8d/John_Philip_Sousa_-_The_Thunderer_%281889%29.ogg?utm_source=en.wikipedia.org&utm_campaign=imageinfo&utm_content=original",
+       "descriptionurl": "https://commons.wikimedia.org/wiki/File:John_Philip_Sousa_-_The_Thunderer_(1889).ogg",
+       "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/186662026",
+       "extmetadata": {
+        "DateTime": {
+         "value": "2026-03-21 22:30:44",
+         "source": "mediawiki-metadata",
+         "hidden": ""
+        },
+        "ObjectName": {
+         "value": "John Philip Sousa - The Thunderer (1889)",
+         "source": "mediawiki-metadata"
+        },
+        "CommonsMetadataExtension": {
+         "value": 1.2,
+         "source": "extension",
+         "hidden": ""
+        },
+        "Categories": {
+         "value": "John Philip Sousa|Piano music|Ragtime|Audio files of piano music|PD Old auto: no death date|Self-published work|PD US expired|Audio files of music of the United States|Audio files of ragtime music",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "Assessments": {
+         "value": "",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "ImageDescription": {
+         "value": "John Philip Sousa - The Thunderer (1889)",
+         "source": "commons-desc-page"
+        },
+        "DateTimeOriginal": {
+         "value": "2026-03-21",
+         "source": "commons-desc-page"
+        },
+        "Credit": {
+         "value": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+         "source": "commons-desc-page"
+        },
+        "Artist": {
+         "value": "<a href=\"//commons.wikimedia.org/wiki/User:Gnissah\" class=\"mw-redirect\" title=\"User:Gnissah\">Gnissah</a>",
+         "source": "commons-desc-page"
+        },
+        "LicenseShortName": {
+         "value": "Public domain",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "UsageTerms": {
+         "value": "Public domain",
+         "source": "commons-desc-page"
+        },
+        "AttributionRequired": {
+         "value": "false",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Copyrighted": {
+         "value": "False",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Restrictions": {
+         "value": "",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "License": {
+         "value": "pd",
+         "source": "commons-templates",
+         "hidden": ""
+        }
+       },
+       "mime": "application/ogg",
+       "mediatype": "AUDIO",
+       "derivatives": [
+        {
+         "src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/8d/John_Philip_Sousa_-_The_Thunderer_%281889%29.ogg/John_Philip_Sousa_-_The_Thunderer_%281889%29.ogg.mp3",
+         "type": "audio/mpeg",
+         "transcodekey": "mp3",
+         "width": 0,
+         "height": 0,
+         "bandwidth": 229912
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "ns": 6,
+     "title": "File:So Agreed the Thunderer - Heritage Winds - United States Air Force Heritage of America Band.mp3",
+     "missing": true,
+     "known": true,
+     "imagerepository": "shared",
+     "videoinfo": [
+      {
+       "size": 6973672,
+       "width": 0,
+       "height": 0,
+       "duration": 405.4859375,
+       "thumburl": "https://en.wikipedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png",
+       "thumbwidth": 1920,
+       "thumbheight": 1920,
+       "thumbattribs": [],
+       "url": "https://upload.wikimedia.org/wikipedia/commons/2/20/So_Agreed_the_Thunderer_-_Heritage_Winds_-_United_States_Air_Force_Heritage_of_America_Band.mp3?utm_source=en.wikipedia.org&utm_campaign=imageinfo&utm_content=original",
+       "descriptionurl": "https://commons.wikimedia.org/wiki/File:So_Agreed_the_Thunderer_-_Heritage_Winds_-_United_States_Air_Force_Heritage_of_America_Band.mp3",
+       "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/106957342",
+       "extmetadata": {
+        "DateTime": {
+         "value": "2021-06-24 22:08:37",
+         "source": "mediawiki-metadata",
+         "hidden": ""
+        },
+        "ObjectName": {
+         "value": "So Agreed the Thunderer - Heritage Winds - United States Air Force Heritage of America Band",
+         "source": "mediawiki-metadata"
+        },
+        "CommonsMetadataExtension": {
+         "value": 1.2,
+         "source": "extension",
+         "hidden": ""
+        },
+        "Categories": {
+         "value": "PD US Air Force|Audio files of music by the United States Air Force Heritage of America Band",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "Assessments": {
+         "value": "",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "ImageDescription": {
+         "value": "\"So Agreed the Thunderer\" performed by the Heritage Winds of the United States Air Force Heritage of America Band. Track 16 from <i>75 Years Of Inspiring Excellence 1941-2016</i> (2016).",
+         "source": "commons-desc-page"
+        },
+        "DateTimeOriginal": {
+         "value": "2016",
+         "source": "commons-desc-page"
+        },
+        "Credit": {
+         "value": "<a rel=\"nofollow\" class=\"external free\" href=\"https://www.music.af.mil/Multimedia/Music/Public-Domain-Music/\">https://www.music.af.mil/Multimedia/Music/Public-Domain-Music/</a>",
+         "source": "commons-desc-page"
+        },
+        "Artist": {
+         "value": "Composition: Cully Joyce; Performance: United States Air Force Heritage of America Band, Heritage Winds; Recording: United States Air Force",
+         "source": "commons-desc-page"
+        },
+        "LicenseShortName": {
+         "value": "Public domain",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "UsageTerms": {
+         "value": "Public domain",
+         "source": "commons-desc-page"
+        },
+        "AttributionRequired": {
+         "value": "false",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Copyrighted": {
+         "value": "False",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Restrictions": {
+         "value": "",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "License": {
+         "value": "pd",
+         "source": "commons-templates",
+         "hidden": ""
+        }
+       },
+       "mime": "audio/mpeg",
+       "mediatype": "AUDIO",
+       "derivatives": [
+        {
+         "src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/2/20/So_Agreed_the_Thunderer_-_Heritage_Winds_-_United_States_Air_Force_Heritage_of_America_Band.mp3/So_Agreed_the_Thunderer_-_Heritage_Winds_-_United_States_Air_Force_Heritage_of_America_Band.mp3.ogg",
+         "type": "audio/ogg; codecs=\"vorbis\"",
+         "transcodekey": "ogg",
+         "width": 0,
+         "height": 0,
+         "bandwidth": 104016
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "ns": 6,
+     "title": "File:The Thunderer by John Philip Sousa.mid",
+     "missing": true,
+     "known": true,
+     "imagerepository": "shared",
+     "videoinfo": [
+      {
+       "size": 41711,
+       "width": 0,
+       "height": 0,
+       "duration": 162.400611375,
+       "thumburl": "https://en.wikipedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png",
+       "thumbwidth": 1920,
+       "thumbheight": 1920,
+       "thumbattribs": [],
+       "url": "https://upload.wikimedia.org/wikipedia/commons/b/be/The_Thunderer_by_John_Philip_Sousa.mid?utm_source=en.wikipedia.org&utm_campaign=imageinfo&utm_content=original",
+       "descriptionurl": "https://commons.wikimedia.org/wiki/File:The_Thunderer_by_John_Philip_Sousa.mid",
+       "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/94859633",
+       "extmetadata": {
+        "DateTime": {
+         "value": "2005-08-07 03:53:17",
+         "source": "mediawiki-metadata",
+         "hidden": ""
+        },
+        "ObjectName": {
+         "value": "The Thunderer by John Philip Sousa",
+         "source": "mediawiki-metadata"
+        },
+        "CommonsMetadataExtension": {
+         "value": 1.2,
+         "source": "extension",
+         "hidden": ""
+        },
+        "Categories": {
+         "value": "Files with no machine-readable author|Files with no machine-readable source|Author died more than 70 years ago public domain images|MIDI files|Media missing infobox template|CC-PD-Mark|PD-old missing SDC copyright status",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "Assessments": {
+         "value": "",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "LicenseShortName": {
+         "value": "Public domain",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "UsageTerms": {
+         "value": "Public domain",
+         "source": "commons-desc-page"
+        },
+        "AttributionRequired": {
+         "value": "false",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Copyrighted": {
+         "value": "False",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Restrictions": {
+         "value": "",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "License": {
+         "value": "pd",
+         "source": "commons-templates",
+         "hidden": ""
+        }
+       },
+       "mime": "audio/midi",
+       "mediatype": "AUDIO",
+       "derivatives": [
+        {
+         "src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/be/The_Thunderer_by_John_Philip_Sousa.mid/The_Thunderer_by_John_Philip_Sousa.mid.mp3",
+         "type": "audio/mpeg",
+         "transcodekey": "mp3",
+         "width": 0,
+         "height": 0,
+         "bandwidth": 198960
+        },
+        {
+         "src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/be/The_Thunderer_by_John_Philip_Sousa.mid/The_Thunderer_by_John_Philip_Sousa.mid.ogg",
+         "type": "audio/ogg; codecs=\"vorbis\"",
+         "transcodekey": "ogg",
+         "width": 0,
+         "height": 0,
+         "bandwidth": 108416
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "ns": 6,
+     "title": "File:Thunder 1st.mid",
+     "missing": true,
+     "known": true,
+     "imagerepository": "shared",
+     "videoinfo": [
+      {
+       "size": 12678,
+       "width": 0,
+       "height": 0,
+       "duration": 32.1097646484375,
+       "thumburl": "https://en.wikipedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png",
+       "thumbwidth": 1920,
+       "thumbheight": 1920,
+       "thumbattribs": [],
+       "url": "https://upload.wikimedia.org/wikipedia/commons/1/1c/Thunder_1st.mid?utm_source=en.wikipedia.org&utm_campaign=imageinfo&utm_content=original",
+       "descriptionurl": "https://commons.wikimedia.org/wiki/File:Thunder_1st.mid",
+       "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/94859905",
+       "extmetadata": {
+        "DateTime": {
+         "value": "2005-08-03 06:32:41",
+         "source": "mediawiki-metadata",
+         "hidden": ""
+        },
+        "ObjectName": {
+         "value": "Thunder 1st",
+         "source": "mediawiki-metadata"
+        },
+        "CommonsMetadataExtension": {
+         "value": 1.2,
+         "source": "extension",
+         "hidden": ""
+        },
+        "Categories": {
+         "value": "Files with no machine-readable author|Files with no machine-readable source|Author died more than 70 years ago public domain images|MIDI files|Media missing infobox template|CC-PD-Mark|PD-old missing SDC copyright status",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "Assessments": {
+         "value": "",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "LicenseShortName": {
+         "value": "Public domain",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "UsageTerms": {
+         "value": "Public domain",
+         "source": "commons-desc-page"
+        },
+        "AttributionRequired": {
+         "value": "false",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Copyrighted": {
+         "value": "False",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Restrictions": {
+         "value": "",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "License": {
+         "value": "pd",
+         "source": "commons-templates",
+         "hidden": ""
+        }
+       },
+       "mime": "audio/midi",
+       "mediatype": "AUDIO",
+       "derivatives": [
+        {
+         "src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/1/1c/Thunder_1st.mid/Thunder_1st.mid.mp3",
+         "type": "audio/mpeg",
+         "transcodekey": "mp3",
+         "width": 0,
+         "height": 0,
+         "bandwidth": 214744
+        },
+        {
+         "src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/1/1c/Thunder_1st.mid/Thunder_1st.mid.ogg",
+         "type": "audio/ogg; codecs=\"vorbis\"",
+         "transcodekey": "ogg",
+         "width": 0,
+         "height": 0,
+         "bandwidth": 112344
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "ns": 6,
+     "title": "File:Johann Strauss II - Thunder and Lightning Polka Op.324.ogg",
+     "missing": true,
+     "known": true,
+     "imagerepository": "shared",
+     "videoinfo": [
+      {
+       "size": 2858150,
+       "width": 0,
+       "height": 0,
+       "duration": 190.0275,
+       "thumburl": "https://en.wikipedia.org/w/resources/assets/file-type-icons/fileicon-ogg.png",
+       "thumbwidth": 1920,
+       "thumbheight": 1920,
+       "thumbattribs": [],
+       "url": "https://upload.wikimedia.org/wikipedia/commons/d/d6/Johann_Strauss_II_-_Thunder_and_Lightning_Polka_Op.324.ogg?utm_source=en.wikipedia.org&utm_campaign=imageinfo&utm_content=original",
+       "descriptionurl": "https://commons.wikimedia.org/wiki/File:Johann_Strauss_II_-_Thunder_and_Lightning_Polka_Op.324.ogg",
+       "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/186987247",
+       "extmetadata": {
+        "DateTime": {
+         "value": "2026-03-25 09:31:33",
+         "source": "mediawiki-metadata",
+         "hidden": ""
+        },
+        "ObjectName": {
+         "value": "Johann Strauss II - Thunder and Lightning Polka Op.324",
+         "source": "mediawiki-metadata"
+        },
+        "CommonsMetadataExtension": {
+         "value": 1.2,
+         "source": "extension",
+         "hidden": ""
+        },
+        "Categories": {
+         "value": "Media from YouTube|PD-old-100-expired|CC-PD-Mark|Audio files of music by Johann Strauss II|Audio files of polka music",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "Assessments": {
+         "value": "",
+         "source": "commons-categories",
+         "hidden": ""
+        },
+        "ImageDescription": {
+         "value": "<a href=\"//commons.wikimedia.org/wiki/Johann_Strauss_II\" class=\"mw-redirect\" title=\"Johann Strauss II\">Johann Strauss II</a> (1825-1899) Thunder and Lightning Polka / Unter Donner und Blitz (Polka Schnell), Op.324 (1868)",
+         "source": "commons-desc-page"
+        },
+        "DateTimeOriginal": {
+         "value": "April 26, 2019",
+         "source": "commons-desc-page"
+        },
+        "Credit": {
+         "value": "<bdi lang=\"en\" dir=\"ltr\"><a href=\"//commons.wikimedia.org/wiki/Commons:YouTube_files\" title=\"Commons:YouTube files\">YouTube</a>: <a rel=\"nofollow\" class=\"external text\" href=\"https://www.youtube.com/watch?v=nd2wLV5GgK0\"><bdi lang=\"\">Johann Strauss II - Thunder and Lightning Polka, Op.324 | Free Music Sheet | 4K</bdi></a> \u2013 View/save archived versions on <a rel=\"nofollow\" class=\"external text\" href=\"https://web.archive.org/web/*/https://www.youtube.com/watch?v=nd2wLV5GgK0\">archive.org</a></bdi>",
+         "source": "commons-desc-page"
+        },
+        "Artist": {
+         "value": "Chiayi Symphony Orchestra",
+         "source": "commons-desc-page"
+        },
+        "LicenseShortName": {
+         "value": "Public domain",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "UsageTerms": {
+         "value": "Public domain",
+         "source": "commons-desc-page"
+        },
+        "AttributionRequired": {
+         "value": "false",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Copyrighted": {
+         "value": "False",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "Restrictions": {
+         "value": "",
+         "source": "commons-desc-page",
+         "hidden": ""
+        },
+        "License": {
+         "value": "pd",
+         "source": "commons-templates",
+         "hidden": ""
+        }
+       },
+       "mime": "application/ogg",
+       "mediatype": "AUDIO",
+       "derivatives": [
+        {
+         "src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/d/d6/Johann_Strauss_II_-_Thunder_and_Lightning_Polka_Op.324.ogg/Johann_Strauss_II_-_Thunder_and_Lightning_Polka_Op.324.ogg.mp3",
+         "type": "audio/mpeg",
+         "transcodekey": "mp3",
+         "width": 0,
+         "height": 0,
+         "bandwidth": 205640
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "_source": "live reply, 2026-11-22, query 'thunder'"
+}

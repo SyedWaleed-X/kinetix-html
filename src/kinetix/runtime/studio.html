@@ -79,6 +79,7 @@
   #fx .hint { color: var(--dim); margin-top: 6px; }
 </style>
 <header>
+  <a id="home" hidden style="color:var(--dim);text-decoration:none">← Home</a>
   <b>Kinetix Studio</b>
   <span class="keys">Space play · ←/→ frame (Shift 10) · ↑/↓ cut · J/K/L shuttle · S split ·
     X delete · M marker · N note for the agent · B snap · drag a cut edge to roll ·
@@ -104,6 +105,13 @@
   placeholder='drops whip=0 · 2-5,9 speed/0/1=0.4 · section:run whip=90 · beats:4 · whip=null (selected cuts)'>
   <span id="apply-hint">Enter applies (or selects, without =) · Esc closes</span></div>
 <footer><span id="where">loading</span><span id="status"></span></footer>
+<script>
+{
+  // Opened from the Studio Home (ADR-080): it passes its origin so the way back is one click.
+  const home = new URLSearchParams(location.search).get("home") || "";
+  if (/^http:\/\/127\.0\.0\.1:\d+$/.test(home)) Object.assign(document.getElementById("home"), { href: home + "/", hidden: false });
+}
+</script>
 <script>
 (() => {
   const canvas = document.getElementById('tl'), ctx = canvas.getContext('2d');

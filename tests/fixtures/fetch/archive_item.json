@@ -1,0 +1,108 @@
+{
+ "metadata": {
+  "licenseurl": "http://creativecommons.org/licenses/publicdomain/"
+ },
+ "files": [
+  {
+   "name": "CEP_00_021_WS.gif",
+   "source": "derivative",
+   "format": "Animated GIF",
+   "original": "CEP_00_021_WS.mpg",
+   "md5": "035d002fca09fb09837be07345850cec",
+   "mtime": "1227458188",
+   "size": "98720",
+   "crc32": "1a12d8f3",
+   "sha1": "6949873b7c109f5155371b3f8291d3ccf9d724cb"
+  },
+  {
+   "name": "CEP_00_021_WS.mpg",
+   "source": "original",
+   "format": "MPEG2",
+   "title": "Small Town Main Street 2 (Wide Screen)",
+   "md5": "ab01f940b3b0c701feee84157eea2cd8",
+   "mtime": "1177939531",
+   "size": "22102016",
+   "crc32": "97b9dbcf",
+   "sha1": "fe5580205c4d161bfaa735db35de83d3a544aa81",
+   "length": "26.19",
+   "height": "480",
+   "width": "853"
+  },
+  {
+   "name": "CEP_00_021_WS.ogv",
+   "source": "derivative",
+   "format": "Ogg Video",
+   "original": "CEP_00_021_WS.mpg",
+   "md5": "f539396627e29f0833861ba45d48c46d",
+   "mtime": "1227458251",
+   "size": "1795932",
+   "crc32": "c33ef735",
+   "sha1": "b4aaa53384ce071d0aa5cc000970aeaa40f964b7",
+   "length": "26.26",
+   "height": "300",
+   "width": "532"
+  },
+  {
+   "name": "CEP_00_021_WS_512kb.mp4",
+   "source": "derivative",
+   "format": "512Kb MPEG4",
+   "original": "CEP_00_021_WS.mpg",
+   "md5": "5643aeac0270988a8484d55f285f3bbe",
+   "mtime": "1227458228",
+   "size": "1723396",
+   "crc32": "cc1c6f78",
+   "sha1": "034383de4bb8a58c6d16c74720b06887a03b78a1",
+   "length": "26.23",
+   "height": "240",
+   "width": "426"
+  },
+  {
+   "name": "CEP_00_021_WS_archive.torrent",
+   "source": "metadata",
+   "btih": "3888b0219c82c29233b0088734c05bda682db076",
+   "mtime": "1464356286",
+   "size": "2986",
+   "md5": "7a51579f1e7fe544adb964c56885d031",
+   "crc32": "9603481a",
+   "sha1": "601a6cbea3e00a3fa83f562da6fccc1cc35bd8dc",
+   "format": "Archive BitTorrent"
+  },
+  {
+   "name": "CEP_00_021_WS_files.xml",
+   "source": "metadata",
+   "md5": "3ebcda8beaa35d30e70b36a3fec1f6e1",
+   "format": "Metadata",
+   "summation": "md5"
+  },
+  {
+   "name": "CEP_00_021_WS_meta.xml",
+   "source": "metadata",
+   "format": "Metadata",
+   "mtime": "1464356285",
+   "size": "944",
+   "md5": "eed9220b0d13ce3d7565746dc33a6a99",
+   "crc32": "3e0a01e8",
+   "sha1": "e56854ba2dc879fc3bc9526f3e919a519d912171"
+  },
+  {
+   "name": "CEP_00_021_WS_reviews.xml",
+   "source": "metadata",
+   "format": "Metadata",
+   "md5": "f3357170a1195564cf07180d1561480c",
+   "mtime": "1177939126",
+   "size": "177",
+   "crc32": "25992110",
+   "sha1": "8c0cb791764fd2a33506363a41b5d100d428d14c"
+  },
+  {
+   "name": "__ia_thumb.jpg",
+   "source": "original",
+   "mtime": "1711555957",
+   "size": "10815",
+   "md5": "5a1c920c0022a277e72ce373e79c2eaa",
+   "crc32": "d9c95683",
+   "sha1": "807449da669bf4ebc0696635fe272c95cce91bd0",
+   "format": "Item Tile"
+  }
+ ]
+}

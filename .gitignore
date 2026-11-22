@@ -47,3 +47,13 @@ bench/rivals/hyperframes/proj/.hyperframes/
 bench/rivals/hyperframes/proj/AGENTS.md
 bench/rivals/hyperframes/proj/CLAUDE.md
 bench/rivals/remotion/public/
+
+# Studio Home starter pack (free clips downloaded on request)
+starter-clips*/
+*.webm
+*.ogv
+*.ogg
+*.opus
+
+# Per-edit state (patch history, last review with local paths): never shared
+.kinetix/

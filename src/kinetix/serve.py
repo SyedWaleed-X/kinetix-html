@@ -118,6 +118,14 @@ class _Handler(BaseHTTPRequestHandler):
         if handler is None or not 0 <= length <= _MAX_POST:
             self._send_text(HTTPStatus.NOT_FOUND, "not found", send_body=True)
             return
+        # A web page on any other origin can POST to a loopback port (no CORS preflight for
+        # text/plain). Our pages are served by this server: a foreign Origin is refused, so a
+        # website can never draft, export or patch through a Studio left open. Tools without
+        # an Origin header (urllib, curl, tests) are local processes, already trusted.
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != f"http://{LOOPBACK}:{self._app.server_port}":
+            self._send_text(HTTPStatus.FORBIDDEN, "foreign origin", send_body=True)
+            return
         body = self.rfile.read(length)
         query = {k: v[-1] for k, v in parse_qs(split.query).items()}
         try:
@@ -125,6 +133,11 @@ class _Handler(BaseHTTPRequestHandler):
         except KinetixError as exc:
             message = f"{exc} (fix: {exc.fix})" if exc.fix else str(exc)
             self._send_text(HTTPStatus.BAD_REQUEST, message, send_body=True)
+            return
+        except OSError as exc:  # a dropped connection reads as "failed to fetch" in the page
+            self._send_text(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}", send_body=True
+            )
             return
         self._head(HTTPStatus.OK, ctype, len(payload), {})
         self.wfile.write(payload)

@@ -32,6 +32,7 @@ class Net:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.reply = fetch.Reply(200, {}, b"{}")
+        self.queue: list[fetch.Reply] = []  # answered first, in order (two-call providers)
         self.requests: list[tuple[str, dict[str, str]]] = []
         self.saved: list[str] = []
         monkeypatch.setattr(fetch, "request", self._request)
@@ -40,9 +41,12 @@ class Net:
     def answer(self, name: str, status: int = 200, headers: dict[str, str] | None = None) -> None:
         self.reply = fetch.Reply(status, headers or {}, (FIXTURES / name).read_bytes())
 
+    def answer_each(self, *docs: dict) -> None:
+        self.queue = [fetch.Reply(200, {}, json.dumps(d).encode()) for d in docs]
+
     def _request(self, url: str, headers: dict[str, str]) -> fetch.Reply:
         self.requests.append((url, headers))
-        return self.reply
+        return self.queue.pop(0) if self.queue else self.reply
 
     def _save(self, url: str, dest: Path) -> int:
         self.saved.append(url)
@@ -153,9 +157,6 @@ def test_a_search_is_cached_for_a_day_then_asked_again(net: Net, tmp_path: Path)
 def test_provider_errors_say_what_happened_and_never_retry(
     net: Net, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    with pytest.raises(KinetixError, match="KINETIX_PEXELS_KEY or KINETIX_PIXABAY_KEY") as error:
-        api.fetch(str(tmp_path), query="ocean", kind="video")  # no video without a key
-    assert "pexels.com/api" in error.value.fix and not net.requests
     with pytest.raises(KinetixError, match="KINETIX_PIXABAY_KEY"):
         api.fetch(str(tmp_path), query="ocean", kind="image", provider="pixabay")
     with pytest.raises(KinetixError, match="has no video"):
@@ -235,3 +236,64 @@ def test_a_fetched_sound_in_a_clips_folder_never_becomes_the_music(tmp_path: Pat
     clips = [audio("assets/openverse/audio-x.mp3", 0.8, 1), audio("music.m4a", 60.0, 120)]
     music = api._music(clips)
     assert music is not None and music.name == "music.m4a"
+
+
+def test_keyless_commons_and_archive_replies_become_licence_checked_hits() -> None:
+    doc = _fixture("wikimedia_video.json")  # live: REST search + the files' facts
+    video = fetch.hits_of("wikimedia", "video", doc)
+    # The largest transcode with a short side <= 1080; the original only when none fits.
+    assert [(h.id, h.width, h.height, h.seconds) for h in video[:2]] == [
+        ("wikimedia:video/164721485", 640, 480, 2.8),
+        ("wikimedia:video/164373662", 1920, 1080, 9.21),
+    ]
+    assert video[1].url.endswith(".webm.1080p.vp9.webm") and video[1].ext == "webm"
+    assert all("?" not in h.url and h.licence == "pdm" for h in video)  # no utm_* queries
+    assert video[0].author == "GOES imagery: CSU/CIRA & NOAA"  # HTML stripped, &amp; undone
+    first = doc["search"]["pages"][0]["title"]  # info pages come back in another order
+    page = next(p for p in doc["info"]["query"]["pages"] if p["title"] == first)
+    info = page["videoinfo"][0]["extmetadata"]
+    info["License"]["value"], info["LicenseShortName"]["value"] = "cc-by-sa-4.0", "CC BY-SA 4.0"
+    assert fetch.hits_of("wikimedia", "video", doc)[0].id != video[0].id  # refused
+    image = fetch.hits_of("wikimedia", "image", _fixture("wikimedia_image.json"))
+    assert (image[0].licence, image[0].width, image[0].ext) == ("cc0", 1600, "jpg")
+    assert image[1].width == 1920 and "/1920px-" in image[1].url  # 2560 px original: rendition
+    audio = fetch.hits_of("wikimedia", "audio", _fixture("wikimedia_audio.json"))
+    assert audio and all(h.url.endswith(".mp3") and h.seconds > 0 for h in audio)
+    films = fetch.hits_of("archive", "video", _fixture("archive_video.json"))
+    assert films[0].id == "archive:video/CEP_00_021_WS" and films[0].seconds == 26  # ":26"
+    assert films[0].url == "https://archive.org/metadata/CEP_00_021_WS"  # resolved on download
+    assert {h.licence for h in films} <= {"cc0", "pdm"}
+    assert [fetch._runtime_s(v) for v in ("10:22", "1:02:03", "95", "", "2 min")] == [
+        622,
+        3723,
+        95,
+        0,
+        0,
+    ]
+
+
+def test_video_needs_no_key_commons_first_archive_on_request(net: Net, tmp_path: Path) -> None:
+    doc = _fixture("wikimedia_video.json")
+    net.answer_each(doc["search"], doc["info"])
+    found = api.fetch(str(tmp_path), query="ocean waves", kind="video")
+    assert found.provider == "wikimedia" and found.found[0].size == "640x480"
+    assert "also provider=archive" in found.notes[0] and "KINETIX_PEXELS_KEY" in found.notes[0]
+    (search, _), (info, _) = net.requests
+    # Licence first in the query itself: CC0 (P275) or public domain (P6216) statements.
+    assert "haswbstatement:P275=Q6938433|P6216=Q19652" in parse_qs(urlsplit(search).query)["q"][0]
+    assert urlsplit(info).netloc == "en.wikipedia.org"  # Commons files via the shared repo
+    net.answer("archive_video.json")
+    films = api.fetch(str(tmp_path), query="city traffic", kind="video", provider="archive")
+    assert "title:(city traffic)" in parse_qs(urlsplit(net.requests[-1][0]).query)["q"][0]
+    net.answer("archive_item.json")  # the item's file list, asked only on download
+    got = api.fetch(str(tmp_path), id=films.found[0].id)
+    assert net.saved == ["https://archive.org/download/CEP_00_021_WS/CEP_00_021_WS_512kb.mp4"]
+    assert got.path == "assets/archive/video-CEP_00_021_WS.mp4"
+    assert got.credit.endswith(
+        "Internet Archive, Public Domain Mark 1.0, https://archive.org/details/CEP_00_021_WS"
+    )
+    item = _fixture("archive_item.json")
+    item["metadata"]["licenseurl"] = "https://creativecommons.org/licenses/by/4.0/"
+    net.answer_each(item)
+    with pytest.raises(KinetixError, match="no longer public domain"):
+        api.fetch(str(tmp_path), id=films.found[1].id)

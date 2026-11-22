@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kinetix Studio</title>
+<!--
+  Studio Home (ADR-080): what `kinetix studio` opens with no edit. Every button is one POST
+  to the Home server, which calls the same api function an agent calls (draft, export,
+  fetch) and answers with JSON; opening an edit starts its Studio server and navigates there.
+  Vanilla HTML/CSS/JS like the Studio: no build step, no framework.
+-->
+<style>
+  :root { --bg: #111214; --panel: #1a1b1f; --raise: #22242a; --line: #2c2e34; --ink: #e9e6df;
+    --dim: #8f8d88; --hot: #d8693a; --ok: #8fd17a; --err: #ff8a7a; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 14px; padding: 18px 28px 14px;
+    border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: 0.01em; }
+  header h1 span { color: var(--hot); }
+  header .root { color: var(--dim); font-size: 12px; flex: 1; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  main { max-width: 1240px; margin: 0 auto; padding: 22px 28px 60px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim);
+    margin: 30px 0 12px; font-weight: 600; }
+  button, .btn { background: var(--raise); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 6px; padding: 7px 13px; font: inherit; cursor: pointer; text-decoration: none;
+    display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, .btn:hover { border-color: #4a4d55; }
+  button.go { background: var(--hot); border-color: var(--hot); color: #141414; font-weight: 650; }
+  button:disabled { opacity: 0.5; cursor: progress; }
+  input[type=text] { background: #0c0d0f; color: var(--ink); border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px 10px; font: inherit; min-width: 0; }
+  input[type=text]:focus { outline: 1px solid var(--hot); border-color: var(--hot); }
+  .new { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 18px 20px; display: grid; gap: 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row label { color: var(--dim); width: 88px; flex: none; }
+  .row input[type=text] { flex: 1; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; padding: 7px 14px; }
+  .seg button.on { background: var(--ink); color: #111; font-weight: 650; }
+  .hint { color: var(--dim); font-size: 12px; }
+  .status { min-height: 20px; font-size: 13px; }
+  .status.err { color: var(--err); }
+  .status.ok { color: var(--ok); }
+  /* The folder picker: browsers never hand a page a folder path, so the server lists them. */
+  .picker { display: none; border: 1px solid var(--line); border-radius: 8px; background: #0c0d0f;
+    max-height: 300px; overflow: auto; }
+  .picker.open { display: block; }
+  .picker .bar { position: sticky; top: 0; display: flex; gap: 8px; align-items: center;
+    padding: 8px 10px; background: var(--raise); border-bottom: 1px solid var(--line); }
+  .picker .bar .where { flex: 1; font-size: 12px; color: var(--dim); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .picker .item { padding: 6px 12px; cursor: pointer; display: flex; gap: 10px; }
+  .picker .item:hover { background: var(--raise); }
+  .picker .item .n { color: var(--dim); font-size: 12px; margin-left: auto; }
+  .picker .item.file { color: #b9c7d6; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    overflow: hidden; display: flex; flex-direction: column; }
+  .card .pic { aspect-ratio: 16 / 9; background: linear-gradient(135deg, #23262d, #15171b);
+    display: flex; align-items: center; justify-content: center; position: relative; }
+  .card .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .card .pic .vert { position: absolute; inset: 8px auto 8px 50%; transform: translateX(-50%);
+    aspect-ratio: 9 / 16; border: 1px dashed #4a4d55; border-radius: 4px; }
+  .card .body { padding: 10px 12px 12px; display: grid; gap: 7px; }
+  .card .name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tags { display: flex; gap: 5px; flex-wrap: wrap; }
+  .tag { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: var(--raise);
+    color: var(--dim); }
+  .tag.studio { color: var(--hot); }
+  .card .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .card .acts button, .card .acts .btn { padding: 5px 10px; font-size: 13px; }
+  .card .msg { font-size: 12px; color: var(--dim); min-height: 16px; word-break: break-all; }
+  .empty { color: var(--dim); padding: 20px 0; }
+  #compare { display: grid; gap: 10px; }
+  #compare img { width: 100%; border-radius: 6px; border: 1px solid var(--line); }
+  details summary { cursor: pointer; color: var(--dim); margin: 30px 0 12px; font-size: 13px;
+    text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
+  .spin { width: 12px; height: 12px; border: 2px solid #555; border-top-color: var(--hot);
+    border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+<header>
+  <h1>Kinetix <span>Studio</span></h1>
+  <div class="root" id="root"></div>
+  <button id="refresh" title="List the edits again">Refresh</button>
+</header>
+<main>
+  <h2>New draft</h2>
+  <section class="new">
+    <div class="row">
+      <label for="clips">Clips folder</label>
+      <input type="text" id="clips" placeholder="a folder with your videos and one music track"
+        spellcheck="false">
+      <button id="browse">Browse…</button>
+    </div>
+    <div class="picker" id="picker"></div>
+    <div class="row">
+      <label>Shape</label>
+      <div class="seg" id="aspect">
+        <button class="on" data-v="16:9">16:9 wide</button><button data-v="9:16">9:16 vertical</button>
+      </div>
+      <label style="width:auto;margin-left:14px">Takes</label>
+      <div class="seg" id="takes">
+        <button class="on" data-v="1">1</button><button data-v="3">3 to compare</button>
+      </div>
+      <span class="hint">A tight · B on the beat · C long takes</span>
+    </div>
+    <div class="row">
+      <label for="style">Style clip</label>
+      <input type="text" id="style" placeholder="optional: a video whose pacing and colour to copy"
+        spellcheck="false">
+      <button id="pickstyle">Browse…</button>
+    </div>
+    <div class="row">
+      <label for="title">Title</label>
+      <input type="text" id="title" placeholder="optional: default is the folder name">
+      <label for="length" style="width:auto">Length</label>
+      <input type="text" id="length" placeholder="all the music" style="flex:0 0 120px"
+        inputmode="decimal"><span class="hint">seconds</span>
+    </div>
+    <div class="row">
+      <label></label>
+      <button class="go" id="make">Make draft</button>
+      <span class="status" id="status"></span>
+    </div>
+    <div id="compare" hidden></div>
+    <div class="row hint" style="border-top:1px solid var(--line);padding-top:12px">
+      <span>No clips? Free starter pack (public domain, no account, no keys):</span>
+      <input type="text" id="words" value="ocean waves" style="flex:0 1 180px" spellcheck="false">
+      <button id="starter">Download clips + music</button>
+      <span class="status" id="starterStatus"></span>
+    </div>
+  </section>
+
+  <div id="edits"></div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const HOME = "/__kinetix/home";
+let state = { root: "", edits: [], starter: "" };
+let aspect = "16:9";
+let takes = 1;
+let pickTarget = "clips";  // which field the folder picker fills
+
+async function call(path, body) {
+  const res = await fetch(HOME + path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(text || res.statusText);
+  return JSON.parse(text);
+}
+
+function say(el, text, kind = "") {
+  el.className = "status " + kind;
+  el.innerHTML = "";
+  if (kind === "busy") { const s = document.createElement("span"); s.className = "spin"; el.append(s, " "); }
+  el.append(text);
+}
+
+function seconds(s) { return s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : `${s} s`; }
+
+function render() {
+  $("root").textContent = state.root;
+  const box = $("edits");
+  box.innerHTML = "";
+  if (!state.edits.length) {
+    box.innerHTML = '<div class="empty">No edits yet. Pick a clips folder above and make a draft.</div>';
+    return;
+  }
+  // Recent first; hand-written scratch edits (tests, benchmarks) folded away.
+  const groups = [["recent", "Recent"], ["example", "Examples"], ["draft", "Drafts in this folder"],
+    ["code", "Other code edits"]];
+  for (const [key, label] of groups) {
+    const list = state.edits.filter((e) => e.group === key);
+    if (!list.length) continue;
+    const grid = Object.assign(document.createElement("div"), { className: "grid" });
+    for (const e of list) grid.append(card(e));
+    if (key === "code") {
+      const more = document.createElement("details");
+      more.append(Object.assign(document.createElement("summary"), { textContent: `${label} (${list.length})` }), grid);
+      box.append(more);
+    } else {
+      box.append(Object.assign(document.createElement("h2"), { textContent: label }), grid);
+    }
+  }
+}
+
+function card(e) {
+  const el = document.createElement("div");
+  el.className = "card";
+  const pic = document.createElement("div");
+  pic.className = "pic";
+  if (e.out) {
+    const img = new Image();
+    img.alt = "";
+    img.src = `${HOME}/poster?edit=${encodeURIComponent(e.folder)}&m=${e.modified}`;
+    img.onerror = () => img.remove();
+    pic.append(img);
+  } else if (e.aspect === "9:16") {
+    pic.append(Object.assign(document.createElement("div"), { className: "vert" }));
+  }
+  const body = document.createElement("div");
+  body.className = "body";
+  const tags = [e.studio ? ["Studio", "studio"] : ["code"], 
+    e.aspect ? [e.aspect] : null, e.seconds ? [seconds(e.seconds)] : null, e.out ? ["MP4"] : null]
+    .filter(Boolean).map(([t, c]) => `<span class="tag ${c || ""}">${t}</span>`).join("");
+  body.innerHTML = `<div class="name"></div><div class="tags">${tags}</div>
+    <div class="acts"><button class="go open">Open</button><button class="exp">Export MP4</button></div>
+    <div class="msg"></div>`;
+  body.querySelector(".name").textContent = e.name;
+  body.querySelector(".name").title = e.folder;
+  const msg = body.querySelector(".msg");
+  msg.textContent = e.folder;
+  body.querySelector(".open").onclick = () => openEdit(e.folder, msg);
+  body.querySelector(".exp").onclick = (ev) => exportEdit(e.folder, msg, ev.currentTarget);
+  el.append(pic, body);
+  return el;
+}
+
+async function openEdit(folder, msg) {
+  try {
+    msg.textContent = "starting…";
+    const got = await call("/open", { edit: folder });
+    location.href = got.url;
+  } catch (err) { msg.textContent = String(err.message); msg.style.color = "var(--err)"; }
+}
+
+async function exportEdit(folder, msg, button) {
+  button.disabled = true;
+  msg.style.color = "";
+  msg.innerHTML = '<span class="spin"></span> rendering on the GPU…';
+  try {
+    const got = await call("/export", { edit: folder });
+    msg.innerHTML = "";
+    const a = Object.assign(document.createElement("a"), { href: got.url, target: "_blank",
+      textContent: `▶ play MP4 (${got.frames} frames, ${got.seconds} s)` });
+    a.style.color = "var(--ok)";
+    msg.append(a, document.createElement("br"), got.path);
+    load();
+  } catch (err) { msg.textContent = String(err.message); msg.style.color = "var(--err)"; }
+  button.disabled = false;
+}
+
+async function browse(path) {
+  const box = $("picker");
+  try {
+    const got = await call("/browse?path=" + encodeURIComponent(path || ""));
+    box.innerHTML = "";
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const up = Object.assign(document.createElement("button"), { textContent: "↑ Up" });
+    up.disabled = !got.parent;
+    up.onclick = () => browse(got.parent);
+    const where = Object.assign(document.createElement("div"), { className: "where", textContent: got.path });
+    const use = Object.assign(document.createElement("button"), { className: "go",
+      textContent: pickTarget === "clips" ? `Use this folder (${got.videos} videos, ${got.audios} audio)` : "Close" });
+    use.onclick = () => { if (pickTarget === "clips") $("clips").value = got.path; box.classList.remove("open"); };
+    bar.append(up, where, use);
+    box.append(bar);
+    for (const d of got.dirs) {
+      const item = document.createElement("div");
+      item.className = "item";
+      item.innerHTML = `<span>📁</span><span class="t"></span><span class="n"></span>`;
+      item.querySelector(".t").textContent = d.name;
+      item.querySelector(".n").textContent = d.videos || d.audios ? `${d.videos} video · ${d.audios} audio` : "";
+      item.onclick = () => browse(d.path);
+      box.append(item);
+    }
+    if (pickTarget === "style") {
+      for (const f of got.files) {
+        const item = document.createElement("div");
+        item.className = "item file";
+        item.innerHTML = `<span>🎞</span><span class="t"></span>`;
+        item.querySelector(".t").textContent = f.split(/[\\/]/).pop();
+        item.onclick = () => {
+          $("style").value = f;
+          box.classList.remove("open");
+        };
+        box.append(item);
+      }
+    }
+    box.classList.add("open");
+  } catch (err) { say($("status"), String(err.message), "err"); }
+}
+
+async function makeDraft() {
+  const clips = $("clips").value.trim();
+  if (!clips) { say($("status"), "pick a clips folder first", "err"); return; }
+  $("make").disabled = true;
+  say($("status"), "analysing the clips and cutting to the music (the first time takes a minute)…", "busy");
+  try {
+    const got = await call("/draft", { clips, aspect, style: $("style").value.trim(), title: $("title").value.trim(),
+      seconds: Number($("length").value) || 0, takes });
+    if (got.takes) { showTakes(got); }
+    else {
+      say($("status"), `${got.cuts} cuts, ${seconds(got.duration_s)} in ${got.seconds} s. Opening the Studio…`, "ok");
+      setTimeout(() => { location.href = got.url; }, 700);
+    }
+  } catch (err) { say($("status"), String(err.message), "err"); }
+  $("make").disabled = false;
+}
+
+function showTakes(got) {
+  // Three rough cuts of the same footage: the sheet (rhythm strip + frames at the same
+  // seconds) to choose from, and one button per take.
+  say($("status"), `3 takes in ${got.seconds} s: pick one`, "ok");
+  const box = $("compare");
+  box.innerHTML = "";
+  const img = Object.assign(document.createElement("img"), { src: got.compare + "&t=" + Date.now(), alt: "takes compared" });
+  const row = Object.assign(document.createElement("div"), { className: "row" });
+  for (const t of got.takes) {
+    const b = Object.assign(document.createElement("button"), { className: "go", textContent: `Open ${t.label}` });
+    b.title = t.about;
+    b.onclick = () => openEdit(t.edit, $("status"));
+    row.append(b, Object.assign(document.createElement("span"), { className: "hint", textContent: t.about }));
+  }
+  box.append(row, img);
+  box.hidden = false;
+  load();
+}
+
+async function starterPack() {
+  $("starter").disabled = true;
+  say($("starterStatus"), "downloading from Wikimedia Commons…", "busy");
+  try {
+    const got = await call("/starter", { folder: state.starter, words: $("words").value.trim() || "ocean waves" });
+    $("clips").value = got.folder;
+    if (!$("length").value) $("length").value = "30";  // four short shots: a short cut
+    say($("starterStatus"), `${got.files.length} files in ${got.folder}: press Make draft`, "ok");
+  } catch (err) { say($("starterStatus"), String(err.message), "err"); }
+  $("starter").disabled = false;
+}
+
+async function load() {
+  try { state = await call("/state"); render(); }
+  catch (err) { $("edits").textContent = String(err.message); }
+}
+
+$("aspect").onclick = (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  aspect = b.dataset.v;
+  for (const x of $("aspect").children) x.classList.toggle("on", x === b);
+};
+$("takes").onclick = (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  takes = Number(b.dataset.v);
+  for (const x of $("takes").children) x.classList.toggle("on", x === b);
+};
+$("browse").onclick = () => { pickTarget = "clips"; browse($("clips").value.trim()); };
+$("pickstyle").onclick = () => { pickTarget = "style"; browse($("clips").value.trim()); };
+$("clips").onkeydown = (ev) => { if (ev.key === "Enter") { pickTarget = "clips"; browse($("clips").value.trim()); } };
+$("make").onclick = makeDraft;
+$("starter").onclick = starterPack;
+$("refresh").onclick = load;
+load();
+</script>

@@ -48,6 +48,9 @@ and rewriting files. Today:
    A look to match: `draft(style=<reference video>)` sets pacing (its median shot vs the
    draft's), its palette, contrast and saturation (look.sat), and turns the draft's own
    halation and vignette off; the draft's notes say what was taken and what was kept.
+   Unsure of the rhythm: `draft(takes=3)` writes A tight / B on the beat / C long takes
+   (x0.5 / x1 / x2 shot length) into <out>/A.. and one `compare` sheet (each take's cut
+   strip + frames at the same seconds); continue with the take that reads best.
    How hard a drop lands: `/cuts/i/hit` on a drop cut (0.3..1; drafts set it from the
    music's rise, lighter for a drop that follows another within 3 s): punch, shake and
    scale-in scale with it, only hits >= 0.75 get the negative frame. Do not hit every drop
@@ -98,9 +101,9 @@ exists before `K.edit`, so it can size the edit).
 | Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
 | What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
 | Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
-| Stock footage / photos / sounds (free for commercial use, credited in CREDITS.txt) | `kinetix fetch <folder> --query "ocean at dusk" --kind video`, then `--id <hit id>` | `fetch` |
+| Stock footage / photos / sounds (free for commercial use, credited in CREDITS.txt; no key needed: Wikimedia Commons, Openverse, `--provider archive` for public-domain films; Pexels/Pixabay/Freesound with keys) | `kinetix fetch <folder> --query "ocean at dusk" --kind video`, then `--id <hit id>` | `fetch` |
 | Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
-| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte; C = a vertical shot's 9:16 window on its source frame (drag it; Shift+drag sets a pan's end); the sfx row shows /sfx (click one: its path; X removes it) | `kinetix studio <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte; C = a vertical shot's 9:16 window on its source frame (drag it; Shift+drag sets a pan's end); the sfx row shows /sfx (click one: its path; X removes it) | `kinetix studio <folder>`; no folder: the Home (edits, new draft, takes, export) | — |
 
 1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
    contact sheet image: that is how you see the footage. Per clip you get shot starts and

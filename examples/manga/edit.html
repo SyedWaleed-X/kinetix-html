@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>manga</title>
+<!--
+  Manga / anime VFX over ../../../wolf.mp4 (put any clip there), with the wolf example's
+  roto matte (../wolf/wolf.matte.mp4: wolf + sword, clip frames 70-214). Everything is
+  ordinary GLSL/HTML written for this edit: one shader inks the footage (Sobel outlines,
+  solid blacks, a 45-degree halftone screen for the midtones, paper for the whites) and
+  frames it as a panel; the page, the panel wipe, the impact frames, the speed lines and
+  the onomatopoeia behind the subject are all that one shader and two DOM layers, keyed
+  to the three energy hits `kinetix analyze` found in the clip (edit frames 48, 185, 255).
+-->
+<style>
+  /* The sound, drawn: white letters with a heavy ink stroke, leaning into the hit. */
+  #sfx {
+    font: italic 900 290px/0.78 "Big Shoulders", sans-serif; letter-spacing: -0.01em;
+    color: #f4f1ea; -webkit-text-stroke: 16px #0d0d0f; paint-order: stroke fill;
+    text-shadow: 14px 16px 0 #0d0d0f; white-space: nowrap; padding: 30px 40px;
+  }
+  #chapter { width: 560px; color: #0d0d0f; }
+  #chapter .no { font: 600 32px/1 "JetBrains Mono", monospace; letter-spacing: 0.42em;
+    border-bottom: 5px solid #0d0d0f; padding-bottom: 16px; }
+  #chapter .name { font: italic 900 150px/0.84 "Big Shoulders", sans-serif;
+    text-transform: uppercase; margin-top: 22px; }
+</style>
+
+<div id="sfx">SHING!</div>
+<div id="chapter"><div class="no">CHAPTER 01</div><div class="name">The lone<br>wolf</div></div>
+
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const k = K.edit({ size: [1920, 1080], fps: 60, frames: 480 });
+
+  const wolf = k.video('../../../wolf.mp4');
+  const matte = k.video('../wolf/wolf.matte.mp4');
+  const MATTE = { start: 70, end: 215 };
+  k.audio('../../../wolf.mp4');
+  const sfx = k.html('#sfx');
+  const chapter = k.html('#chapter');
+
+  const HITS = [19, 74, 102].map((f) => K.toFrame(f, 24, 60)); // -> 48, 185, 255
+  const [FIRST, BIG, LAST] = HITS;
+  k.audio('sfx:impact?seconds=0.8&seed=2', { at: FIRST, gain: 0.5 });
+  k.audio('sfx:whoosh?seconds=0.7&seed=4', { at: 104, gain: 0.55 }); // centred on the wipe
+  k.audio('sfx:impact?seconds=1.4&seed=7', { at: BIG, gain: 0.95 });
+  k.audio('sfx:impact?seconds=0.8&seed=9', { at: LAST, gain: 0.55 });
+
+  // Paper: warm off-white with a faint print screen, the page under the panels.
+  const paper = k.shader(`
+    vec4 pixel(vec2 uv) {
+      vec3 c = vec3(0.955, 0.94, 0.905);
+      vec2 q = mat2(0.7071, -0.7071, 0.7071, 0.7071) * gl_FragCoord.xy / 5.0;
+      float d = length(fract(q) - 0.5);
+      c -= (1.0 - smoothstep(0.08, 0.14, d)) * 0.035;
+      return vec4(kx_grain(c, 0.025), 1.0);
+    }`);
+
+  // One panel: the footage inked and toned, framed by a rect (screen 0..1) with an ink
+  // border, revealed by a slash, optionally sheared (slant) and cut out by the matte.
+  const panel = k.shader(`
+    uniform vec4 rect;      // x0, y0, x1, y1 in screen 0..1
+    uniform vec2 focus;     // footage point (layer uv) at the panel's centre
+    uniform float zoom;     // footage magnification inside the panel
+    uniform float reveal;   // 0..1: the slash that opens the panel
+    uniform float slant;    // shear of the vertical edges (screen x per screen y)
+    uniform float flash;    // ink negative, this panel only
+    uniform float lines;    // speed lines amount
+    uniform vec2 linesAt;
+    uniform vec2 jolt;      // camera shake inside the frame, screen units
+    uniform float cutout;   // 1 = only the matted subject (drawn over the type)
+    uniform sampler2D matte;
+    const vec3 INK = vec3(0.05, 0.05, 0.06);
+    const vec3 PAPER = vec3(0.955, 0.94, 0.905);
+    float lum(vec2 p) { return kx_luma(texc(p).rgb); }
+    // Lifted luminance: the wolf's fur lives at luma 0.012-0.05 (measured), where a plain
+    // Sobel sees nothing; l^0.4 spreads it to 0.17-0.30 so the fur draws as strokes.
+    float lift(vec2 p) { return pow(lum(p), 0.4); }
+    vec4 pixel(vec2 uv) {
+      vec2 s = screen;
+      float xs = (s.y - 0.5) * slant;
+      vec4 r = vec4(rect.x + xs, rect.y, rect.z + xs, rect.w);
+      vec2 px = vec2(1.0) / resolution;
+      if (s.x < r.x || s.x > r.z || s.y < r.y || s.y > r.w) return vec4(0.0);
+      // The slash: a hard diagonal edge sweeping across the panel.
+      vec2 dir = normalize(vec2(1.0, -0.42));
+      float along = dot(s - r.xy, dir) / dot(r.zw - r.xy, abs(dir));
+      if (along > reveal * 1.25 - 0.1) return vec4(0.0);
+      vec2 c = 0.5 * (r.xy + r.zw);
+      vec2 p = focus + (s - c) / zoom + jolt;
+      // Ink outlines: Sobel on luminance, a pixel apart in the panel's own scale.
+      vec2 e = px / zoom * 1.5;
+      float gx = lum(p + vec2(e.x, 0.0)) - lum(p - vec2(e.x, 0.0));
+      float gy = lum(p + vec2(0.0, e.y)) - lum(p - vec2(0.0, e.y));
+      float edge = smoothstep(0.07, 0.16, length(vec2(gx, gy)));
+      // Feathering inside the blacks: wider taps (2.5 px) average away the encoder's
+      // blocks in the shadows, which would otherwise sparkle frame to frame.
+      vec2 w = px / zoom * 2.5;
+      float hx = lift(p + vec2(w.x, 0.0)) - lift(p - vec2(w.x, 0.0));
+      float hy = lift(p + vec2(0.0, w.y)) - lift(p - vec2(0.0, w.y));
+      float fur = smoothstep(0.05, 0.11, length(vec2(hx, hy)));
+      float l = lum(p);
+      // Screentone: midtones become dots on a 45-degree screen, sized by darkness.
+      vec2 q = mat2(0.7071, -0.7071, 0.7071, 0.7071) * gl_FragCoord.xy / 7.0;
+      float dark = clamp((0.74 - l) / 0.5, 0.0, 1.0);
+      float radius = sqrt(dark) * 0.72;
+      float dots = 1.0 - smoothstep(radius - 0.07, radius + 0.07, length(fract(q) - 0.5));
+      vec3 col = mix(PAPER, INK, dots);
+      col = mix(col, INK, smoothstep(0.27, 0.19, l));  // solid blacks
+      col = mix(col, INK, edge * 0.9);
+      col = mix(col, PAPER, fur * smoothstep(0.2, 0.08, l) * 0.85);  // white strokes in ink
+      if (cutout < 0.5) {
+        col = mix(col, INK, kx_speedlines(s, linesAt, 120.0, lines));
+        // The border: thick ink, the gutter is the paper drawn underneath.
+        float bx = min(s.x - r.x, r.z - s.x) * resolution.x;
+        float by = min(s.y - r.y, r.w - s.y) * resolution.y;
+        col = mix(col, INK, step(min(bx, by), 7.0));
+      }
+      col = kx_invert(col, flash);
+      if (cutout < 0.5) return vec4(col, 1.0);
+      float a = texOf(matte, p).r;
+      return vec4(col * a, a);
+    }`);
+
+  const FULL = [0, 0, 1, 1];
+  const lerp4 = (a, b, t) => a.map((v, i) => K.lerp(v, b[i], t));
+  const P1 = [0.035, 0.05, 0.545, 0.95];   // the wide shot, tall on the left
+  const P2 = [0.575, 0.05, 0.965, 0.47];   // the face
+  const P3 = [0.575, 0.5, 0.965, 0.95];    // the sword
+  const WIPE = [104, 140];                 // page -> one full-frame panel
+  // The frame breaks into slanted strips on the clip's fourth drop (5.35 s): past it the
+  // wolf fills the frame and the picture is 1.5 s of near-black (looked at, cut).
+  const STRIPS = 321;
+
+  k.scene('manga', 0, 480, (s) => {
+    const f = s.frame;
+    const src = wolf.frameAt(f);
+    s.fill(paper, {});
+
+    // --- the page: three panels slash in, the stagger shrinking (10, 7 frames) ---------
+    if (f < WIPE[1]) {
+      const open = (start) => K.key(f, [[start, 0], [start + 16, 1, 'outExpo']]);
+      const w = K.key(f, [[WIPE[0], 0], [WIPE[0] + 5, -0.025, 'outQuad'], [WIPE[1], 1, 'outExpo']]);
+      const away = Math.max(0, w);
+      const hit = K.pulse(f, [FIRST], 16, 2);
+      // The face and the sword leave the page as the wide panel takes it over.
+      s.draw(wolf, { shader: panel, uniforms: {
+        rect: lerp4(P2, [1.02, P2[1], 1.42, P2[3]], away), focus: [0.53, 0.52],
+        zoom: 1.7 + 0.2 * f / WIPE[1], reveal: open(10), slant: 0, flash: f === FIRST ? 1 : 0,
+        lines: hit, linesAt: [0.77, 0.24], jolt: [0, 0], cutout: 0 } });
+      s.draw(wolf, { shader: panel, uniforms: {
+        rect: lerp4(P3, [P3[0], 1.03, P3[2], 1.5], away), focus: [0.42, 0.84],
+        zoom: 1.8, reveal: open(17), slant: 0, flash: 0, lines: 0, linesAt: [0, 0],
+        jolt: [0, 0], cutout: 0 } });
+      // The wide panel shrinks a hair first (anticipation), then fills the frame.
+      const grow = w < 0 ? lerp4(P1, [P1[0] + 0.02, P1[1] + 0.02, P1[2] - 0.02, P1[3] - 0.02], -w / 0.025)
+                         : lerp4(P1, FULL, w);
+      s.draw(wolf, { shader: panel, uniforms: {
+        rect: grow, focus: [0.5, 0.5], zoom: K.lerp(1.55, 1.04, away), reveal: open(0),
+        slant: 0, flash: 0, lines: 0, linesAt: [0, 0], jolt: [0, 0], cutout: 0 } });
+      return;
+    }
+
+    // --- one full panel: the big hit, the sound drawn behind the wolf ------------------
+    if (f < STRIPS) {
+      const hit = K.pulse(f, [BIG, LAST], 26, 2);
+      const [dx, dy] = K.shake(f, 14 * K.pulse(f, [BIG, LAST], 16, 2), 11);
+      const zoom = 1.04 + 0.06 * K.pulse(f, [BIG], 30, 3) + 0.05 * (f - WIPE[1]) / (STRIPS - WIPE[1]);
+      const look = {
+        rect: FULL, focus: [0.5, 0.48], zoom, reveal: 1, slant: 0,
+        flash: f === BIG || f === BIG + 1 || f === LAST ? 1 : 0,
+        lines: hit, linesAt: [0.5, 0.42], jolt: [dx / 1920, dy / 1080], cutout: 0,
+      };
+      s.draw(wolf, { shader: panel, uniforms: look });
+      // The type lands after the ink frames, slammed in from big with a counter-twist,
+      // and leaves before the strips (past ~5.5 s it would be all occluded anyway).
+      const t = f - (BIG + 2);
+      if (t >= 0 && t < 128) {
+        s.draw(sfx, {
+          x: K.key(t, [[0, 1480], [10, 1420, 'outExpo'], [108, 1395], [128, 2500, 'inCubic']]) + dx,
+          y: 455 + dy,
+          scale: K.key(t, [[0, 2.3], [9, 0.97, 'outExpo'], [14, 1, 'outQuad'], [108, 1.04], [128, 1.3, 'inCubic']]),
+          rotation: K.key(t, [[0, -2], [9, -9, 'outExpo'], [108, -10]]),
+          motionBlur: true,
+        });
+        if (src >= MATTE.start && src < MATTE.end) {
+          s.draw(wolf, { shader: panel, uniforms: { ...look, cutout: 1, flash: 0 },
+            textures: { matte: [matte, src - MATTE.start] } });
+        }
+      }
+      return;
+    }
+
+    // --- the last page: three slanted strips, the chapter title on the paper ------------
+    const open = (start) => K.key(f, [[start, 0], [start + 18, 1, 'outExpo']]);
+    // Held frames, each strip drifting at its own rate: a still page reads as frozen.
+    const drift = (f - STRIPS) / (480 - STRIPS);
+    const strip = (x0, x1, focus, zoom, hold, start, rate) => s.draw(wolf, {
+      frame: hold, shader: panel, uniforms: {
+        rect: [x0, 0.06, x1, 0.94], focus: [focus[0], focus[1] + 0.03 * rate * drift],
+        zoom: zoom * (1 + 0.1 * rate * drift), reveal: open(start), slant: -0.16,
+        flash: 0, lines: 0, linesAt: [0, 0], jolt: [0, 0], cutout: 0 } });
+    strip(0.05, 0.25, [0.44, 0.5], 1.15, 8, STRIPS, 1);         // far off, in the fog
+    strip(0.265, 0.445, [0.66, 0.5], 2.6, 74, STRIPS + 9, -0.6); // the hilt in its jaws
+    strip(0.46, 0.61, [0.4, 0.86], 1.9, 120, STRIPS + 15, 1.4);  // paws in the snow
+    const t = f - (STRIPS + 24);
+    if (t >= 0) {
+      s.draw(chapter, {
+        x: K.key(t, [[0, 1560], [14, 1500, 'outExpo']]), y: 600,
+        opacity: K.key(t, [[0, 0], [6, 1, 'outCubic']]),
+        motionBlur: true,
+      });
+    }
+  });
+</script>
+</html>

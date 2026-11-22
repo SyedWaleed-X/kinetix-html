@@ -25,6 +25,7 @@ agent experience (AX), without breaking anything.
 ## Commands
 - Install: `uv sync` (core, seconds) · AI tiers: `uv sync --extra roto|audio|all` · GPU
   whisper on Windows: `uv run kinetix models --download` (pinned CUDA 12 cuBLAS)
+- People: `uv run kinetix studio` (no edit: the Home; or double-click `KinetixStudio.bat`/`.command`)
 - Health: `uv run kinetix doctor` (`--quick`, `--json`) · Capabilities: `uv run kinetix --help`
 - Vendor: `uv run kinetix setup-vendor` (pinned repos + web libs) · Weights:
   `uv run kinetix models --from <dir>` or `--download`
@@ -94,9 +95,9 @@ all can always be better, faster.
 | Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
 | Agent session, 60 s edit: draft -> review -> 3 patches -> export, tool time (A9) | < 90 s | 64.9 s |
 | First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
-| Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.6K (fetch +1.2K) |
-| Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s) |
-| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 71-91 s (286 tests, 5 runs, 0 failures; serial 145-151 s; ADR-079) |
+| Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.97K (descriptions + input schemas + instructions, 2026-11-22; 15.02K before takes by the same count) |
+| Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s, Commons 0.8-1.5 s, Archive 1.2-5 s) |
+| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 82.9-95.7 s (294 tests, 2026-11-22; was 71-91 s at 286; serial 145-151 s; ADR-079) |
 | Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## One capability, three doors (humans and agents are both first-class)

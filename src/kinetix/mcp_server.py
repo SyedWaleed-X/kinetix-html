@@ -28,6 +28,7 @@ INSTRUCTIONS = (
     "stack, eases may be CSS cubic-bezier(), /sfx lists synthesised sound effects "
     "(sfx:impact|sub|riser|whoosh|glitch?seconds=&seed=); a person's Studio notes come "
     "first as review's `directives`: do them, then patch file=directives.json done+reply), "
+    "`draft` takes=3: three paces to pick from; "
     "settle a choice with `variants` "
     "(2-4 values side by side) instead of "
     "patch-review rounds, review again, `export` when done. Writing by hand instead: "
@@ -36,8 +37,8 @@ INSTRUCTIONS = (
     "(fog, focus pulls), `flow` (slow motion that warps instead of ghosting), `captions` "
     "(speech as timed phrases), `faces` (keep type off them), `match_cuts` (moves that carry "
     "across a cut), `fetch` (stock footage, photos, sounds: search, then download by id into "
-    "assets/, credited). Nothing built in is a ceiling: any shader, font or JS library in "
-    "the edit folder works."
+    "assets/, credited; no key needed). Nothing built in is a ceiling: any shader, font or "
+    "JS library in the edit folder works."
 )
 
 

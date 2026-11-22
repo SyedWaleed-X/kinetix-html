@@ -1,0 +1,51 @@
+{
+ "responseHeader": {
+  "status": 0,
+  "QTime": 220,
+  "params": {
+   "query": "(title:(city traffic) OR subject:(city traffic)) AND mediatype:movies AND licenseurl:*publicdomain* AND format:(MPEG4 OR h.264)",
+   "qin": "(title:(city traffic) OR subject:(city traffic)) AND mediatype:movies AND licenseurl:(*publicdomain*) AND format:(MPEG4 OR h.264)",
+   "fields": "identifier,title,creator,licenseurl,runtime",
+   "wt": "json",
+   "rows": 30,
+   "start": 0
+  }
+ },
+ "response": {
+  "numFound": 10,
+  "start": 0,
+  "docs": [
+   {
+    "creator": "C. E. Price",
+    "identifier": "CEP_00_021_WS",
+    "licenseurl": "http://creativecommons.org/licenses/publicdomain/",
+    "runtime": ":26",
+    "title": "Small Town Main Street 2 (Wide Screen)"
+   },
+   {
+    "creator": "Liz",
+    "identifier": "Traffic_484",
+    "licenseurl": "http://creativecommons.org/licenses/publicdomain/",
+    "title": "Traffic_484"
+   },
+   {
+    "creator": "Tyrone L. Warbasse, Phillip I. Barnes, Christina A. Murphy, Kitty Chaos, and the Spaced Out Truckers",
+    "identifier": "20240229-r-7",
+    "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/",
+    "title": "Going Buoy! - The Complete Seasons 18 & 19"
+   },
+   {
+    "creator": "Producer: I.G. Goldsmith (producer), Anthony Z. Landi (assistant producer) / Directors: Irving Reis (director), Emmett Emerson (assistant director) / Writers: Vera Caspary (story and screenplay), Edward Eliscu (screenplay) / Starring: Emlyn Williams, Eve Arden, Howard DaSilva, Shepperd Strudwick, Ruth Warrick",
+    "identifier": "three-husbands-1950-classic-film-noir-comedy-eve-arden",
+    "licenseurl": "http://creativecommons.org/publicdomain/mark/1.0/",
+    "title": "Three Husbands (1950 Classic, Film Noir, Comedy, Eve Arden)"
+   },
+   {
+    "identifier": "vid-20260520-194304625",
+    "licenseurl": "https://creativecommons.org/publicdomain/mark/1.0/",
+    "title": "Frederick City Police Department Traffic Stop on May 20, 2026 in Downtown Frederick, Maryland"
+   }
+  ]
+ },
+ "_source": "live reply, 2026-11-22, query 'city traffic'"
+}

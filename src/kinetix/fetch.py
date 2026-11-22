@@ -1,5 +1,7 @@
-"""Stock media (C3): search Pexels, Pixabay, Freesound and Openverse, download into a folder's
-assets/, credit every file. Provider facts and rules live in resources.md (checked 2026-11-20).
+"""Stock media (C3): search Pexels, Pixabay, Freesound, Openverse, Wikimedia Commons and the
+Internet Archive, download into a folder's assets/, credit every file. Provider facts and rules
+live in resources.md (checked 2026-11-22). The last three need no key: video, photos and
+sounds work out of the box; a key only upgrades to Pexels/Pixabay/Freesound.
 
 Two calls an agent makes: `search` (<= 12 hits, cached 24 h by query: Pixabay requires it and
 it keeps agents from spending quota on repeats) and `download` (by a hit's id, cached by
@@ -11,6 +13,7 @@ recorded responses: no test touches the network.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -19,10 +22,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from kinetix import cache
+from kinetix import PROJECT_URL, cache
 from kinetix.errors import KinetixError
 
 FETCH_VERSION = 1  # part of every fetch cache key: bump when a hit's fields or renditions change
@@ -30,10 +33,19 @@ KINDS = ("video", "image", "audio")
 RESULTS = 12  # resources.md: a search returns at most 12 hits (bounded replies)
 SEARCH_TTL_S = 24 * 3600  # Pixabay: "requests must be cached for 24 hours"
 TIMEOUT_S = 30
-USER_AGENT = "kinetix-html/0.1 (local video editor)"
+# Wikimedia's robot policy wants a contact URL: without one, 7 of 12 back-to-back downloads
+# from upload.wikimedia.org were 429; with it, 12 of 12 were 200 (measured 2026-11-22).
+USER_AGENT = f"KinetixHTML/0.1 (open-source local video editor; {PROJECT_URL}) python-urllib"
 CREDITS = "CREDITS.txt"
 # Asking for more than we return leaves room for the licence and length filters below.
-ASK = {"pexels": 40, "pixabay": 40, "freesound": 30, "openverse": 20}  # openverse anon max 20
+ASK = {
+    "pexels": 40,
+    "pixabay": 40,
+    "freesound": 30,
+    "openverse": 20,
+    "wikimedia": 20,
+    "archive": 30,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,14 +85,20 @@ PROVIDERS = {
             "https://api.openverse.org/v1/#tag/auth",
             False,
         ),
+        # Keyless. CC0 / public domain only (structured-data licence statements, then checked
+        # again on each file's own licence fields). Videos are WebM/Ogg: ingest proxies them.
+        Provider("wikimedia", KINDS, "", "https://api.wikimedia.org/", False),
+        # Keyless. Public-domain movies (CC0, PDM, the retired CC PD dedication) with an mp4.
+        Provider("archive", ("video",), "", "https://archive.org/advancedsearch.php", False),
     )
 }
 # Which provider answers a kind when the caller names none: the first with a key set, then
-# the first that needs none. Openverse's Freesound mirror gives CC0 effects with no key at all.
+# the first that needs none. Openverse's Freesound mirror gives CC0 effects with no key at all;
+# Commons' videos are short shots (b-roll), the Archive's are mostly whole films: Commons first.
 ORDER = {
-    "video": ("pexels", "pixabay"),
-    "image": ("pexels", "pixabay", "openverse"),
-    "audio": ("freesound", "openverse"),
+    "video": ("pexels", "pixabay", "wikimedia", "archive"),
+    "image": ("pexels", "pixabay", "openverse", "wikimedia"),
+    "audio": ("freesound", "openverse", "wikimedia"),
 }
 
 
@@ -134,9 +152,16 @@ def save(url: str, dest: Path) -> int:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as response, dest.open("wb") as out:  # noqa: S310
             shutil.copyfileobj(response, out, 1 << 20)
     except urllib.error.HTTPError as error:
+        # upload.wikimedia.org answered 429 to a first download right after a search burst
+        # (live, 2026-11-22): a rate limit is waited out, not fixed by a new link.
+        fix = (
+            "the host is rate limiting: wait a minute, then download the same id again"
+            if error.code == 429
+            else "search again (provider links expire) and download the new id"
+        )
         raise KinetixError(
             f"download failed: HTTP {error.code} from {urllib.parse.urlsplit(url).netloc}",
-            fix="search again (provider links expire) and download the new id",
+            fix=fix,
         ) from error
     except urllib.error.URLError as error:
         raise KinetixError(
@@ -168,17 +193,14 @@ def choose(kind: str, provider: str) -> tuple[Provider, str]:
         return chosen, ""
     names = ORDER[kind]
     for name in names:
-        if os.environ.get(PROVIDERS[name].env, "").strip():
+        env = PROVIDERS[name].env
+        if env and os.environ.get(env, "").strip():
             return PROVIDERS[name], ""
-    for name in names:
-        if not PROVIDERS[name].needs_key:
-            unset = ", ".join(PROVIDERS[n].env for n in names if PROVIDERS[n].needs_key)
-            return PROVIDERS[name], f"{name} (no key needed); {unset} not set"
-    first = PROVIDERS[names[0]]
-    raise KinetixError(
-        f"{kind} search needs a key: " + " or ".join(PROVIDERS[n].env for n in names),
-        fix=f"get a free key at {first.key_page}, then set {first.env}",
-    )
+    # Every kind has a keyless provider (ORDER ends with them).
+    free = [n for n in names if not PROVIDERS[n].needs_key]
+    unset = ", ".join(PROVIDERS[n].env for n in names if PROVIDERS[n].needs_key)
+    also = "".join(f"; also provider={n}" for n in free[1:])
+    return PROVIDERS[free[0]], f"{free[0]} (no key needed{also}); {unset} not set"
 
 
 def _quota(reply: Reply) -> str:
@@ -250,6 +272,27 @@ def search_url(
             f"&fields={fields}&page_size={n}"
         )
         return url, {"Authorization": f"Token {key}"}
+    if provider.name == "wikimedia":
+        # Commons search through the Wikimedia API gateway: commons.wikimedia.org itself is
+        # reset at TLS on some networks (measured here), api.wikimedia.org answers. Licence
+        # first: only files whose structured data says CC0 (P275) or public domain (P6216).
+        filt = f" filetype:{WIKI_FILETYPE[kind]} haswbstatement:P275=Q6938433|P6216=Q19652"
+        url = f"https://api.wikimedia.org/core/v1/commons/search/page?q={q(text[:200] + filt)}"
+        return f"{url}&limit={n}", {}
+    if provider.name == "archive":
+        # No Lucene syntax from users. Full text matched council meetings for "city traffic";
+        # title/subject matched street footage.
+        words = re.sub(r"[^\w\s]", " ", text).strip() or "film"
+        query = (
+            f"(title:({words}) OR subject:({words})) AND mediatype:movies"
+            " AND licenseurl:(*publicdomain*)"
+            " AND format:(MPEG4 OR h.264)"
+        )
+        fields = "".join(
+            f"&fl%5B%5D={f}" for f in ("identifier", "title", "creator", "licenseurl", "runtime")
+        )
+        url = f"https://archive.org/advancedsearch.php?q={q(query)}{fields}&rows={n}&output=json"
+        return url, {}
     base = f"https://api.openverse.org/v1/{'audio' if kind == 'audio' else 'images'}/"
     url = f"{base}?q={q(text[:200])}&license=cc0,pdm&page_size={n}"
     return url, ({"Authorization": f"Bearer {key}"} if key else {})
@@ -422,8 +465,184 @@ def _openverse(kind: str, doc: dict) -> list[Hit]:
     return hits
 
 
+WIKI_FILETYPE = {"video": "video", "image": "bitmap", "audio": "audio"}
+WIKI_MEDIATYPE = {"video": "VIDEO", "image": "BITMAP", "audio": "AUDIO"}
+WIKI_FIELDS = "url|size|mime|mediatype|extmetadata|derivatives"
+
+
+def wikimedia_info_url(titles: list[str]) -> str:
+    """File facts (renditions, licence, author) for a search's titles in one call. Wikipedia's
+    API serves Commons files (the shared repository) with the same fields, and it answers
+    where commons.wikimedia.org does not."""
+    q = urllib.parse.quote
+    return (
+        "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2"
+        f"&prop=videoinfo&viprop={q(WIKI_FIELDS)}&viurlwidth=1920&titles={q('|'.join(titles))}"
+    )
+
+
+def _plain(markup: str) -> str:
+    """Commons' Artist field is HTML ('<a href=...>Name</a>'): the credit wants the name."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split())
+
+
+def _wiki_licence(meta: dict) -> str:
+    def field(name: str) -> str:
+        return str((meta.get(name) or {}).get("value", "")).strip().lower()
+
+    code, short = field("License"), field("LicenseShortName")
+    if code in ("cc0", "cc-zero") or short.startswith("cc0"):
+        return "cc0"
+    if code.startswith("pd") or short.startswith("public domain"):
+        return "pdm"
+    return ""  # anything else (CC BY, GFDL...) is refused even when the search let it in
+
+
+def _wikimedia(kind: str, doc: dict) -> list[Hit]:
+    info = {p.get("title"): p for p in doc.get("info", {}).get("query", {}).get("pages", [])}
+    hits = []
+    for found in doc.get("search", {}).get("pages", []):
+        page = info.get(found.get("title"))
+        facts = (page or {}).get("videoinfo") or [{}]
+        f = facts[0]
+        licence = _wiki_licence(f.get("extmetadata") or {})
+        if not licence or f.get("mediatype") != WIKI_MEDIATYPE[kind] or not f.get("url"):
+            continue
+        url, width, height = (
+            f["url"].split("?", 1)[0],
+            int(f.get("width") or 0),
+            int(f.get("height") or 0),
+        )
+        derived = f.get("derivatives") or []
+        if kind == "video":
+            # A transcode with a short side <= 1080 (the proxy throws the rest away), the
+            # largest; the original only when no transcode fits (short or old uploads).
+            fit = [
+                d
+                for d in derived
+                if str(d.get("type", "")).startswith("video/")
+                and 0 < min(d.get("width") or 0, d.get("height") or 0) <= 1080
+            ]
+            if fit:
+                best = max(fit, key=lambda d: d["width"] * d["height"])
+                url, width, height = best["src"], int(best["width"]), int(best["height"])
+        elif kind == "audio":
+            mp3 = [d for d in derived if str(d.get("type", "")).startswith("audio/mpeg")]
+            url = mp3[0]["src"] if mp3 else url
+        elif f.get("thumburl") and int(f.get("thumbwidth") or 0) < width:
+            # Originals run to 6000+ px; a 1920 px rendition is what an edit can show.
+            url, width, height = f["thumburl"], int(f["thumbwidth"]), int(f["thumbheight"])
+        url = url.split("?", 1)[0]  # renditions carry utm_* tracking queries: not part of the file
+        meta = f.get("extmetadata") or {}
+        name = str(found["title"]).removeprefix("File:")
+        hits.append(
+            Hit(
+                id=f"wikimedia:{kind}/{found['id']}",
+                title=_plain(str((meta.get("ObjectName") or {}).get("value", "")))
+                or name.rsplit(".", 1)[0],
+                author=_plain(str((meta.get("Artist") or {}).get("value", "")))[:80],
+                licence=licence,
+                seconds=round(float(f.get("duration") or 0), 2) if kind != "image" else 0.0,
+                width=width if kind != "audio" else 0,
+                height=height if kind != "audio" else 0,
+                url=url,
+                page=str(
+                    f.get("descriptionurl")
+                    or f"https://commons.wikimedia.org/wiki/{found.get('key', '')}"
+                ),
+                ext=_ext(url, "webm" if kind == "video" else "jpg" if kind == "image" else "ogg"),
+            )
+        )
+    return hits
+
+
+def _archive_licence(url: object) -> str:
+    text = str(url).lower()
+    if "publicdomain/zero" in text:
+        return "cc0"
+    if "publicdomain/mark" in text or "licenses/publicdomain" in text:
+        return "pdm"
+    return ""
+
+
+def _runtime_s(value: object) -> float:
+    """The Archive's free-text runtime: "10:22", "1:02:03", "95" (seconds); else unknown (0)."""
+    parts = [p or "0" for p in str(value or "").strip().split(":")]  # ":26" is 26 s
+    if not all(p.isdigit() for p in parts) or parts == ["0"]:
+        return 0.0
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return float(seconds)
+
+
+def _names(value: object) -> str:
+    return ", ".join(value) if isinstance(value, list) else str(value or "")
+
+
+def _archive(doc: dict) -> list[Hit]:
+    hits = []
+    for item in doc.get("response", {}).get("docs", []):
+        ident = str(item.get("identifier", ""))
+        licence = _archive_licence(item.get("licenseurl"))
+        if not licence or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", ident):
+            continue
+        hits.append(
+            Hit(
+                id=f"archive:video/{ident}",
+                title=_names(item.get("title")) or ident,
+                author=_names(item.get("creator"))[:80],
+                licence=licence,
+                seconds=_runtime_s(item.get("runtime")),
+                width=0,
+                height=0,
+                # Which file to take needs the item's file list: one more call, made only for
+                # the item that is downloaded (archive_file), never for twelve search hits.
+                url=f"https://archive.org/metadata/{ident}",
+                page=f"https://archive.org/details/{ident}",
+                ext="mp4",
+            )
+        )
+    return hits
+
+
+def archive_file(hit: Hit) -> Hit:
+    """The hit with its mp4: the largest whose short side is <= 1080 (else the smallest one),
+    after the item's own licence is checked again."""
+    doc = _checked(PROVIDERS["archive"], request(hit.url, {}))
+    if not isinstance(doc, dict) or not doc.get("files"):
+        raise KinetixError(f"the Archive has no files for {hit.id}", fix="pick another id")
+    if _archive_licence(doc.get("metadata", {}).get("licenseurl")) != hit.licence:
+        raise KinetixError(f"{hit.id} is no longer public domain", fix="pick another id")
+    mp4 = [f for f in doc["files"] if str(f.get("name", "")).lower().endswith(".mp4")]
+    if not mp4:
+        raise KinetixError(f"{hit.id} has no mp4 file", fix="pick another id")
+
+    def short(f: dict) -> int:
+        return min(int(f.get("width") or 0), int(f.get("height") or 0))
+
+    fit = [f for f in mp4 if 0 < short(f) <= 1080]
+    best = (
+        max(fit, key=lambda f: int(f["width"]) * int(f["height"]))
+        if fit
+        else min(mp4, key=lambda f: int(f.get("size") or 0))
+    )
+    ident = hit.id.split("/", 1)[1]
+    return replace(
+        hit,
+        url=f"https://archive.org/download/{ident}/{urllib.parse.quote(best['name'])}",
+        width=int(best.get("width") or 0),
+        height=int(best.get("height") or 0),
+        seconds=round(float(best.get("length") or hit.seconds or 0), 2),
+    )
+
+
 def hits_of(provider: str, kind: str, doc: dict) -> list[Hit]:
     """A provider's search response -> hits, licence-checked."""
+    if provider == "wikimedia":
+        return _wikimedia(kind, doc)
+    if provider == "archive":
+        return _archive(doc)
     if provider == "pexels":
         return _pexels(kind, doc)
     if provider == "pixabay":
@@ -462,6 +681,8 @@ def search(query: str, kind: str, provider: str = "", seconds: float = 0.0) -> S
     doc = _checked(chosen, reply)
     if not isinstance(doc, dict):
         raise KinetixError(f"{chosen.name} sent an unexpected reply", fix="try another query")
+    if chosen.name == "wikimedia":
+        doc = wikimedia_doc(doc)
     found = hits_of(chosen.name, kind, doc)
     hits = [h for h in found if not seconds or kind == "image" or 0 < h.seconds <= seconds][
         :RESULTS
@@ -484,12 +705,22 @@ def search(query: str, kind: str, provider: str = "", seconds: float = 0.0) -> S
     return Search(chosen.name, hits, False, notes)
 
 
+def wikimedia_doc(search_doc: dict) -> dict:
+    """A Commons search reply + its files' facts (second call), as `hits_of` reads them."""
+    titles = [str(p["title"]) for p in search_doc.get("pages", []) if p.get("title")]
+    info = (
+        _checked(PROVIDERS["wikimedia"], request(wikimedia_info_url(titles), {})) if titles else {}
+    )
+    return {"search": search_doc, "info": info}
+
+
 def _hit_entry(hit_id: str) -> Path:
     return cache.entry("fetch", cache.key_of("hit", FETCH_VERSION, hit_id), ".json")
 
 
 ID_RE = re.compile(
-    r"^(pexels|pixabay|freesound|openverse):(video|image|audio)/([A-Za-z0-9-]{1,64})$"
+    r"^(pexels|pixabay|freesound|openverse|wikimedia|archive):(video|image|audio)/"
+    r"([A-Za-z0-9-][A-Za-z0-9._-]{0,99})$"
 )
 
 
@@ -501,6 +732,9 @@ class Download:
     credit: str
 
 
+SHOWN = {"wikimedia": "Wikimedia Commons", "archive": "Internet Archive"}
+
+
 def credit_line(rel: str, hit: Hit) -> str:
     licence = {
         "pexels": "Pexels License",
@@ -508,7 +742,7 @@ def credit_line(rel: str, hit: Hit) -> str:
         "cc0": "CC0 1.0",
         "pdm": "Public Domain Mark 1.0",
     }[hit.licence]
-    provider = hit.id.split(":", 1)[0].capitalize()
+    provider = SHOWN.get(hit.id.split(":", 1)[0], hit.id.split(":", 1)[0].capitalize())
     if hit.via:
         provider = f"{hit.via.capitalize()} via {provider}"
     by = f" by {hit.author}" if hit.author else ""
@@ -537,6 +771,8 @@ def download(hit_id: str, folder: Path) -> Download:
                 fix="search first (fetch with query=...), then download one of its ids",
             )
         hit = Hit(**json.loads(remembered.read_text(encoding="utf-8"))["hit"])
+        if provider == "archive":
+            hit = archive_file(hit)
         if not hit.url.startswith("https://"):
             raise KinetixError(
                 f"{provider} gave a non-https link for {hit_id}", fix="pick another id"
