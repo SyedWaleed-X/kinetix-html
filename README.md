@@ -9,13 +9,15 @@ Both go through the same functions, and only the 1-second segments that changed 
 No cloud, no account, no API keys.
 
 <p align="center">
-  <img src="docs/media/demon-slayer.webp" width="880" alt="A Demon Slayer fan edit made through KinetixHTML's MCP tools: a red-ink manga impact frame, then the title MUZAN rotoscoped behind the character">
+  <img src="docs/media/monsters.webp" width="880" alt="MONSTERS: a zoom-through into an eye, a red-ink manga impact frame, then TITAN slammed letter by letter behind the rotoscoped Colossal Titan">
 </p>
 
-<p align="center"><sub>Built only through the MCP tools: rotoscoped title, red-ink manga impact
-frames (a 12-line custom GLSL effect), depth rack focus, flow slow motion, procedural SFX.
-Fan edit of <i>Demon Slayer</i> S4E08, shown for demonstration; the anime belongs to
-its owners; this repository holds only the 5-second loop above, no source footage.</sub></p>
+<p align="center"><sub><b>MONSTERS</b>, 47 s, made only through the MCP tools: 69 cuts on a 168 BPM
+grid, six shader transitions, nine kinetic type styles (TITAN slammed behind the rotoscoped
+Colossal Titan), red-ink manga impact frames, depth rack focus, flow slow motion, 60 synthesised
+sound effects. The edit is code: <a href="examples/monsters">examples/monsters</a>. Fan edit of
+<i>Attack on Titan</i> S1E1 and <i>Demon Slayer</i> S4E08 for demonstration; the anime belongs to
+its owners and no footage is in this repository beyond the 5-second loop above.</sub></p>
 
 ## Start (2 commands)
 
@@ -55,19 +57,21 @@ others render every frame again. Rival numbers are from 2026-11-18 with the pins
 (HyperFrames ships several releases a day); KinetixHTML's were re-run on this commit.
 Method, versions and caveats: [BENCHMARKS.md](BENCHMARKS.md).
 
-**The edit at the top, end to end** (50 s, 1080p60, 30 cuts, 9 source clips; every step an
+**The edit at the top, end to end** (47.5 s, 1080p60, 69 cuts from 15 clips; every step an
 MCP tool call against one warm `kinetix mcp --http` server):
 
 | Step | Time |
 |---|---|
-| ingest 9 clips (proxies, shots, beats, contact sheets), cold | 13.1 s |
-| draft, three takes to choose from | 21.7 s |
-| rotoscope 60 frames (SAM 2.1 + MatAnyone2, model load included) | 21.2 s |
-| depth, 62 frames / optical flow, all 9 clips | 4.8 s / 41 s |
-| patch: 30-cut re-cut, sound, title, flows (10 ops) | 6 ms |
-| first review (full export + lint + sheet) | 31.6 s (16.8 s once warm) |
-| full render, all 3000 frames | 13.4 s (240 fps) |
-| change one value, re-export | 1.2 s (1 of 50 segments) |
+| ingest 6 new clips (82 s of 1080p: proxies, shots, beats, contact sheets), cold | 13.7 s |
+| optical flow, 6 clips (1,977 frames) | 46.9 s |
+| rotoscope the Colossal Titan, 118 frames (SAM 2.1 + MatAnyone2, warm) | 19.0 s (8.4 fps) |
+| depth for a rack focus, 60 frames | 4.5 s |
+| review (export + lint + sheet), full / after a change | 22-39 s / 5.2 s |
+| full render, all 2,848 frames | 21.7 s (142 fps) |
+| change one word's angle (`patch`), re-export | 0.1 s + 2.3 s (2 of 48 segments) |
+
+The engine is `edit.html` (~330 lines) and the plan is `plan.json`, so an agent changes the
+cut, the type or the sound with a `patch` and only the seconds it touched re-render.
 
 ## What it does
 
@@ -76,8 +80,11 @@ MCP tool call against one warm `kinetix mcp --http` server):
   a spoken line with the music ducked under it, procedural sound effects, a title off faces.
 - **Type behind the subject, rack focus through fog**: rotoscope (SAM 2.1 + MatAnyone2) and
   depth (Video Depth Anything) as cached passes; click the subject in the Studio (O).
-- **Any look you can write**: a shot's effect stack is GLSL passes, and an edit can add its own
-  (the red-ink impact frame above is 12 lines in the edit's `FX` table).
+- **Any look you can write**: transitions, grades and impact frames are GLSL in the edit
+  (the red-ink manga frame above is 12 lines); type is HTML/CSS animated per frame.
+- **Sound design without samples**: impacts, sub drops, risers, whooshes, glitches, reversed
+  swells, trailer braams and sword shings synthesised offline by name (`sfx:braam?seconds=3`),
+  placed by drafts on drops and moves, or by you anywhere.
 - **Web motion, frame-exact**: the runtime owns time, so GSAP timelines, CSS `@keyframes`,
   `element.animate()`, rAF loops and `Math.random` all follow the frame being rendered.
 - **A review loop**: `review` exports only what changed, lints the MP4 the viewer gets (rhythm,

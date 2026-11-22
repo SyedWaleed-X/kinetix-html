@@ -87,7 +87,7 @@ all can always be better, faster.
 | Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |
 | `review` after one change, 5-min edit, warm (`bench/bench_review.py`) | < 3 s | 2.30 s |
 | `review` unchanged, 5-min edit | < 0.5 s | 0.27 s |
-| Rotoscope / depth / flow pass at 720p | >= 8 / >= 20 / >= 15 fps | 10 / 22 / 19 fps |
+| Rotoscope / depth / flow pass at 720p | >= 8 / >= 20 / >= 15 fps | 10 / 22 / 19 fps (anime 2026-11-23: roto 8.4 warm, 6.2-6.6 incl. model load; depth 17 on 60-frame ranges: OVER) |
 | Studio click -> SAM2 mask on screen (model loaded, `bench/click_roto_spike.py`) | < 150 ms | 30-82 ms |
 | Synthesise one sound effect (`bench/sfx_spike.py`) | < 100 ms | 1.4-33 ms |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K (one clip); OVER: 5.35K for a 9-clip folder (2026-11-22) |

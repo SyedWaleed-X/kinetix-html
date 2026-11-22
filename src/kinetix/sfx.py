@@ -15,6 +15,12 @@ Kinds (48 kHz stereo, peak ~-1 dBFS; set the level with the track's gain):
   whoosh  band-swept noise panned left to right, loudest in its middle: centre it on a
           whip or a fast move.
   glitch  stuttering grains, bit-crushed: a few frames of digital break-up.
+  reverse a hit and its ringing tail played backwards: swells into its END, so place it to
+          end on the hit (at = hit - seconds), like a riser but shorter and percussive.
+  braam   a trailer brass stab: detuned saws an octave apart at 55 Hz, low-passed, with a
+          slow swell of grit. On the biggest hits and title slams.
+  shing   a blade drawn and ringing: a downward scrape into inharmonic metal partials
+          (2-7 kHz) that decay over the length. On a sword move or a type slam.
 """
 
 from __future__ import annotations
@@ -39,7 +45,10 @@ FRAME = 2048  # spectral shaping window (43 ms): band sweeps stay smooth at 75 %
 HOP = FRAME // 4
 SCHEME = "sfx:"
 NAME = re.compile(r"sfx:([a-z]+)(?:\?(.*))?$")
-FIX = "e.g. sfx:riser?seconds=2&seed=3 (kinds: impact, sub, riser, whoosh, glitch)"
+FIX = (
+    "e.g. sfx:riser?seconds=2&seed=3 "
+    "(kinds: impact, sub, riser, whoosh, glitch, reverse, braam, shing)"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,14 +168,73 @@ def _glitch(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarr
     return np.stack([mono * gate, np.roll(mono * gate, grain // 3)])
 
 
+def _reverse(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    # A hit with a long noise tail, then time-reversed: the tail becomes the swell.
+    tail = _band(rng.standard_normal(len(t)), np.full(len(t), 2500.0), np.full(len(t), 1.8))
+    tail *= np.exp(-t / (0.35 * seconds))
+    hit = _impact(t, min(seconds, 1.0), rng)[0]
+    mono = 0.7 * tail / (np.abs(tail).max() + 1e-9) + 0.6 * hit / (np.abs(hit).max() + 1e-9)
+    mono = mono[::-1] * (t / seconds) ** 1.5  # from silence: a swell, not a reversed click
+    return np.stack([mono, _delayed(mono, 240)])  # 5 ms apart: wide, not phasey in mono
+
+
+def _delayed(x: np.ndarray, samples: int) -> np.ndarray:
+    """x later by `samples`, silence in front (np.roll would wrap the end to the start)."""
+    return np.concatenate([np.zeros(samples), x[: len(x) - samples]])
+
+
+def _saw(phase: np.ndarray, harmonics: int) -> np.ndarray:
+    """Band-limited sawtooth from its first harmonics (no aliasing at 48 kHz)."""
+    return sum(np.sin(k * phase) / k for k in range(1, harmonics + 1))
+
+
+def _braam(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    attack = np.clip(t / 0.04, 0, 1)
+    decay = np.exp(-t / (0.45 * seconds))
+    sides = []
+    for detune in (0.993, 1.007):  # one per channel: the width of a brass section
+        tone = sum(
+            _saw(2 * math.pi * f * detune * t, 12) * g for f, g in ((55.0, 1.0), (110.0, 0.6))
+        )
+        grit = _band(rng.standard_normal(len(t)), np.full(len(t), 400.0), np.full(len(t), 0.8))
+        grit *= np.clip(t / (0.5 * seconds), 0, 1) * 0.15 / (np.abs(grit).max() + 1e-9)
+        sides.append(np.tanh(1.6 * (tone / 2.2 + grit)) * attack * decay)
+    return np.stack(sides)
+
+
+def _shing(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    scrape_s = min(0.16, 0.4 * seconds)
+    centre = 8000 * (3000 / 8000) ** np.clip(t / scrape_s, 0, 1)
+    scrape = _band(rng.standard_normal(len(t)), centre, np.full(len(t), 0.5))
+    scrape *= np.exp(-t / (0.5 * scrape_s)) / (np.abs(scrape).max() + 1e-9)
+    ring = sum(
+        np.sin(2 * math.pi * f * t + rng.random() * 6.28) * np.exp(-t / (d * seconds))
+        for f, d in ((2430.0, 0.5), (3710.0, 0.36), (5120.0, 0.26), (6880.0, 0.18))
+    )
+    mono = 0.7 * scrape + 0.45 * ring * np.clip(t / 0.01, 0, 1)
+    return np.stack([mono, _delayed(mono, 96)])
+
+
 KINDS: dict[str, Callable[[np.ndarray, float, np.random.Generator], np.ndarray]] = {
     "impact": _impact,
     "sub": _sub,
     "riser": _riser,
     "whoosh": _whoosh,
     "glitch": _glitch,
+    "reverse": _reverse,
+    "braam": _braam,
+    "shing": _shing,
 }
-DEFAULT_SECONDS = {"impact": "1.2", "sub": "2.5", "riser": "2", "whoosh": "0.8", "glitch": "0.4"}
+DEFAULT_SECONDS = {
+    "impact": "1.2",
+    "sub": "2.5",
+    "riser": "2",
+    "whoosh": "0.8",
+    "glitch": "0.4",
+    "reverse": "1",
+    "braam": "2.5",
+    "shing": "1.5",
+}
 
 
 def synth(spec: Spec) -> np.ndarray:

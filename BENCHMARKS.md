@@ -131,6 +131,34 @@ when a cut is re-timed; `analyze` refuses an audio-only file. Warm one-change re
 the wolf example (`bench/bench_reedit.py examples/wolf 1`): 0.92-1.36 s (1-2 segments),
 not the 0.83 s recorded before.
 
+## MONSTERS: a 47 s bespoke edit, one agent, MCP only (2026-11-23)
+
+The v1.0 anime edit was a draft refined by patches, and it looked like one. MONSTERS
+(`examples/monsters`) is the other end: 15 clips (6 Attack on Titan S1E1 + the 9 Demon Slayer
+clips, 129 s of 1080p23.976), a CC0 168 BPM drum and bass track, and an engine written for
+this edit (~330 lines of HTML/CSS/JS/GLSL) driven by a plan (69 cuts in beats, 17 type
+moments, 60 synthesised sounds). Every pass and look went through `bench/mcp_call.py`.
+
+| Call | Seconds | Note |
+|---|---|---|
+| ingest 6 AoT clips, cold | 13.7 | reply 3.76K chars |
+| fetch: music search (Openverse / Commons) | 0.5-14 per query | Openverse audio is mostly short samples: 8 queries to find 5 full tracks |
+| fetch: download 5 candidate tracks | 1.9-38.9 | |
+| flow, 6 AoT clips (1,977 frames) | 46.9 total | 2.8-16.5 per clip |
+| rotoscope Colossal Titan, 118 frames: first try / redo | 55.3 / 19.0 | first: SAM 0.89 but the white skull was lost; redo with skull clicks: 8.4 fps warm |
+| depth, 60 frames | 4.5 | 17 fps |
+| review: first (full) / after fixes / after a move of the media | 38.6 / 14-24 / 5.2 | score 74 -> 94 -> 92 -> 100 |
+| export, full re-render of 2,848 frames | 21.8 | 142 fps; ms/frame: wait 4.3, video 1.3, dom 1.05 |
+| patch one word's tilt + export | 0.1 + 2.3 | 2 of 48 segments (was 11 of 48, 6.2 s, before hidden type left the DOM) |
+
+What the lint caught and how each was fixed: type over a face (PRAY over a titan's face;
+"Silence." over Muzan's chin) -> moved; type at 1.1-2.9:1 (white over a flooded sunlit city,
+red over near-black) -> a Gaussian falloff under each type box (the subject redrawn over the
+type keeps full brightness, so it pops) and a brighter red. Not caught: the beat rules were
+skipped ("0.34 of onsets on the beat grid"): the ears call the 168 BPM track 112 BPM (a 3:2
+octave error); cuts are on the grid by construction (make_plan.py), not by lint.
+Loudness: -13.9 LUFS integrated, the limiter's -0.1 dBFS ceiling on the biggest hits.
+
 ## KinetixHTML's own budgets
 
 The regression guards (re-export, review loop, ingest, 20-minute export, proxies, suite)

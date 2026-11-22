@@ -1,0 +1,1539 @@
+{
+ "bpm": 168,
+ "offset": 34.15,
+ "frames": 2848,
+ "cuts": [
+  {
+   "beat": 0,
+   "at": 0,
+   "clip": "aot5.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     0.5,
+     "linear"
+    ]
+   ],
+   "in": "cut",
+   "push": 0.07
+  },
+  {
+   "beat": 8,
+   "at": 171,
+   "clip": "aot53.mp4",
+   "src": 0.3,
+   "speed": [
+    [
+     0,
+     0.6,
+     "linear"
+    ]
+   ],
+   "in": "luma"
+  },
+  {
+   "beat": 14,
+   "at": 300,
+   "clip": "aot53.mp4",
+   "src": 4.9,
+   "speed": [
+    [
+     0,
+     0.6,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 20,
+   "at": 429,
+   "clip": "ds31.mp4",
+   "src": 1.2,
+   "speed": [
+    [
+     0,
+     0.6,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 24,
+   "at": 514,
+   "clip": "aot54.mp4",
+   "src": 17.6,
+   "speed": [
+    [
+     0,
+     0.5,
+     "linear"
+    ]
+   ],
+   "in": "luma"
+  },
+  {
+   "beat": 27,
+   "at": 579,
+   "clip": "ds33.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 30.5,
+   "at": 654,
+   "clip": "aot4.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut",
+   "push": 0.12
+  },
+  {
+   "beat": 32,
+   "at": 686,
+   "clip": "aot5.mp4",
+   "src": 1.6,
+   "speed": [
+    [
+     0,
+     0.3,
+     "linear"
+    ],
+    [
+     40,
+     0.3,
+     "linear"
+    ],
+    [
+     128,
+     1.1,
+     "inCubic"
+    ]
+   ],
+   "in": "zoom",
+   "hit": 1.0,
+   "kiai": [
+    0.5,
+    0.35
+   ],
+   "matte": [
+    "mattes/aot5.matte.mp4",
+    0
+   ]
+  },
+  {
+   "beat": 38,
+   "at": 814,
+   "clip": "aot54.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     0.45,
+     "linear"
+    ],
+    [
+     20,
+     0.45,
+     "linear"
+    ],
+    [
+     43,
+     1.2,
+     "inCubic"
+    ]
+   ],
+   "in": "flash",
+   "hit": 0.7
+  },
+  {
+   "beat": 40,
+   "at": 857,
+   "clip": "aot54.mp4",
+   "src": 2.5,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "whip:270"
+  },
+  {
+   "beat": 41.5,
+   "at": 889,
+   "clip": "aot53.mp4",
+   "src": 14.7,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 42,
+   "at": 900,
+   "clip": "aot53.mp4",
+   "src": 9.0,
+   "speed": [
+    [
+     0,
+     1.2,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 43,
+   "at": 921,
+   "clip": "aot54.mp4",
+   "src": 5.4,
+   "speed": [
+    [
+     0,
+     1.3,
+     "linear"
+    ]
+   ],
+   "in": "whip:0"
+  },
+  {
+   "beat": 44,
+   "at": 943,
+   "clip": "aot53.mp4",
+   "src": 16.6,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 46,
+   "at": 986,
+   "clip": "aot54.mp4",
+   "src": 14.6,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "slash"
+  },
+  {
+   "beat": 48,
+   "at": 1029,
+   "clip": "aot54.mp4",
+   "src": 21.9,
+   "speed": [
+    [
+     0,
+     0.35,
+     "linear"
+    ],
+    [
+     25,
+     0.35,
+     "linear"
+    ],
+    [
+     64,
+     1.2,
+     "inCubic"
+    ]
+   ],
+   "in": "glitch",
+   "hit": 0.75
+  },
+  {
+   "beat": 51,
+   "at": 1093,
+   "clip": "aot54.mp4",
+   "src": 26.2,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 52.5,
+   "at": 1125,
+   "clip": "aot53.mp4",
+   "src": 19.3,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 53.5,
+   "at": 1146,
+   "clip": "aot15.mp4",
+   "src": 0.2,
+   "speed": [
+    [
+     0,
+     0.7,
+     "linear"
+    ]
+   ],
+   "in": "cut",
+   "depth": [
+    "depth/aot15.depth.mp4",
+    0
+   ]
+  },
+  {
+   "beat": 56,
+   "at": 1200,
+   "clip": "aot5.mp4",
+   "src": 5.3,
+   "speed": [
+    [
+     0,
+     1.4,
+     "linear"
+    ]
+   ],
+   "in": "zoom"
+  },
+  {
+   "beat": 58,
+   "at": 1243,
+   "clip": "aot54.mp4",
+   "src": 0.6,
+   "speed": [
+    [
+     0,
+     0.6,
+     "linear"
+    ]
+   ],
+   "in": "flash",
+   "hit": 0.6
+  },
+  {
+   "beat": 59.5,
+   "at": 1275,
+   "clip": "aot53.mp4",
+   "src": 9.6,
+   "speed": [
+    [
+     0,
+     1.3,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 60.5,
+   "at": 1296,
+   "clip": "aot4.mp4",
+   "src": 1.2,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 61.5,
+   "at": 1318,
+   "clip": "aot54.mp4",
+   "src": 3.3,
+   "speed": [
+    [
+     0,
+     1.5,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 62.5,
+   "at": 1339,
+   "clip": "aot53.mp4",
+   "src": 14.9,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 64,
+   "at": 1371,
+   "clip": "ds86.mp4",
+   "src": 5.84,
+   "speed": [
+    [
+     0,
+     0.3,
+     "linear"
+    ],
+    [
+     40,
+     0.3,
+     "linear"
+    ],
+    [
+     86,
+     1.3,
+     "inCubic"
+    ]
+   ],
+   "in": "glitch",
+   "hit": 1.0,
+   "kiai": [
+    0.72,
+    0.3
+   ],
+   "matte": [
+    "mattes/ds86.matte.mp4",
+    140
+   ]
+  },
+  {
+   "beat": 68,
+   "at": 1457,
+   "clip": "ds100.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     0.35,
+     "linear"
+    ],
+    [
+     15,
+     0.35,
+     "linear"
+    ],
+    [
+     43,
+     1.3,
+     "inCubic"
+    ]
+   ],
+   "in": "zoom",
+   "hit": 0.6
+  },
+  {
+   "beat": 70,
+   "at": 1500,
+   "clip": "ds98.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "whip:200"
+  },
+  {
+   "beat": 71.5,
+   "at": 1532,
+   "clip": "ds32.mp4",
+   "src": 0.4,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 72,
+   "at": 1543,
+   "clip": "ds120.mp4",
+   "src": 4.4,
+   "speed": [
+    [
+     0,
+     0.3,
+     "linear"
+    ],
+    [
+     20,
+     0.3,
+     "linear"
+    ],
+    [
+     64,
+     1.1,
+     "inCubic"
+    ]
+   ],
+   "in": "flash",
+   "hit": 0.8,
+   "kiai": [
+    0.5,
+    0.55
+   ]
+  },
+  {
+   "beat": 75,
+   "at": 1607,
+   "clip": "ds37.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 76,
+   "at": 1629,
+   "clip": "ds100.mp4",
+   "src": 4.3,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "luma"
+  },
+  {
+   "beat": 78,
+   "at": 1671,
+   "clip": "ds86.mp4",
+   "src": 7.3,
+   "speed": [
+    [
+     0,
+     0.45,
+     "linear"
+    ],
+    [
+     20,
+     0.45,
+     "linear"
+    ],
+    [
+     53,
+     1.1,
+     "inCubic"
+    ]
+   ],
+   "in": "cut",
+   "hit": 0.7
+  },
+  {
+   "beat": 80.5,
+   "at": 1725,
+   "clip": "ds65.mp4",
+   "src": 1.0,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "whip:0"
+  },
+  {
+   "beat": 82,
+   "at": 1757,
+   "clip": "ds120.mp4",
+   "src": 1.3,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 83.5,
+   "at": 1789,
+   "clip": "ds120.mp4",
+   "src": 3.6,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 84,
+   "at": 1800,
+   "clip": "ds98.mp4",
+   "src": 3.2,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 85,
+   "at": 1821,
+   "clip": "ds100.mp4",
+   "src": 1.6,
+   "speed": [
+    [
+     0,
+     0.8,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 86,
+   "at": 1843,
+   "clip": "ds86.mp4",
+   "src": 3.0,
+   "speed": [
+    [
+     0,
+     0.3,
+     "linear"
+    ],
+    [
+     15,
+     0.3,
+     "linear"
+    ],
+    [
+     64,
+     1.0,
+     "inCubic"
+    ]
+   ],
+   "in": "cut",
+   "hit": 0.85
+  },
+  {
+   "beat": 89,
+   "at": 1907,
+   "clip": "ds100.mp4",
+   "src": 5.2,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "slash"
+  },
+  {
+   "beat": 90.5,
+   "at": 1939,
+   "clip": "ds31.mp4",
+   "src": 3.8,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 92,
+   "at": 1971,
+   "clip": "ds65.mp4",
+   "src": 0.1,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 93,
+   "at": 1993,
+   "clip": "aot4.mp4",
+   "src": 0.5,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 93.5,
+   "at": 2004,
+   "clip": "ds37.mp4",
+   "src": 0.4,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 94,
+   "at": 2014,
+   "clip": "aot4.mp4",
+   "src": 1.6,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 94.5,
+   "at": 2025,
+   "clip": "ds32.mp4",
+   "src": 1.6,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 95.5,
+   "at": 2046,
+   "clip": "aot53.mp4",
+   "src": 9.9,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 96,
+   "at": 2057,
+   "clip": "aot53.mp4",
+   "src": 11.6,
+   "speed": [
+    [
+     0,
+     0.3,
+     "linear"
+    ],
+    [
+     30,
+     0.3,
+     "linear"
+    ],
+    [
+     64,
+     1.2,
+     "inCubic"
+    ]
+   ],
+   "in": "flash",
+   "hit": 1.0,
+   "kiai": [
+    0.6,
+    0.5
+   ]
+  },
+  {
+   "beat": 99,
+   "at": 2121,
+   "clip": "ds86.mp4",
+   "src": 8.7,
+   "speed": [
+    [
+     0,
+     0.8,
+     "linear"
+    ]
+   ],
+   "in": "whip:180",
+   "hit": 0.6
+  },
+  {
+   "beat": 101,
+   "at": 2164,
+   "clip": "aot53.mp4",
+   "src": 15.2,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 102,
+   "at": 2186,
+   "clip": "ds100.mp4",
+   "src": 5.5,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 103.5,
+   "at": 2218,
+   "clip": "aot54.mp4",
+   "src": 3.8,
+   "speed": [
+    [
+     0,
+     1.4,
+     "linear"
+    ]
+   ],
+   "in": "whip:270"
+  },
+  {
+   "beat": 105,
+   "at": 2250,
+   "clip": "ds98.mp4",
+   "src": 4.8,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 106,
+   "at": 2271,
+   "clip": "aot53.mp4",
+   "src": 17.4,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 106.5,
+   "at": 2282,
+   "clip": "ds120.mp4",
+   "src": 5.0,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 107,
+   "at": 2293,
+   "clip": "aot54.mp4",
+   "src": 15.3,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 108,
+   "at": 2314,
+   "clip": "ds65.mp4",
+   "src": 2.9,
+   "speed": [
+    [
+     0,
+     0.8,
+     "linear"
+    ]
+   ],
+   "in": "zoom",
+   "hit": 0.7
+  },
+  {
+   "beat": 112,
+   "at": 2400,
+   "clip": "aot53.mp4",
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     0.8,
+     "linear"
+    ]
+   ],
+   "in": "luma"
+  },
+  {
+   "beat": 115,
+   "at": 2464,
+   "clip": "ds86.mp4",
+   "src": 3.6,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 116,
+   "at": 2486,
+   "clip": "aot54.mp4",
+   "src": 0.3,
+   "speed": [
+    [
+     0,
+     0.6,
+     "linear"
+    ]
+   ],
+   "in": "flash",
+   "hit": 0.7
+  },
+  {
+   "beat": 118,
+   "at": 2529,
+   "clip": "ds33.mp4",
+   "src": 1.2,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 119,
+   "at": 2550,
+   "clip": "aot4.mp4",
+   "src": 2.2,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 119.5,
+   "at": 2561,
+   "clip": "ds37.mp4",
+   "src": 0.7,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 120,
+   "at": 2571,
+   "clip": "aot54.mp4",
+   "src": 4.4,
+   "speed": [
+    [
+     0,
+     1.5,
+     "linear"
+    ]
+   ],
+   "in": "whip:90"
+  },
+  {
+   "beat": 121.5,
+   "at": 2604,
+   "clip": "ds100.mp4",
+   "src": 2.4,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 122,
+   "at": 2614,
+   "clip": "aot53.mp4",
+   "src": 9.3,
+   "speed": [
+    [
+     0,
+     1.4,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 123,
+   "at": 2636,
+   "clip": "ds31.mp4",
+   "src": 2.4,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut"
+  },
+  {
+   "beat": 124,
+   "at": 2657,
+   "clip": "aot5.mp4",
+   "src": 2.8,
+   "speed": [
+    [
+     0,
+     0.35,
+     "linear"
+    ]
+   ],
+   "in": "zoom",
+   "matte": [
+    "mattes/aot5.matte.mp4",
+    0
+   ]
+  },
+  {
+   "beat": 128,
+   "at": 2743,
+   "clip": null,
+   "src": 0.0,
+   "speed": [
+    [
+     0,
+     1.0,
+     "linear"
+    ]
+   ],
+   "in": "cut",
+   "hit": 1.0
+  }
+ ],
+ "type": [
+  {
+   "style": "mono",
+   "text": "SHIGANSHINA  ·  YEAR 845",
+   "from": 1,
+   "to": 7
+  },
+  {
+   "style": "whisper",
+   "text": "they don't think.",
+   "from": 9,
+   "to": 13.5,
+   "side": "left",
+   "ink": true
+  },
+  {
+   "style": "whisper",
+   "text": "they don't feel.",
+   "from": 15,
+   "to": 19.5,
+   "side": "right",
+   "ink": true
+  },
+  {
+   "style": "whisper",
+   "text": "they only *hunger.*",
+   "from": 20.5,
+   "to": 23.6,
+   "side": "left"
+  },
+  {
+   "style": "voice",
+   "text": "Silence.",
+   "from": 27.6,
+   "to": 30.4
+  },
+  {
+   "style": "slam",
+   "text": "TITAN",
+   "from": 32,
+   "to": 38,
+   "behind": true
+  },
+  {
+   "style": "flash",
+   "text": "RUN",
+   "from": 44,
+   "to": 46,
+   "tilt": -4
+  },
+  {
+   "style": "flash",
+   "text": "HIDE",
+   "from": 46,
+   "to": 48,
+   "tilt": 3,
+   "outline": true
+  },
+  {
+   "style": "flash",
+   "text": "PRAY",
+   "from": 48,
+   "to": 51,
+   "tilt": -2,
+   "pos": [
+    90,
+    560
+   ]
+  },
+  {
+   "style": "decode",
+   "text": "DEMON",
+   "from": 64,
+   "to": 68,
+   "behind": true
+  },
+  {
+   "style": "stack",
+   "text": "KILL THEM ALL",
+   "from": 84,
+   "to": 89
+  },
+  {
+   "style": "tag",
+   "text": "01 — TITAN",
+   "from": 93,
+   "to": 93.5
+  },
+  {
+   "style": "tag",
+   "text": "02 — DEMON",
+   "from": 93.5,
+   "to": 94
+  },
+  {
+   "style": "tag",
+   "text": "01 — TITAN",
+   "from": 94,
+   "to": 94.5
+  },
+  {
+   "style": "tag",
+   "text": "02 — DEMON",
+   "from": 94.5,
+   "to": 95.5
+  },
+  {
+   "style": "build",
+   "text": "MONSTERS",
+   "from": 124,
+   "to": 128,
+   "behind": true
+  },
+  {
+   "style": "final",
+   "text": "MONSTERS",
+   "from": 128,
+   "to": 132.9
+  }
+ ],
+ "sfx": [
+  {
+   "src": "sfx:riser?seconds=2.86&seed=4",
+   "at": 8.5686,
+   "gain": 0.5
+  },
+  {
+   "src": "sfx:reverse?seconds=0.8&seed=2",
+   "at": 10.628599999999999,
+   "gain": 0.45
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=32",
+   "at": 11.1786,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:braam?seconds=2.4&seed=32",
+   "at": 11.4286,
+   "gain": 0.7
+  },
+  {
+   "src": "sfx:sub?seconds=2.2&seed=1",
+   "at": 11.4286,
+   "gain": 0.8
+  },
+  {
+   "src": "sfx:impact?seconds=1.4&seed=32",
+   "at": 11.4286,
+   "gain": 0.7
+  },
+  {
+   "src": "sfx:shing?seconds=1.6&seed=32",
+   "at": 11.4286,
+   "gain": 0.35
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=38",
+   "at": 13.5714,
+   "gain": 0.53
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=40",
+   "at": 14.0357,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=43",
+   "at": 15.1071,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:glitch?seconds=0.12&seed=44",
+   "at": 15.7143,
+   "gain": 0.22
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=46",
+   "at": 16.1786,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:glitch?seconds=0.12&seed=46",
+   "at": 16.4286,
+   "gain": 0.22
+  },
+  {
+   "src": "sfx:glitch?seconds=0.25&seed=48",
+   "at": 17.082900000000002,
+   "gain": 0.3
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=48",
+   "at": 17.1429,
+   "gain": 0.55
+  },
+  {
+   "src": "sfx:glitch?seconds=0.12&seed=48",
+   "at": 17.1429,
+   "gain": 0.22
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=56",
+   "at": 19.75,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=58",
+   "at": 20.7143,
+   "gain": 0.49
+  },
+  {
+   "src": "sfx:reverse?seconds=0.8&seed=2",
+   "at": 22.0571,
+   "gain": 0.405
+  },
+  {
+   "src": "sfx:glitch?seconds=0.25&seed=64",
+   "at": 22.7971,
+   "gain": 0.3
+  },
+  {
+   "src": "sfx:braam?seconds=2.4&seed=64",
+   "at": 22.8571,
+   "gain": 0.63
+  },
+  {
+   "src": "sfx:sub?seconds=2.2&seed=1",
+   "at": 22.8571,
+   "gain": 0.7200000000000001
+  },
+  {
+   "src": "sfx:impact?seconds=1.4&seed=64",
+   "at": 22.8571,
+   "gain": 0.63
+  },
+  {
+   "src": "sfx:shing?seconds=1.6&seed=64",
+   "at": 22.8571,
+   "gain": 0.35
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=68",
+   "at": 24.0357,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=68",
+   "at": 24.2857,
+   "gain": 0.49
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=70",
+   "at": 24.75,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=72",
+   "at": 25.7143,
+   "gain": 0.57
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=78",
+   "at": 27.8571,
+   "gain": 0.53
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=80",
+   "at": 28.5,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:glitch?seconds=0.12&seed=84",
+   "at": 30.0,
+   "gain": 0.22
+  },
+  {
+   "src": "sfx:glitch?seconds=0.12&seed=85",
+   "at": 30.3571,
+   "gain": 0.22
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=86",
+   "at": 30.7143,
+   "gain": 0.59
+  },
+  {
+   "src": "sfx:glitch?seconds=0.12&seed=86",
+   "at": 30.7143,
+   "gain": 0.22
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=89",
+   "at": 31.5357,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:reverse?seconds=0.8&seed=2",
+   "at": 33.4857,
+   "gain": 0.45
+  },
+  {
+   "src": "sfx:braam?seconds=2.4&seed=96",
+   "at": 34.2857,
+   "gain": 0.7
+  },
+  {
+   "src": "sfx:sub?seconds=2.2&seed=1",
+   "at": 34.2857,
+   "gain": 0.8
+  },
+  {
+   "src": "sfx:impact?seconds=1.4&seed=96",
+   "at": 34.2857,
+   "gain": 0.7
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=99",
+   "at": 35.1071,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=99",
+   "at": 35.3571,
+   "gain": 0.49
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=103",
+   "at": 36.7143,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=108",
+   "at": 38.3214,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=108",
+   "at": 38.5714,
+   "gain": 0.53
+  },
+  {
+   "src": "sfx:impact?seconds=0.9&seed=116",
+   "at": 41.4286,
+   "gain": 0.53
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=120",
+   "at": 42.6071,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:whoosh?seconds=0.5&seed=124",
+   "at": 44.0357,
+   "gain": 0.4
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=40",
+   "at": 44.2857,
+   "gain": 0.12
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=41",
+   "at": 44.4643,
+   "gain": 0.15
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=42",
+   "at": 44.6429,
+   "gain": 0.18
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=43",
+   "at": 44.8214,
+   "gain": 0.21
+  },
+  {
+   "src": "sfx:reverse?seconds=0.8&seed=2",
+   "at": 44.914300000000004,
+   "gain": 0.45
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=44",
+   "at": 45.0,
+   "gain": 0.24
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=45",
+   "at": 45.1786,
+   "gain": 0.27
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=46",
+   "at": 45.3571,
+   "gain": 0.3
+  },
+  {
+   "src": "sfx:impact?seconds=0.3&seed=47",
+   "at": 45.5357,
+   "gain": 0.32999999999999996
+  },
+  {
+   "src": "sfx:braam?seconds=3.0&seed=128",
+   "at": 45.7143,
+   "gain": 0.7
+  },
+  {
+   "src": "sfx:sub?seconds=2.2&seed=1",
+   "at": 45.7143,
+   "gain": 0.8
+  },
+  {
+   "src": "sfx:impact?seconds=1.4&seed=128",
+   "at": 45.7143,
+   "gain": 0.7
+  },
+  {
+   "src": "sfx:shing?seconds=1.6&seed=128",
+   "at": 45.7143,
+   "gain": 0.35
+  }
+ ],
+ "voice": {
+  "clip": "ds33.mp4",
+  "beat": 27,
+  "from": 0.0,
+  "until": 30.5
+ }
+}

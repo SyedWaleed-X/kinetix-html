@@ -56,6 +56,14 @@ def test_each_kind_is_shaped_as_its_name_says() -> None:
     pan = sfx.synth(sfx.parse("sfx:whoosh?seed=1"))
     first = len(pan[0]) // 4
     assert np.abs(pan[0][:first]).mean() > 3 * np.abs(pan[1][:first]).mean(), "starts left"
+    swell = _rms_tenths("sfx:reverse?seconds=1&seed=1")
+    assert max(range(10), key=swell.__getitem__) == 9 and swell[9] > 8 * swell[0], "into its end"
+    braam = sfx.synth(sfx.parse("sfx:braam?seed=1")).mean(axis=0)
+    assert _centroid(braam[: len(braam) // 2]) < 700, "low brass"
+    shing = sfx.synth(sfx.parse("sfx:shing?seed=1")).mean(axis=0)
+    assert _centroid(shing) > 2500, "metal rings high"
+    ring = _rms_tenths("sfx:shing?seed=1")
+    assert ring[1] > ring[5] > ring[9], "the ring decays"
 
 
 def test_drafts_place_effects_where_the_music_asks() -> None:

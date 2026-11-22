@@ -1,45 +1,44 @@
-# HANDOFF (Last Updated: 2026-11-22 23:59)
+# HANDOFF (Last Updated: 2026-11-23 01:30)
 
-- **Phase / Milestone:** v1.0.0 launch: Demon Slayer stress-test edit done (MCP only, lint 100),
-  real-time-shot bug fixed (ADR-084), benchmarks re-verified on HEAD, MIT LICENSE, README
-  rewritten with docs/media loops, pushed to github.com/SyedWaleed-X/kinetix-html.
-- **Active Goal:** two equal doors over one timeline.json + patch log: agents (MCP/CLI) and
+- **Phase / Milestone:** v1.0.x showcase: MONSTERS (`examples/monsters`, AoT x Demon Slayer,
+  47 s, own engine + plan.json) made through MCP, lint 100; 3 new sfx kinds (ADR-085);
+  README hero + timings replaced; V1.1.md = the roadmap for the next session.
+- **Active Goal:** two equal doors over one data file + patch log: agents (MCP/CLI) and
   people (`kinetix studio`); drafts that sound, hit and frame like an editor made them.
 
 - **Environment Status:** no server or browser left running. Working media lives OUTSIDE the
-  repo in the sibling folder `../kinetix-work/` (never committed): `demon-slayer/` (clips copied
-  from the user's episode folder, which is read-only; `cut/edit` = the final edit, `showcase.mp4`
-  = 9.24 MB 720p for GitHub's drag-and-drop), `wolf-demo/` (the Studio GIF's draft),
-  `profile/README.md` (the GitHub profile page source).
+  repo in `../kinetix-work/` (never committed): `monsters/edit/` (the live MONSTERS edit with
+  clips/ hardlinks, flow/, mattes/, depth/, assets/ music; `out.mp4` 74 MB), `monsters/
+  showcase.mp4` (9.45 MB 720p for GitHub drag-and-drop), `monsters/session.jsonl` (MCP
+  timings), `demon-slayer/` (v1.0 edit), `wolf-demo/` (Studio GIF draft), `profile/`.
+  Source episode folders on D: are read-only; never write there.
 - **Last Verified Command & Result:**
-  - Gate: ruff + ty clean; `pytest -n 3` 295 passed, 107 s wall incl. uv start-up.
-  - Rivals rerun (kinetix only): 10 s cold 10.8 / warm 1.1 / change 3.2 s; 60 s 20.1 / 1.2 /
-    3.4 s; full re-render 60 s 12.8-13.6 s; frame-exact every frame.
-  - bench_reedit wolf warm: 0.92-1.36 s (1-2 segments): the < 1 s budget is marginal now.
-  - Demon Slayer edit (BENCHMARKS.md table): full render 240 fps, one change 1.21 s, -14 LUFS.
+  - Gate: ruff + ty clean; pytest -n 3 295 passed, 123 s wall.
+  - MONSTERS: review 100 (beat rules skipped: tempo octave error, V1.1 §3); full render
+    21.7 s / 142 fps; patch one word + export 0.1 + 2.3 s (2 of 48 segments); -13.9 LUFS.
+  - New sfx kinds: tests/test_sfx.py shapes (reverse swell, braam low, shing high + decay).
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/runtime/draft.html` — real-time shots: exact cut frame
-  - `tests/test_director.py` — known-answer test for that
-  - `bench/demo_capture.py` — CDP screencast -> README WebP
-  - `docs/media/*.webp` — studio, demon-slayer, manga, wolf loops
-  - `LICENSE`, `pyproject.toml` — MIT + upstream NC roto note
-  - `README.md`, `BENCHMARKS.md`, `AGENTS.md`, `DECISIONS.md` (ADR-084), `HANDOFF.md`
-  - `bench/rivals/results.kinetix.json` — HEAD rerun numbers
+  - `src/kinetix/sfx.py`, `tests/test_sfx.py` — reverse, braam, shing kinds
+  - `examples/monsters/*` — bespoke engine, plan, how-to
+  - `docs/media/monsters.webp` (new hero), `docs/media/demon-slayer.webp` removed
+  - `README.md`, `BENCHMARKS.md` (MONSTERS table), `SKILL.md` (sfx kinds), `AGENTS.md`
+    (budgets), `DECISIONS.md` (ADR-085), `V1.1.md` (roadmap), `HANDOFF.md`
 - **Locked Invariants / Gotchas Discovered:**
-  - `start:` in a draw counts from the SCENE's first frame; full-length scenes need `frame:`.
-  - `patch` never extends /flows: re-timed cuts need /flows replaced (whole-clip `flow` works).
-  - Hits >= 0.75 add the negative flash after per-cut fx (it inverts a custom effect's colours).
-  - Lint skips beat/drop rules when the mix has no steady pulse: say so when quoting 100.
-  - Playwright's own video recorder needs a separate ffmpeg download: demo_capture uses CDP
-    `Page.startScreencast` instead; libwebp_anim merges identical frames (count != length).
-  - `bench_reedit.py` repeats values across runs: a second run hits the cache (0 segments).
-  - Earlier: Wikimedia needs PROJECT_URL in the UA; version bumps rebuild kinetix.exe.
-- **Exact Next 1–3 Steps:**
-  1. v1.1: `patch` re-flows re-timed cuts; ingest reply under 4K for many clips; `analyze`
-     on audio files; the re-edit budget back under 1 s (find where 0.83 -> 0.9-1.4 s went).
-  2. A shot-variety pass in `draft` (the anime edit repeated one shot ~5 times in 30 s).
-  3. Real actor retakes when such footage exists.
-- **Open questions for the user:** keep the Demon Slayer loop in docs/media (fan footage) or
-  swap it for a public-domain one.
+  - HTML layers: hidden (`display:none`) elements keep stale inline styles in the layer's
+    markup and dirty later segments: detach hidden type instead (11 -> 2 of 48 segments).
+  - `getBoundingClientRect` inside an HTML layer reads 0 (laid out offscreen): use known boxes.
+  - Falloff under type: Gaussian of distance outside the box, in `screen` space (uv shifts
+    with punch/push); hard edges read as a dark box.
+  - Ears tempo can be off by 3:2 (168 BPM DnB read as 112): fit a grid to onsets_s.
+  - `np.roll` as a delay wraps audio; use zero-padded `_delayed`.
+  - `fetch` needs the folder to exist; Openverse audio is mostly short samples.
+  - `bench/mcp_call.py` truncates replies at 4,000 chars: use the CLI `--json` for long ones.
+  - Moving media files does not invalidate segments (content-addressed): review stayed 5.2 s.
+- **Exact Next 1–3 Steps:** (all in `V1.1.md`)
+  1. Engine vocabulary in `draft`: transition library, type styles as data, per-act looks,
+     type falloff; fix tempo octave errors so the lint judges rhythm.
+  2. AX fixes: patch re-flows, analyze on audio, ingest reply < 4K, fetch mkdir/min_seconds.
+  3. Win back the warm re-edit budget (< 1 s) and keep roto/depth models resident.
+- **Open questions for the user:** keep fan-footage loops in the README or swap for PD/original.
 
-- **Read On Demand:** `DECISIONS.md` ADR-084 | `BENCHMARKS.md` stress test | `PLAN.md` v1.0
+- **Read On Demand:** `V1.1.md` | `examples/monsters/README.md` | `BENCHMARKS.md` MONSTERS

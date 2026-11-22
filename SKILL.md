@@ -33,7 +33,9 @@ and rewriting files. Today:
    Switch with `/cuts/[drops]/fx/0/on` = false: an effect that is off renders nothing, so
    it costs no re-render. Sound effects: `/sfx` = [{"src": "sfx:riser?seconds=2&seed=0",
    "at": <edit s>, "gain": 0.45}, ...]; kinds impact, sub, riser (place it to END on the
-   hit), whoosh (centre it on the move), glitch; synthesised offline, same name = same
+   hit), whoosh (centre it on the move), glitch, reverse (a swell: place it to END on the
+   hit), braam (trailer brass: biggest hits, title slams), shing (a blade: sword moves,
+   type slams); synthesised offline, same name = same
    sound, so patching a value needs no files. In your own code: `k.audio('sfx:...', {at})`.
    A recorded sound works the same way: `fetch` it (below) and put its `path` in `src`.
    Vertical: `draft(aspect="9:16")` reframes wider footage per shot: `/cuts/i/crop` =
