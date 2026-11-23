@@ -40,6 +40,26 @@ for this request before the first tool call. 3. Read the doc you need:
   then `uv run python bench/mcp_call.py <tool> '<json args>'` (`--list` for tools). Restart
   the server after any code change: it keeps running the code it started with.
 
+## The bar: god-tier is the floor (SHOWCASE45 cost three review rounds by missing it)
+The minimum for any job is the best result this machine can produce, verified. Everything
+the user imagines goes on top of that floor; it is never a substitute for it.
+- **Best tool first, not the first tool that runs.** Before each stage, inventory what is
+  already here: this editor's capabilities, cached models (`models/`, `~/.cache/huggingface`,
+  `.kinetix-cache/`), installed libraries. Pick by measured quality for this job. If something
+  clearly better is one download away, get it (`resources.md` rules) and say so. When two tools
+  disagree, run both and reconcile (a median, or the one with known truth).
+  Example: song lyrics from `captions(song=true)` alone were wrong and 0.5 s off. whisper
+  large-v3-turbo (already cached) plus a wav2vec2 CTC aligner fixed them in minutes.
+- **Verify every claim with a measurement or a picture, at every step, not at the end.**
+  Measure: hits from the audio, words from the vocal stem, loudness from the file. Look at
+  every frame of anything tracked or timed to a word (full-size frames for positions). Run
+  `review` after each build, not once before delivery. A number you did not measure is a guess:
+  label it as one.
+- **Masterclass, not bloat.** The best approach is usually the simplest correct one, done
+  exactly: fewer, better effects; one tool that is right over three that are close.
+- **The user's ear and eye outrank every model.** When they say a word or a timing is wrong,
+  they are right; find out why the tool missed it and fix the method, not just the instance.
+
 ## How we work (this loop produced every win so far)
 1. **Understand**: read the code; search primary sources for fast-moving APIs (WebCodecs,
    MCP SDK, SAM/MatAnyone, torch wheels, GSAP). Never guess a signature.

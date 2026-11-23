@@ -12,6 +12,11 @@ Read `EDIT_PLAYBOOK.md` (the craft: what separates great from slop), sections 1,
 the lint measures). Where they disagree with the user's request, the user wins: say so.
 
 ## The rules that make it fast
+0. **Inventory, then pick the best.** In the plan, name the best tool for each stage you will
+   run, and how you will verify its output (AGENTS.md "The bar"). For lyrics that means
+   `captions(song=true)`, then whisper large-v3-turbo on the vocal stem, then CTC alignment of
+   the corrected lines. For beats it means attacks measured from the audio. For tracked
+   overlays it means per-frame tracks, checked every frame.
 1. **Cheapest signal first.** Probe before ingest, ingest before AI passes, AI passes only on
    the shots you will use. Read one-line manifests and JSON; look at pictures only to judge taste.
 2. **Everything is cached by content** (`.kinetix-cache/`): a second run of any pass is free.
