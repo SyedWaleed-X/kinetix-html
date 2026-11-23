@@ -40,7 +40,16 @@ audio = [
     "faster-whisper>=1.2",
     "soundfile>=0.13",
 ]
-all = ["kinetix-html[roto,audio]"]
+# Word-timed lyrics from loud music (ADR-092): BS-RoFormer vocal separation (0.3.10 is the
+# architecture of the viperx ep_317 checkpoint; 1.x is a different model) + Qwen3-ASR /
+# ForcedAligner through transformers (roto tier). torch stays the roto tier's pinned cu130.
+lyrics = [
+    "kinetix-html[roto,audio]",
+    "bs-roformer==0.3.10",
+    "rotary-embedding-torch==0.9.2",
+    "beartype==0.23.1",
+]
+all = ["kinetix-html[roto,audio,lyrics]"]
 
 [project.scripts]
 kinetix = "kinetix.cli:app"

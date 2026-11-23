@@ -45,6 +45,7 @@ from kinetix import export as export_pass
 from kinetix import faces as faces_pass
 from kinetix import fetch as fetch_pass
 from kinetix import flow as flow_pass
+from kinetix import lyrics as lyrics_pass
 from kinetix import proxy as proxy_pass
 from kinetix import reframe as reframe_pass
 from kinetix import (
@@ -1793,28 +1794,41 @@ class Captions:
 
 
 def captions(
-    src: str, out: str = "", start: int = 0, end: int = 0, max_chars: int = 32
-) -> Captions:
+    src: str, out: str = "", start: int = 0, end: int = 0, max_chars: int = 32,
+    song: bool = False,
+) -> Captions:  # fmt: skip
     """What a clip says, as readable caption phrases (balanced lines <= max_chars,
     no line ending on "and"/"the"), each word timed in clip SECONDS. All phrases go to a
     JSON file (`out`, e.g. "my-edit/captions.json"); the reply previews a few. start/end:
-    clip frames. Cost: whisper, ~1 min of speech/s on the GPU (~1x real time on CPU), then
-    cached. In the edit: `const lines = k.data('captions.json')`; per frame
-    `K.captionInto(el, K.caption(seconds, lines.value))`; style words by meaning in CSS.
+    clip frames. Cost: whisper, ~1 min of speech/s on the GPU, then cached. song=true: lyrics
+    of music, even loud (vocals separated, Qwen3-ASR; ~14 s/min first). In the edit:
+    `const lines = k.data('captions.json')`; per frame `K.captionInto(el, K.caption(seconds,
+    lines.value))`.
     """
     started = time.perf_counter()
-    seen = analyze(src, words=True)
-    full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
-    fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
-    words = [ears.Word(**w) for w in full.get("words") or []]
-    notes = list(seen.notes)
+    notes: list[str] = []
+    if song:  # an audio file is fine here: analyze needs a picture, the lyrics pass does not
+        info = media.probe(Path(src))
+        fps = info.video.fps if info.video else Fraction(100)
+        heard = lyrics_pass.transcribe(Path(src))
+        words = [ears.Word(round(a * fps), max(round(a * fps) + 1, round(b * fps)), w)
+                 for a, b, w in heard.words]  # fmt: skip
+        frames, stamp = round(info.duration_s * fps), f"{info.sha256}-lyrics"
+        notes.append(f"lyrics of {Path(src).name} ({heard.language}); vocals stem: {heard.vocals}")
+    else:
+        seen = analyze(src, words=True)
+        full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+        fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
+        words = [ears.Word(**w) for w in full.get("words") or []]
+        frames, stamp = seen.frames, seen.path
+        notes += list(seen.notes)
     if not words:
-        notes.append("no speech found (or the audio tier is missing): no phrases")
+        notes.append("no words found: no phrases (song=true for music with vocals)")
     first = max(0, start)
-    last = seen.frames if end <= 0 else end
+    last = frames if end <= 0 else end
     window = [w for w in words if w.end_frame > first and w.start_frame < last]
     found = captions_pass.phrases(window, fps, max_chars=max_chars)
-    key = cache.key_of("captions", seen.path, first, last, max_chars)
+    key = cache.key_of("captions", stamp, first, last, max_chars)
     path = cache.entry("captions", key, ".json")
     with cache.atomic_output(path) as tmp:
         tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")

@@ -910,7 +910,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         request = json.loads(body or b"{}")
         doc, _ = timeline.read(edit.parent / api.DATA_FILE)
         source = str(request.get("source", "music"))
-        spoken = words.transcribe(edit.parent, doc, source, str(request.get("model", "small")))
+        spoken = words.transcribe(edit.parent, doc, source, str(request.get("model", words.LYRICS)))
         words.save(edit.parent, source, spoken)
         return _json({"source": source, "count": len(spoken), "key": data_key(edit)})
 
@@ -923,6 +923,15 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         path = words.export(
             spoken, str(request.get("format", "srt")), folder, str(request.get("name", "words"))
         )
+        return _json({"path": path.resolve().as_posix()})
+
+    def vocals_request(_query: dict[str, str], body: bytes) -> Route:
+        # The source's isolated vocals as a WAV wherever the person wants it (ADR-092).
+        request = json.loads(body or b"{}")
+        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+        folder = str(request.get("folder") or edit.parent.resolve())
+        path = words.export_vocals(edit.parent, doc, str(request.get("source", "music")), folder,
+                                   str(request.get("name", "vocals")))  # fmt: skip
         return _json({"path": path.resolve().as_posix()})
 
     def review_request(_query: dict[str, str], _body: bytes) -> Route:
@@ -961,6 +970,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             "/__kinetix/studio/review": review_request,
             "/__kinetix/studio/words": words_request,
             "/__kinetix/studio/words/export": words_export_request,
+            "/__kinetix/studio/words/vocals": vocals_request,
             "/__kinetix/studio/roto/mask": lambda _q, body: _json(
                 roto_mask(edit, json.loads(body or b"{}"))
             ),

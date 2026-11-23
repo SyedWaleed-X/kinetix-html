@@ -1,0 +1,57 @@
+# WORKFLOW — the default plan every agent starts from
+
+Read this before any job, then write YOUR plan for THIS request (5-15 lines: which stages,
+which tools, what you will hand back) and run only what it needs. A person may ask for the
+whole edit, or only "split and name these clips", "give me the lyrics", "cut him out of this
+shot". Same toolbox, smallest path. **Quality and speed both, always**: never trade one away
+silently; say what you skipped and why.
+
+## The rules that make it fast
+1. **Cheapest signal first.** Probe before ingest, ingest before AI passes, AI passes only on
+   the shots you will use. Read one-line manifests and JSON; look at pictures only to judge taste.
+2. **Everything is cached by content** (`.kinetix-cache/`): a second run of any pass is free.
+   Never redo a pass to "be sure"; read its cached result.
+3. **One GPU model at a time** (12 GB budget): separation 3.3 GB, Qwen3-ASR 5.2 GB, aligner
+   2.5 GB, SAM2/MatAnyone2, depth. Each stage frees before the next loads. Batch inside a stage.
+4. **Edit data, not files**: `patch` (~100 chars) beats rewriting edit.html (40-90K chars).
+5. **Bounded replies** (< 4K chars); full results live in files you name.
+6. **Long runs in the background**, waited on with a condition; never `| tail` a long run.
+7. **Never destroy the user's footage.** Originals are never moved, renamed, re-encoded or
+   deleted unless the user names that action. Everything derived goes next to them in a
+   folder you create, or into the edit folder.
+
+## Stages (pick, don't march)
+| # | Stage | Tools | Output | Typical cost |
+|---|---|---|---|---|
+| 0 | **Plan** | this file, `HANDOFF.md`, the request | 5-15 line plan | 0 tool calls |
+| 1 | **Inventory** | `probe`, `ingest` | per file: kind (footage / song / voice / still), length, fps, size, audio | ingest 9 clips cold ~10-70 s, warm < 1 s |
+| 2 | **Shots** (planned, PLAN E2) | shot cuts + VLM names | `<source>/shots/NN_name_1.6s.mp4` + `shots.json`, one line per shot | ~0.3 s/shot target |
+| 3 | **Understand**, only what the job uses | `captions(song=true)` lyrics; `captions` speech (any language whisper knows; Japanese works); beats/drops from `ingest`/`draft`; `faces`; `match_cuts`; `rotoscope`/`depth`/`flow` on chosen ranges | timed words, beats, drops, mattes | lyrics 81 s song: 38 s cold, 0.05 s cached; roto 8 fps; depth 17-22 fps |
+| 4 | **Plan the edit as data** | the stage-3 files | beat grid, sections, shot picks by manifest line, type moments from lyrics, sfx, transitions: written down before building | 0 GPU |
+| 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
+| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames` | lint 100 + frames that pass the taste bar | review 3-9 s |
+| 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | 1080p60 heavy edit ~60 fps |
+
+## Recipes (the plan for common requests)
+| Request | Stages | Notes |
+|---|---|---|
+| "Split / rename the clips in X" | 1, 2 | write into `X/shots/`; originals untouched; hand back the manifest lines |
+| "What are the lyrics / subtitle this" | 1, 3 | `captions(src, song=true)` for music, plain `captions` for speech; SRT from the Studio's WORDS page or the JSON |
+| "Just the vocals" | 3 | Studio WORDS → export vocals (BS-RoFormer stem, cached) |
+| "Cut him out of this shot" | 1, 3 (roto) | `rotoscope` on the shot's range; the Studio's ROTO page for clicks |
+| "Make an edit of these clips to this song" | 1-7 | lyrics + beats decide type and cuts; SKILL.md + the showcase bar decide taste |
+| "Do my pins" | 6 | `review` lists them; do each; patch `/notes/i/done` + `reply` |
+| "Live: do my pins as I drop them" | 6 | Monitor on `uv run python -m kinetix.pins "<edit folder>"` |
+
+## Where things live
+- **Source folder** (the user's): originals, untouched. Derived beside them: `shots/` +
+  `shots.json` (safe to delete; rebuilt from cache in seconds).
+- **Edit folder**: `edit.html`, `timeline.json` (the edit's data), `directives.json` (pins),
+  `clips/` (hardlinks, no copies), `assets/` (fetched, credited in CREDITS.txt), `mattes/`,
+  `depth/`, `flow/`, `.kinetix/` (words.json, pins/*.jpg, review.json, patch log), `out.mp4`.
+- **Project**: `.kinetix-cache/` (content-addressed passes, stems, analyses), `models/`
+  (weights, `kinetix models`), `bench/` (spikes), `../kinetix-work/` (big media, renders).
+
+## Hand back, every time
+Built (paths), measured (seconds, counts, lint), left (what you skipped and why), and the next
+best step. If a request is ambiguous in a way that changes the work, ask ONE question first.

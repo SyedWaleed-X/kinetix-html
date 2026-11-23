@@ -128,20 +128,27 @@
   function words(m) {
     const w = (m.words && m.words.words) || [];
     const sources = (m.word_sources || []).map((s) => `<option ${m.words.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('');
+    const engine = (side.querySelector('#kx-model') || {}).value || ((m.words.source || 'music') === 'music' ? 'lyrics' : 'small');
     const said = w.map((u, k) => `<span data-word="${k}" data-seek="${Math.round(u.t0 * m.fps)}">${esc(u.w)}</span>`).join(' ');
-    return `<h3>WORDS <span class="dim">· speech to text (faster-whisper, on your GPU)</span></h3>
+    return `<h3>WORDS <span class="dim">· song lyrics + speech to text, timed to the word</span></h3>
       ${box('Transcribe', `<div class="row"><select id="kx-src">${sources}</select>
-        <select id="kx-model" title="bigger = better + slower"><option>small</option><option>medium</option><option>large-v3-turbo</option></select>
+        <select id="kx-model" title="songs: lyrics · speech: whisper">
+          <option value="lyrics" ${engine === 'lyrics' ? 'selected' : ''}>lyrics (songs: vocals separated → Qwen3-ASR)</option>
+          <option value="small" ${engine === 'small' ? 'selected' : ''}>whisper small (speech, fastest)</option><option value="medium" ${engine === 'medium' ? 'selected' : ''}>whisper medium</option>
+          <option value="large-v3-turbo" ${engine === 'large-v3-turbo' ? 'selected' : ''}>whisper large-v3-turbo (speech, best)</option></select>
         <button class="go" id="kx-transcribe">${wordsBusy ? 'transcribing…' : 'transcribe'}</button></div>
-        <p class="dim">music = the edit's song · clip = speech in a clip, placed where the edit plays it · export = the finished mix.
-        The first run loads the model (a few seconds); then it is cached. Words appear on the timeline's bottom lane.</p>`)}
+        <p class="dim"><b>lyrics</b> isolates the voice first (BS-RoFormer), then Qwen3-ASR writes it and an aligner times every word:
+        right for loud, bass-boosted or fast songs (~40 s the first time for a 1:20 song, instant after).
+        <b>whisper</b> is for clean speech in clips. Words appear on the timeline's bottom lane.</p>`)}
       ${w.length ? box(`${w.length} words from ${esc(m.words.source)}`, `<div class="words">${said}</div>`) : ''}
       ${box('Export the words anywhere', `<div class="row"><select id="kx-fmt"><option value="srt">SRT subtitles</option>
         <option value="txt">plain text</option><option value="json">JSON (word times)</option></select>
         <input id="kx-name" value="${esc((m.page || 'edit').replace(/\.html$/, ''))}-words" style="width:150px"></div>
         <input id="kx-folder" value="${esc(m.folder || '')}" title="any folder on this computer: it is created if missing">
         <div class="row"><button class="go" id="kx-export">export</button><span id="kx-out" class="dim"></span></div>`)}
-      ${box('Loud edit music?', `<p>Whisper rarely hears lyrics under a loud mix. Type them instead, exactly where they go:</p>
+      ${box('Just the vocals', `<p>Isolate the voice of the selected source as a WAV (into the folder above): the editor as a vocal remover.</p>
+        <div class="row"><button id="kx-vocals">export vocals</button><span id="kx-vout" class="dim"></span></div>`)}
+      ${box('Still wrong or missing?', `<p>Very buried vocals can still slip. Type the words exactly where they go:</p>
         <div class="row"><button data-pin-mode="text">T words on screen</button><span class="dim">from the playhead to where you click</span></div>`)}`;
   }
 
@@ -174,7 +181,7 @@
       The agent writes ✓ and a reply on each pin when done.</li></ol>`],
     ['How to rotoscope (cut a subject out)', `<p>ROTO page → <b>roto</b> on a shot → click the subject, Shift-click the background → Enter.
       The matte is saved in <code>mattes/</code> and drafts put titles behind the subject.</p>`],
-    ['How to transcribe', `<p>WORDS page → pick a source (song, a clip, or the export) → transcribe. Words land on the timeline's bottom lane;
+    ['How to transcribe (lyrics too)', `<p>WORDS page → pick a source (song, a clip, or the export) and an engine: <b>lyrics</b> for songs (the voice is isolated first, then Qwen3-ASR + an aligner time each word), <b>whisper</b> for speech → transcribe. Words land on the timeline's bottom lane;
       click one to jump there. Export as SRT / TXT / JSON into any folder. For lyrics buried in loud music, use <b>T words on screen</b> pins.</p>`],
     ['Beats, bars and drops', `<p>BEATS page: tempo, bars to jump to. Ruler ticks are beats, D1… are drops. <kbd>B</kbd> snaps to beats.</p>`],
     ['Speed curves and effects', `<p>Select a shot, <kbd>E</kbd>: drag speed points and their ease handles; tick effects on/off, 1-9 toggles, add from the menu.</p>`],
@@ -231,7 +238,7 @@
   side.addEventListener('input', (e) => { if (e.target.id === 'kx-find') render(); });
   side.addEventListener('keydown', (e) => e.stopPropagation()); // typing here is not a shortcut
   side.addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-key],[data-pin-mode],[data-copy],[data-unpin],[data-roto],[data-seek],#kx-transcribe,#kx-export');
+    const t = e.target.closest('[data-key],[data-pin-mode],[data-copy],[data-unpin],[data-roto],[data-seek],#kx-transcribe,#kx-export,#kx-vocals');
     if (!t) return;
     const m = S.model;
     if (t.dataset.key) { press(t.dataset.key, t.dataset.key.slice(3).toLowerCase()); return; }
@@ -259,6 +266,14 @@
       wordsBusy = false; render();
       if (answer) S.say(answer.count ? `✓ ${answer.count} words from ${answer.source}: they are on the timeline's bottom lane`
         : `no words heard in ${answer.source} (instrumental, or a voice buried under a loud mix): type them with T words on screen`, !answer.count);
+      return;
+    }
+    if (t.id === 'kx-vocals') {
+      const source = document.getElementById('kx-src').value;
+      S.say(`isolating the vocals of ${source}… (~14 s per minute the first time)`);
+      const answer = await S.post('/__kinetix/studio/words/vocals', { source,
+        folder: document.getElementById('kx-folder').value, name: `${document.getElementById('kx-name').value}-vocals` });
+      if (answer) { document.getElementById('kx-vout').innerHTML = `saved: <code>${esc(answer.path)}</code>`; copy(answer.path, `the path ${answer.path}`); }
       return;
     }
     if (t.id === 'kx-export') {

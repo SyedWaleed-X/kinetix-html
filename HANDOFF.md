@@ -1,46 +1,47 @@
 # HANDOFF (Last Updated: 2026-11-23)
 
-- **Phase / Milestone:** Phase E1 + E1.5 done on branch `v1.1-phase-e1` (not pushed). Grand plan:
-  `V1.1.md`; phase table: `PLAN.md` Phase E. Next: E2 (ready footage) or the E4 visual pass.
+- **Phase / Milestone:** Phases E1, E1.5, E1.6 done on branch `v1.1-phase-e1` (not pushed):
+  Studio errors, tempo, pins, pages/panels, Words, LYRICS of loud songs, WORKFLOW.md. Next: E2.
 - **Active Goal:** two equal doors over one data file + patch log: agents (MCP/CLI) and people
-  (`kinetix studio`); a person points at the picture, an agent knows exactly what and where.
+  (`kinetix studio`); the editor knows the footage, the words, the lyrics and the beats.
 
-- **Environment Status:** no server left running. `starter-clips-draft/` (gitignored) holds 3
-  dogfood pins (2 spots, 1 text pin) in `directives.json`. beat_this lives only in the
-  scratchpad (`--no-deps` install, see ADR-091); the project does not depend on it.
+- **Environment Status:** nothing of ours running (a `kinetix studio` Home started 7:36 PM is
+  the user's: it held kinetix.exe, so `uv sync` failed; the 3 lyrics packages were installed
+  with `uv pip install --no-deps` from the lock instead: run `uv sync --extra all` once it is
+  closed). Lyrics weights in `models/lyrics/` (hardlinks; the converted Qwen -hf folders and
+  the BS-RoFormer checkpoint; spike copies in the session scratchpad are disposable).
 - **Last Verified Command & Result:**
-  - Gate: ruff + format + ty clean; `pytest -n 3`: 305 passed in 90.4 s (92 s wall).
-  - Browser (1440x900): pages switch, a text pin made in 3 clicks, WORDS transcribed a 2:47
-    instrumental in 3.0 s (0 words, said plainly); ae_showcase opens (ADR-087).
-  - Beat This!: DnB 166.7 / phonk 93.7 / 99 BPM 100.0 / speech 0 beats (ours 168.5/92.3/99.4/152).
+  - Gate: ruff + format + ty clean; `pytest -n 3`: 308 passed in 108 s (120 s wall; the lyrics GPU test is 20-45 s of it).
+  - Lyrics: burn.mp3 130 words, cold 37.8 s, cached 0.05 s; MCP captions(song=true) 2.5 s,
+    3.8K chars; Studio WORDS on ae_showcase: 92 words on the edit's clock in 0.5 s (cached).
+  - Tool context: 14.66K chars (19 tools + instructions), budget 15K.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/runtime/studio_panels.js` NEW: pages, panels, guides, prompts
-  - `src/kinetix/runtime/studio.html` layout, pin modes, lanes, ruler
-  - `src/kinetix/words.py` NEW: transcribe, place, export words
-  - `src/kinetix/studio.py` words/unpin/panels routes, text pins
-  - `src/kinetix/pins.py` + `watch()`: live pin stream for agents
-  - `bench/beat_this_spike.py` Beat This! vs grid fit
-  - `tests/test_words.py` NEW, `tests/test_studio.py` +1 browser test
-  - `V1.1.md`, `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md` (ADR-089..091)
+  - `src/kinetix/lyrics.py` NEW: separate, segment, transcribe, align
+  - `src/kinetix/words.py` lyrics engine, vocals export, sources
+  - `src/kinetix/api.py` `captions(song=true)` for agents
+  - `src/kinetix/studio.py`, `runtime/studio_panels.js` engine choice, vocals export
+  - `src/kinetix/mcp_server.py` instructions point to WORKFLOW
+  - `WORKFLOW.md` NEW: the agents' default plan
+  - `pyproject.toml`, `uv.lock` (`lyrics` extra), `vendor.toml` (checkpoint pin)
+  - `bench/lyrics_spike.py` the measured spike (subagent)
+  - `tests/test_lyrics.py` NEW (4, one GPU); test_words real-speech test dropped (covered)
+  - `DECISIONS.md` ADR-092, `PLAN.md`, `V1.1.md`, `ARCHITECTURE.md`, `AGENTS.md`
 - **Locked Invariants / Gotchas Discovered:**
-  - Panels act ONLY through `window.studio` (model, seek, edit, post, say, openNote, openRoto);
-    studio.html fires `studio:model` / `studio:frame` events. Keep panel code out of studio.html.
-  - Agents work in turns: pins reach them by a pasted prompt or by `python -m kinetix.pins
-    <folder>` under a Monitor (one JSON line per new pin). Nothing else wakes an agent.
-  - `uv run --with <pkg>` can install a CPU torch from PyPI that shadows CUDA torch: install
-    torch-ecosystem extras with `uv pip install --no-deps` (torchaudio from the cu130 index).
-  - beat_this hides torch 2.11's weights_only failure behind "Could not load the checkpoint":
-    pass the local checkpoint path (torch hub cache) to see/avoid it.
-  - Opening the note bar shrinks the picture: take screenshots AFTER opening it when driving clicks.
-  - Bash heredocs with backticks/`${}` break: write patch scripts with the file tool.
-  - From earlier this session: bespoke engines' fields stay `own`; `<\/script>` in inline JS;
-    librosa tracks on a MEDIAN onset envelope; pins track only draft-engine edits.
-- **Exact Next 1–3 Steps:**
-  1. E2: anime shot cuts on the motion thumb; `ingest(split=true)` shot manifest; Qwen3-VL spike.
-  2. E4 visual pass (CapCut top-left tabs with thumbnails, DaVinci track headers, Export page:
-     matte alpha/PNG, audio, stills to a chosen folder; drag-drop import into an open edit).
-  3. E5: Beat This! downbeats as real bars + speech rejection (ADR-091: deps via --no-deps tier).
-- **Open questions for the user:** E2 or the E4 visual pass first; OK to add Beat This!
-  (torchaudio + 81 MB) and a Qwen3-VL tier (~4-8 GB) if their spikes earn it.
+  - One CUDA model at a time: separation 3.3 GB, Qwen3-ASR 5.2 GB, aligner 2.5 GB: each is
+    deleted + `empty_cache` before the next (the user saw 11 GB while tests and the spike ran).
+  - bs-roformer must stay 0.3.10 (1.x is another architecture); torch 2.11 removed
+    sdp_kernel: `lyrics.separate` patches Attend.flash_attn to plain SDPA. fp16 only (bf16 fails).
+  - Qwen3-ASR loads with `.to("cuda")`, not device_map (needs accelerate, not shipped).
+  - Cap generate at 8 tokens per second of audio: a repetition loop ran 41 s for 2 words.
+  - `captions(song=true)` works on audio-only files (analyze refuses them).
+  - Earlier this session: panels act only through `window.studio`; pins track only draft
+    edits; `uv run --with` can shadow CUDA torch; librosa tracks on the MEDIAN envelope.
+- **Exact Next 1–3 Steps:** (V1.1.md Phase 2 + Phase 4)
+  1. E2 footage workflow: anime shot cuts, `<source>/shots/` + shots.json (Qwen3-VL names),
+     speaker diarization spike, language per clip.
+  2. E4 visual pass: CapCut top-left tabs, DaVinci lane headers, an Export page for everything.
+  3. E5: Beat This! downbeats as bars; words through spliced songs (`musicSegs`).
+- **Open questions for the user:** BS-RoFormer weights have no stated licence (OK locally);
+  which diarization model is acceptable (pyannote's weights are gated behind a HF login).
 
-- **Read On Demand:** `V1.1.md` | `PLAN.md` Phase E | ADR-086..091 | `runtime/studio_panels.js`
+- **Read On Demand:** `WORKFLOW.md` | `V1.1.md` | `PLAN.md` Phase E | ADR-086..092

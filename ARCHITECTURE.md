@@ -34,6 +34,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `export` | plan -> render dirty segments -> splice + audio mux -> verify frame count |
 | `proxy` | the proxy pass: GOP-8 Annex B + offsets/keyframes + audio + motion thumb; `decodable`, `rgb_blocks`, `gray_video_command`, `cached_proxy` |
 | `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis: librosa's tracker, then `grid_tempo` picks tempo x {1, 2, 1/2, 3/2, 2/3, 4/3, 3/4} by grid-vs-onset F-measure (ADR-086), beats held to it, `accent_frames` for the lint's pulse; spaced top-k |
+| `lyrics` | word-timed lyrics of loud music (ADR-092): BS-RoFormer vocals (cached stem) -> sung segments <= 12 s -> batched Qwen3-ASR-1.7B -> batched Qwen3-ForcedAligner -> repairs; one CUDA model at a time; doors: WORDS engine `lyrics`, export vocals, `captions(song=true)` |
 | `words` | the Studio's WORDS page (ADR-089): faster-whisper over the music / a clip / the export, placed on the edit's clock, `.kinetix/words.json`, SRT/TXT/JSON export to any folder |
 | `pins` | a Studio note made agent-ready (ADR-088): `kinds_of` (sfx/vfx/text/cut/speed/look), m:ss + bar.beat, `follow` (Lucas-Kanade on half-size proxy luma, fwd+back, stops at 2 px FB error), crop-window mapping |
 | `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid (red frames for flagged tiles) |

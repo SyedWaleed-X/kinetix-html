@@ -51,6 +51,15 @@ url = "https://huggingface.co/depth-anything/Video-Depth-Anything-Small/resolve/
 sha256 = "13379300b739e659f076a59d52e9801bd8d38c541a7e71f73bbca4dcfb013609"
 size = 116440756
 
+[models.bs_roformer_viperx]
+# Lyrics tier (ADR-092): BS-RoFormer vocal separation, viperx ep_317 (vocals SDR 12.97), from the
+# UVR model repo's public release. Code: lucidrains BS-RoFormer 0.3.10 (MIT). The weights carry
+# NO stated licence (UVR's GUI is MIT): fine for local use, check before shipping commercially.
+file = "lyrics/model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+url = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+sha256 = "5b84f37e8d444c8cb30c79d77f613a41c05868ff9c9ac6c7049c00aefae115aa"
+size = 639331213
+
 [models.yunet]
 # OpenCV Zoo YuNet face detector (MIT, Shiqi Yu), opencv/opencv_zoo @ f12e12798e8314f7c074a6656816c048dcc95b7a.
 # Runs through cv2.FaceDetectorYN (core tier, CPU): the face pass for lint and the director.

@@ -9,11 +9,12 @@ file's content, so a second click or another edit over the same file is free.
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from kinetix import cache, director, ears, media
+from kinetix import cache, director, ears, lyrics, media
 from kinetix.errors import KinetixError
 from kinetix.timeline import Json
 
@@ -30,8 +31,17 @@ class Spoken:
     w: str
 
 
+LYRICS = "lyrics"  # the engine name of kinetix.lyrics: vocals separated, Qwen3-ASR, aligned
+ENGINES = (LYRICS, "small", "medium", "large-v3-turbo")  # whisper sizes after the first
+
+
 def _heard(src: Path, model_name: str) -> list[tuple[float, float, str]]:
-    """(start s, end s, word) in the file's own seconds; whisper once per file content."""
+    """(start s, end s, word) in the file's own seconds, once per file content. `lyrics`:
+    songs (ADR-092: whisper heard "Thank you." on a loud phonk mix); a whisper size: speech."""
+    if model_name == LYRICS:
+        return lyrics.transcribe(src).words
+    if model_name not in ENGINES:
+        raise KinetixError(f"no engine {model_name!r}", fix=f"one of {', '.join(ENGINES)}")
     info = media.probe(src)
     key = cache.key_of("studio-words", WORDS_VERSION, info.sha256, model_name)
     out = cache.entry("analysis", key, ".words.json")
@@ -53,7 +63,7 @@ def sources(folder: Path, doc: Json) -> list[str]:
     return found + (["export"] if (folder / "out.mp4").is_file() else [])
 
 
-def transcribe(folder: Path, doc: Json, source: str, model_name: str = "small") -> list[Spoken]:
+def transcribe(folder: Path, doc: Json, source: str, model_name: str = LYRICS) -> list[Spoken]:
     """Words of `source` (see `sources`) on the edit's clock. Music: shifted by the edit's
     `musicFrom` (bespoke engines; drafts start the music at 0). A clip: every word inside
     a stretch some cut plays, placed through that cut (its speed curve averaged over the cut:
@@ -94,6 +104,32 @@ def transcribe(folder: Path, doc: Json, source: str, model_name: str = "small") 
                     Spoken(round(at + (a - src0) / rate, 2), round(at + (b - src0) / rate, 2), w)
                 )
     return sorted(out, key=lambda s: s.t0)
+
+
+def source_file(folder: Path, doc: Json, source: str) -> Path:
+    """The file behind a source name (see `sources`)."""
+    if source == "export":
+        return folder / "out.mp4"
+    if source == "music" and isinstance(doc.get("music"), str):
+        return (folder / doc["music"]).resolve()
+    entry = (doc.get("clips") or {}).get(source.removeprefix("clip:"))
+    if not source.startswith("clip:") or not entry:
+        raise KinetixError(f"no source {source!r}", fix=f"one of {', '.join(sources(folder, doc))}")
+    return (folder / entry[0]).resolve()
+
+
+def export_vocals(folder: Path, doc: Json, source: str, target: str, name: str) -> Path:
+    """The source's isolated vocals (BS-RoFormer, cached) as a WAV in `target`: the editor as
+    a vocal remover. ~14 s per minute the first time, a file copy after."""
+    stem, _ = lyrics.separate(source_file(folder, doc, source))
+    out = Path(target).expanduser()
+    if not out.is_absolute():
+        raise KinetixError(f"{target!r} is not a full folder path", fix="e.g. C:/Users/me/Music")
+    out.mkdir(parents=True, exist_ok=True)
+    safe = "".join(ch for ch in name if ch.isalnum() or ch in "-_ ").strip() or "vocals"
+    path = out / f"{safe}.wav"
+    shutil.copyfile(stem, path)
+    return path
 
 
 def save(folder: Path, source: str, spoken: list[Spoken]) -> Path:

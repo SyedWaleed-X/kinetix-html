@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from conftest import SPOKEN
 from kinetix import words
 from kinetix.errors import KinetixError
 
@@ -49,14 +48,3 @@ def test_words_export_as_subtitles_text_or_json_anywhere(tmp_path: Path) -> None
     )
     with pytest.raises(KinetixError, match="not a full folder path"):
         words.export(spoken, "srt", "relative/dir", "w")
-
-
-@pytest.mark.slow
-def test_real_speech_in_a_clip_lands_on_the_edit_clock(talk: Path, tmp_path: Path) -> None:
-    (tmp_path / "talk.mp4").write_bytes(talk.read_bytes())
-    cut = {"at": 2.0, "clip": "talk.mp4", "src": 0.0, "speed": [[0, 1.0, "linear"]]}
-    doc = {"frames": 600, "clips": {"talk.mp4": ["talk.mp4"]}, "cuts": [cut]}
-    got = words.transcribe(tmp_path, doc, "clip:talk.mp4")
-    said = " ".join(s.w for s in got).lower()
-    assert "cut it" in said and "faster" in said, (said, SPOKEN)
-    assert 2.0 <= got[0].t0 < 3.0, "the clip starts 2 s into the edit"

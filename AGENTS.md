@@ -10,11 +10,14 @@ Make every decision raise all three: user experience (UX), developer experience 
 agent experience (AX), without breaking anything.
 
 ## Start of every session
-1. Read `HANDOFF.md` (where things stand, next steps, gotchas). 2. Read the doc you need:
+1. Read `HANDOFF.md` (where things stand, next steps, gotchas). 2. For any job done WITH the
+editor (an edit, splitting clips, lyrics, roto...), read `WORKFLOW.md` and write your plan
+for this request before the first tool call. 3. Read the doc you need:
 
 | Doc | Read when | Update when |
 |---|---|---|
 | `HANDOFF.md` | always, first | **every turn** (overwrite, fixed schema, <= 80 lines) |
+| `WORKFLOW.md` | before any job done with the editor | a stage, recipe or folder rule changes |
 | `SKILL.md` | before writing or judging any edit | SDK / craft / taste rules change |
 | `ARCHITECTURE.md` | before touching a module you don't know | data flow, module, format changes |
 | `PLAN.md` | choosing what to build next | a roadmap item starts, lands or moves |
@@ -92,6 +95,7 @@ all can always be better, faster.
 | Synthesise one sound effect (`bench/sfx_spike.py`) | < 100 ms | 1.4-33 ms |
 | Pin: track a point through its shot (Studio, ADR-088) | < 0.5 s | 0.16-0.20 s (starter draft, 1-2 s shots) |
 | Tempo grid fit on top of librosa's tracker (ADR-086) | < 0.5 s | 0.02-0.2 s (10-125 s tracks) |
+| Lyrics of a song, cold / cached (ADR-092, 81 s phonk) | < 60 s / < 0.5 s | 37.8 s / 0.05 s |
 | Any capability response, any footage length | < 4K chars | ingest 1.5K (one clip); OVER: 5.35K for a 9-clip folder (2026-11-22) |
 | Draft, warm (10 s montage / 60 s six clips; 9:16 reframed 60 s) | < 1 s | 0.15 / 0.33 s; 0.41 s |
 | Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
@@ -99,7 +103,7 @@ all can always be better, faster.
 | First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
 | Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.97K (descriptions + input schemas + instructions, 2026-11-22; 15.02K before takes by the same count) |
 | Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s, Commons 0.8-1.5 s, Archive 1.2-5 s) |
-| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 92 s wall incl. uv (305 tests, 2026-11-23); 107 s (295 tests, 2026-11-22); 82.9-95.7 s (294 tests; was 71-91 s at 286; serial 145-151 s; ADR-079) |
+| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 120 s wall incl. uv (308 tests, 2026-11-23: +lyrics GPU test); 92 s (305 tests); 107 s (295 tests, 2026-11-22); 82.9-95.7 s (294 tests; was 71-91 s at 286; serial 145-151 s; ADR-079) |
 | Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## One capability, three doors (humans and agents are both first-class)

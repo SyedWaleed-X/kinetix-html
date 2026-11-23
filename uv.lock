@@ -70,6 +70,32 @@ wheels = [
 ]
 
 [[package]]
+name = "beartype"
+version = "0.23.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/79/34/c0cfdaee9c796c8381439fed0fcab62810753b8b0adb1ec88fa7f41eaa5d/beartype-0.23.1.tar.gz", hash = "sha256:8b805f246b32931c74f2b321ea0939fe5bb2ff43c12a3eff19cc4c854b832e1d", size = 1993714, upload-time = "2026-10-11T05:36:55.251Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1c/cb/2f6aa982e2860c1156830db3da7f823b71784ed7d533ca289ea9b6c6347a/beartype-0.23.1-py3-none-any.whl", hash = "sha256:4461b4dc57e3fdd6c8a8464b22cf118002eea107c33e9fef651c69068ab3cce3", size = 1582101, upload-time = "2026-10-11T05:36:52.431Z" },
+]
+
+[[package]]
+name = "bs-roformer"
+version = "0.3.10"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "beartype" },
+    { name = "einops" },
+    { name = "librosa" },
+    { name = "rotary-embedding-torch" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/50/01/eceb298ea6992d43794dd3780357a8795d82f4bd0f61d0497b9582429720/BS-RoFormer-0.3.10.tar.gz", hash = "sha256:d015eec50c187114ac4eb7afd1b5d792792c79140847d435e95f2f92f81285f2", size = 10332, upload-time = "2023-11-24T23:08:27.129Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a4/d9/37ed067a0c2bd33160eda2519c8b47e8ff3bdcc58475cd13654db0458357/BS_RoFormer-0.3.10-py3-none-any.whl", hash = "sha256:9a08d7ec6112ed0a5ab29740046fbcfee023484f697f1c6b646fa6d0706c5b9d", size = 12102, upload-time = "2023-11-24T23:08:25.514Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.10.23"
 source = { registry = "https://pypi.org/simple" }
@@ -600,6 +626,8 @@ dependencies = [
 
 [package.optional-dependencies]
 all = [
+    { name = "beartype" },
+    { name = "bs-roformer" },
     { name = "easydict" },
     { name = "einops" },
     { name = "faster-whisper" },
@@ -610,6 +638,7 @@ all = [
     { name = "librosa" },
     { name = "omegaconf" },
     { name = "pillow" },
+    { name = "rotary-embedding-torch" },
     { name = "safetensors" },
     { name = "soundfile" },
     { name = "timm" },
@@ -623,6 +652,29 @@ audio = [
     { name = "faster-whisper" },
     { name = "librosa" },
     { name = "soundfile" },
+]
+lyrics = [
+    { name = "beartype" },
+    { name = "bs-roformer" },
+    { name = "easydict" },
+    { name = "einops" },
+    { name = "faster-whisper" },
+    { name = "huggingface-hub" },
+    { name = "hydra-core" },
+    { name = "imageio" },
+    { name = "iopath" },
+    { name = "librosa" },
+    { name = "omegaconf" },
+    { name = "pillow" },
+    { name = "rotary-embedding-torch" },
+    { name = "safetensors" },
+    { name = "soundfile" },
+    { name = "timm" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "torchvision", version = "0.26.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "transformers" },
 ]
 roto = [
     { name = "easydict" },
@@ -652,6 +704,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "beartype", marker = "extra == 'lyrics'", specifier = "==0.23.1" },
+    { name = "bs-roformer", marker = "extra == 'lyrics'", specifier = "==0.3.10" },
     { name = "easydict", marker = "extra == 'roto'", specifier = ">=1.13" },
     { name = "einops", marker = "extra == 'roto'", specifier = ">=0.8" },
     { name = "faster-whisper", marker = "extra == 'audio'", specifier = ">=1.2" },
@@ -659,7 +713,8 @@ requires-dist = [
     { name = "hydra-core", marker = "extra == 'roto'", specifier = ">=1.3.2" },
     { name = "imageio", marker = "extra == 'roto'", specifier = ">=2.30" },
     { name = "iopath", marker = "extra == 'roto'", specifier = ">=0.1.10" },
-    { name = "kinetix-html", extras = ["roto", "audio"], marker = "extra == 'all'" },
+    { name = "kinetix-html", extras = ["roto", "audio"], marker = "extra == 'lyrics'" },
+    { name = "kinetix-html", extras = ["roto", "audio", "lyrics"], marker = "extra == 'all'" },
     { name = "librosa", marker = "extra == 'audio'", specifier = ">=1.0" },
     { name = "mcp", specifier = ">=2.3" },
     { name = "numpy", specifier = ">=1.26" },
@@ -668,6 +723,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'roto'", specifier = ">=11" },
     { name = "playwright", specifier = ">=1.65" },
     { name = "rich", specifier = ">=15" },
+    { name = "rotary-embedding-torch", marker = "extra == 'lyrics'", specifier = "==0.9.2" },
     { name = "safetensors", marker = "extra == 'roto'", specifier = ">=0.5" },
     { name = "soundfile", marker = "extra == 'audio'", specifier = ">=0.13" },
     { name = "timm", marker = "extra == 'roto'", specifier = ">=1.0.17" },
@@ -678,7 +734,7 @@ requires-dist = [
     { name = "transformers", marker = "extra == 'roto'", specifier = ">=4.50" },
     { name = "typer", specifier = ">=0.29" },
 ]
-provides-extras = ["roto", "audio", "all"]
+provides-extras = ["roto", "audio", "lyrics", "all"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1423,6 +1479,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c0/8f/0722ca900cc807c13a6a0c696dacf35430f72e0ec571c4275d2371fca3e9/rich-15.0.0.tar.gz", hash = "sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36", size = 230680, upload-time = "2026-04-12T08:24:00.75Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl", hash = "sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb", size = 310654, upload-time = "2026-04-12T08:24:02.83Z" },
+]
+
+[[package]]
+name = "rotary-embedding-torch"
+version = "0.9.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "einops" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/42/45/a363e3848971bb77bfdbf02895f6d47e0db0b2eca19e3c256195c3511505/rotary_embedding_torch-0.9.2.tar.gz", hash = "sha256:5eb7c8e899af5fb3cfa24f9e5902663183ef77c9e3fa55f478d0de34d183431b", size = 13361, upload-time = "2026-11-07T14:09:09.22Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/99/30/db962f3755fc0accdd164e3320e2116bd8d4c52b60ead7d65db3f1bfd3e6/rotary_embedding_torch-0.9.2-py3-none-any.whl", hash = "sha256:c57891f82e6d73981d46b08ea22e2944d217bc3b463612e336498c9f32d69d16", size = 17530, upload-time = "2026-11-07T14:09:08.104Z" },
 ]
 
 [[package]]
