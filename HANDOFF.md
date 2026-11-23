@@ -5,11 +5,10 @@
 - **Active Goal:** two equal doors over one data file + patch log: agents (MCP/CLI) and people
   (`kinetix studio`); the editor knows the footage, the words, the lyrics and the beats.
 
-- **Environment Status:** nothing of ours running (a `kinetix studio` Home started 7:36 PM is
-  the user's: it held kinetix.exe, so `uv sync` failed; the 3 lyrics packages were installed
-  with `uv pip install --no-deps` from the lock instead: run `uv sync --extra all` once it is
-  closed). Lyrics weights in `models/lyrics/` (hardlinks; the converted Qwen -hf folders and
-  the BS-RoFormer checkpoint; spike copies in the session scratchpad are disposable).
+- **Environment Status:** nothing of ours running; `uv sync --extra all` done (lyrics tier
+  installed from the lock). Lyrics weights in `models/lyrics/` (hardlinks: converted Qwen -hf
+  folders + the BS-RoFormer checkpoint). `EDIT_PLAYBOOK.md` (the user's craft guide) is wired in:
+  WORKFLOW.md says which sections to read per edit.
 - **Last Verified Command & Result:**
   - Gate: ruff + format + ty clean; `pytest -n 3`: 308 passed in 108 s (120 s wall; the lyrics GPU test is 20-45 s of it).
   - Lyrics: burn.mp3 130 words, cold 37.8 s, cached 0.05 s; MCP captions(song=true) 2.5 s,
@@ -21,7 +20,8 @@
   - `src/kinetix/api.py` `captions(song=true)` for agents
   - `src/kinetix/studio.py`, `runtime/studio_panels.js` engine choice, vocals export
   - `src/kinetix/mcp_server.py` instructions point to WORKFLOW
-  - `WORKFLOW.md` NEW: the agents' default plan
+  - `WORKFLOW.md` NEW: the agents' default plan (+ shots by hand, lyrics check)
+  - `EDIT_PLAYBOOK.md` the user's craft guide, now read for edits
   - `pyproject.toml`, `uv.lock` (`lyrics` extra), `vendor.toml` (checkpoint pin)
   - `bench/lyrics_spike.py` the measured spike (subagent)
   - `tests/test_lyrics.py` NEW (4, one GPU); test_words real-speech test dropped (covered)

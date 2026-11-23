@@ -6,6 +6,11 @@ whole edit, or only "split and name these clips", "give me the lyrics", "cut him
 shot". Same toolbox, smallest path. **Quality and speed both, always**: never trade one away
 silently; say what you skipped and why.
 
+## Before an EDIT (not for lyrics-only or split-only jobs)
+Read `EDIT_PLAYBOOK.md` (the craft: what separates great from slop), sections 1, 2, 4, 9 and
+14 always, plus the section 12 entry for this edit type; then `SKILL.md` (the SDK and the rules
+the lint measures). Where they disagree with the user's request, the user wins: say so.
+
 ## The rules that make it fast
 1. **Cheapest signal first.** Probe before ingest, ingest before AI passes, AI passes only on
    the shots you will use. Read one-line manifests and JSON; look at pictures only to judge taste.
@@ -25,12 +30,19 @@ silently; say what you skipped and why.
 |---|---|---|---|---|
 | 0 | **Plan** | this file, `HANDOFF.md`, the request | 5-15 line plan | 0 tool calls |
 | 1 | **Inventory** | `probe`, `ingest` | per file: kind (footage / song / voice / still), length, fps, size, audio | ingest 9 clips cold ~10-70 s, warm < 1 s |
-| 2 | **Shots** (planned, PLAN E2) | shot cuts + VLM names | `<source>/shots/NN_name_1.6s.mp4` + `shots.json`, one line per shot | ~0.3 s/shot target |
+| 2 | **Shots** (by hand until PLAN E2 lands) | `ingest` shot cuts, then `inspect_frames` on each shot (anime: also look for hard cuts the detector missed), ffmpeg re-encode per shot | `<source>/shots/NN_what-happens_1.6s.mp4` (frame-exact, named by what is on screen) + `shots.json` (one line per shot: file, source + in/out, seconds, motion, faces, who) | ~0.3 s/shot target |
 | 3 | **Understand**, only what the job uses | `captions(song=true)` lyrics; `captions` speech (any language whisper knows; Japanese works); beats/drops from `ingest`/`draft`; `faces`; `match_cuts`; `rotoscope`/`depth`/`flow` on chosen ranges | timed words, beats, drops, mattes | lyrics 81 s song: 38 s cold, 0.05 s cached; roto 8 fps; depth 17-22 fps |
 | 4 | **Plan the edit as data** | the stage-3 files | beat grid, sections, shot picks by manifest line, type moments from lyrics, sfx, transitions: written down before building | 0 GPU |
 | 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
 | 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames` | lint 100 + frames that pass the taste bar | review 3-9 s |
 | 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | 1080p60 heavy edit ~60 fps |
+
+## Lyrics you can trust
+`captions(src, song=true)` gives word-timed lyrics. Read them before using them: if lines are
+nonsense, a chorus is missing or names are mangled, do ONE quick web search for the song's real
+lyrics (title/artist from the file name or tags), and replace only the wrong words, keeping the
+aligned times where the word counts match (re-aligning corrected text is PLAN E5). Never invent
+lyrics or quotes; real quotes on screen are attributed (EDIT_PLAYBOOK section 13).
 
 ## Recipes (the plan for common requests)
 | Request | Stages | Notes |

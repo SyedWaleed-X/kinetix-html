@@ -18,6 +18,7 @@ for this request before the first tool call. 3. Read the doc you need:
 |---|---|---|
 | `HANDOFF.md` | always, first | **every turn** (overwrite, fixed schema, <= 80 lines) |
 | `WORKFLOW.md` | before any job done with the editor | a stage, recipe or folder rule changes |
+| `EDIT_PLAYBOOK.md` | before making or judging an edit (sections per WORKFLOW) | a craft rule earns or loses its place |
 | `SKILL.md` | before writing or judging any edit | SDK / craft / taste rules change |
 | `ARCHITECTURE.md` | before touching a module you don't know | data flow, module, format changes |
 | `PLAN.md` | choosing what to build next | a roadmap item starts, lands or moves |
