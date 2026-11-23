@@ -7,7 +7,7 @@ shot". Same toolbox, smallest path. **Quality and speed both, always**: never tr
 silently; say what you skipped and why.
 
 ## Before an EDIT (not for lyrics-only or split-only jobs)
-Read `EDIT_PLAYBOOK.md` (the craft: what separates great from slop), sections 1, 2, 4, 9 and
+Read `EDIT_PLAYBOOK.md` (the craft: what separates great from slop), sections 1, 2, 4, 9, 15 (lessons from real reviews) and
 14 always, plus the section 12 entry for this edit type; then `SKILL.md` (the SDK and the rules
 the lint measures). Where they disagree with the user's request, the user wins: say so.
 

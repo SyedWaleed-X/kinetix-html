@@ -369,6 +369,32 @@ Answer each question honestly. Any "yes" means fix it.
 
 Then **rebuild the 3 weakest seconds**, and watch it once as a stranger would, first with sound and then muted.
 
+
+---
+
+## 15. LESSONS FROM REAL REVIEWS (hard rules: each one cost a rejected edit)
+
+**One story, then shots.** Before picking a single shot, write one sentence: who the song's "I" is and what happens to them. Then write the lyric-to-shot table: every line gets a shot that *means* it (a grief line over grief, "calling out my name" over someone screaming a name). A shot whose content contradicts its line (a grinning fighter under a line about loss) is cut, however good it looks. An edit that only changes shot every beat reads as random.
+
+**A small vocabulary beats a catalogue.** Pick 3-5 signature treatments that come from the material (fire: heat and embers; eyes: glow; motion: trails) and reuse them with logic. Never give every shot its own gimmick to avoid repeats: emboss, CRT, thermal, dither, VHS, CMYK, pixel sort, kaleidoscope, mirror, panels and sketch filters look cheap unless the concept is about them. Most shots are clean footage, a grade and a camera move. "Never repeat" applies to back-to-back moments, not to a deliberate motif.
+
+**Sync is measured, never assumed.**
+- Build the beat grid from the audio's own attacks: take the strongest percussive attacks (the bar accents) as anchors and space the beats evenly between them. Don't snap a weak beat to the nearest transient: it grabs a hi-hat. Never reuse a tracker's beat list unchecked; one sat 27 ms off the hits on average.
+- Cuts land within 1 frame of that grid. A cut that should land on a hit but is 2-3 frames late is felt as "not synced".
+- The lint's beat rules can skip themselves ("no steady pulse") on audio edits; then verify sync yourself and say so.
+
+**Words land on the syllable.**
+- Time lyrics from the vocal stem: force-align the corrected text on short windows (one line each). For held chorus notes, where aligners collapse, read note onsets off a pitch track.
+- A word's first visible frame is its sung onset, ±1 frame. No fly-in that starts before the word: the entrance *starts* on the onset and snaps in within 4-8 frames.
+- Nothing (a zoom blur, a flash, a cut) may hide a word for more than ~4 frames after it is sung. A word sung within 2 frames of a cut moves into the next shot, in front.
+- More than ~3 words a second: build a line or a stack (LET THE / WORLD / BURN) that grows word by word. Never replace one huge word with the next in place: at 90 ms apart they pile into each other.
+
+**Eyes deserve real work.** Measure eye positions on a full-size frame (thumbnails mislead by a whole eye). A good eye glow keeps the iris's own detail (recolour it from its luma, keep the pupil and catch-light), then adds a soft two-radius bloom and a thin anamorphic streak. It rides the plate and ignites over 4-5 frames. Ring halos, stars and flat discs read as cheap. A dive into the eye shows the next shot *inside the pupil* as the camera rushes in, drawn after the camera pass so it stays sharp.
+
+**Restraint on hits.** The full stack (shockwave, zoom blur, chroma, flash, layered sound) is reserved for the 2-4 real drops. Ordinary hits get one element. Chromatic aberration is a seasoning, never a sauce. Grade fire on luma (a per-channel highlight roll-off turns fire lime green) and keep it orange-red.
+
+**Judge like the viewer.** For every lyric moment, render the frame of the sung onset and the 2 frames after, and check that the word is readable there. Then ask of every shot: "why this shot under this line?" If the answer is "it looked cool", replace it.
+
 ---
 
 *You're not filling a checklist. You're making something a person will feel. Emotion first, story second; everything else serves those two. When torn between safe and bold, choose bold, then make sure it still reads.*
