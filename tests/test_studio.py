@@ -684,3 +684,39 @@ def test_a_bespoke_engines_pin_keeps_its_look_and_claims_no_track(tmp_path: Path
     assert (folder / note["look"]).read_bytes().startswith(b"\xff\xd8")
     with pytest.raises(KinetixError, match="JPEG data URL"):
         studio.save_look(folder / "edit.html", 30, "data:image/png;base64,AAAA")
+
+
+@pytest.mark.slow
+def test_pin_modes_refuse_a_half_made_pin_and_pages_switch(clip: Path, tmp_path: Path) -> None:
+    """ADR-090: a from-to pin without its end is refused with what is missing; a click on the
+    timeline ends it; the pin can be deleted; the bottom pages switch the left panel."""
+    folder = _tiny_page(tmp_path)
+    page = (folder / "edit.html").read_text(encoding="utf-8").replace("frames: 2", "frames: 240")
+    (folder / "edit.html").write_text(page, encoding="utf-8")
+    shutil.copyfile(clip, folder / "a.mp4")
+    cut = {"at": 0.0, "clip": "a.mp4", "src": 0.5, "speed": [[0, 1.0, "linear"]]}
+    doc = {"frames": 240, "clips": {"a.mp4": ["a.mp4"]}, "cuts": [cut]}
+    (folder / "timeline.json").write_text(json.dumps(doc), encoding="utf-8")
+    with (
+        studio.hosted(folder / "edit.html") as server,
+        chromium_page(server.url("__kinetix/studio"), width=1440, height=900) as (tab, _),
+    ):
+        tab.evaluate("() => studio.ready")
+        tab.click('#pages [data-page="words"]')
+        assert "transcribe" in tab.inner_text("#side")
+        tab.click('#pages [data-page="pins"]')
+        tab.click('#side [data-pin-mode="range"]')
+        tab.keyboard.type("slow motion here")
+        tab.keyboard.press("Enter")
+        assert "click the timeline where it should end" in tab.inner_text("#status")
+        box = tab.eval_on_selector("#tl", "e => e.getBoundingClientRect().toJSON()")
+        x = box["x"] + box["width"] * 0.75  # 3 s of 4 s
+        tab.mouse.click(x, box["y"] + 40)
+        assert "↔ 0:00.00 → 0:0" in tab.inner_text("#note-what")
+        tab.focus("#note-text")
+        tab.keyboard.press("Enter")
+        tab.wait_for_function("() => studio.model.notes.length === 1")
+        note = tab.evaluate("() => studio.model.notes[0]")
+        assert note["until"] > 150 and note["kinds"] == ["speed"], note
+        tab.evaluate("() => studio.edit({kind: 'unpin', i: 0, text: 'slow motion here'}, 'x')")
+        tab.wait_for_function("() => studio.model.notes.length === 0")

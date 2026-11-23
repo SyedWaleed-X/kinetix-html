@@ -115,3 +115,48 @@ def to_edit(x: float, y: float, centre: float | None, window: float) -> tuple[fl
         return x, y
     left = min(max(centre - window / 2, 0.0), 1.0 - window)
     return (x - left) / window, y
+
+
+def watch(folder: str) -> None:
+    """Print each new pending pin of the edit in `folder` as one JSON line, until stopped.
+
+    An agent works in turns; it does not hear a pin when you drop it. Run this under an
+    agent's background monitor (Claude Code: Monitor) and each pin wakes the agent, which
+    then does it and patches /notes/i/done. `uv run python -m kinetix.pins <edit folder>`.
+    """
+    import json
+    import time
+    from pathlib import Path
+
+    file = Path(folder) / "directives.json"
+    seen: set[tuple[int, str]] = set()
+    first = True
+    print(f"watching {file.resolve()} for pins (Ctrl+C stops)", flush=True)
+    while True:
+        try:
+            found = json.loads(file.read_text(encoding="utf-8")).get("notes", [])
+        except (OSError, ValueError):
+            found = []  # not written yet, or caught mid-write: read again next tick
+        for i, n in enumerate(found):
+            mark = (i, str(n.get("text", "")))
+            if mark in seen or n.get("done"):
+                continue
+            seen.add(mark)
+            if first:
+                continue  # pins already there when the watch started: listed once, below
+            brief = {k: n.get(k) for k in ("when", "bar", "cut", "clip", "src", "kinds", "point",
+                                            "region", "until", "show", "text", "look")}  # fmt: skip
+            print(
+                json.dumps({"pin": i, **{k: v for k, v in brief.items() if v is not None}}),
+                flush=True,
+            )
+        if first:
+            print(f"{len(seen)} pending pin(s) already there", flush=True)
+            first = False
+        time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    import sys
+
+    watch(sys.argv[1] if len(sys.argv) > 1 else ".")

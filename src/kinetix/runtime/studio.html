@@ -17,7 +17,26 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font: 13px/1.35 system-ui, sans-serif; }
-  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto; }
+  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto auto auto; }
+  /* DaVinci-style: a page bar at the bottom switches the left panel (CapCut-style); the
+     timeline stays the same on every page, so nothing jumps or disappears. */
+  #work { min-height: 0; display: grid; grid-template-columns: 320px minmax(0, 1fr); }
+  #work.wide { grid-template-columns: 0 minmax(0, 1fr); }
+  #side { min-height: 0; overflow: auto; background: var(--panel); border-right: 1px solid var(--line);
+    font-size: 13px; padding: 10px 12px; }
+  #pages { display: flex; justify-content: center; gap: 4px; padding: 5px 10px; background: #0d0e10;
+    border-top: 1px solid var(--line); }
+  #pages button { background: transparent; color: var(--dim); border: 0; border-radius: 5px; padding: 6px 14px;
+    font: 600 12px system-ui, sans-serif; letter-spacing: 0.03em; cursor: pointer; }
+  #pages button:hover { color: var(--ink); background: var(--line); }
+  #pages button.on { color: #111; background: var(--sel); }
+  #pages .badge { background: #ffd228; color: #111; border-radius: 8px; padding: 0 6px; margin-left: 5px; }
+  /* Pin modes: what a pin points at, chosen before it is written, said back in plain words. */
+  #note .modes { display: flex; gap: 4px; }
+  #note .modes button { background: var(--line); color: var(--ink); border: 0; border-radius: 4px;
+    padding: 4px 8px; font: 12px system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+  #note .modes button.on { background: #ffd228; color: #111; }
+  #note #note-what { color: #ffd228; }
   header { display: flex; gap: 16px; align-items: center; padding: 8px 14px;
     border-bottom: 1px solid var(--line); background: var(--panel); }
   header b { font-weight: 650; letter-spacing: 0.02em; }
@@ -60,7 +79,7 @@
   #crop.open { display: block; }
   #crop img, #crop canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #crop canvas { pointer-events: none; }
-  #tl { width: 100%; height: 224px; display: block; background: var(--panel);
+  #tl { width: 100%; height: 246px; display: block; background: var(--panel);
     border-top: 1px solid var(--line); cursor: crosshair; }
   footer { display: flex; gap: 16px; padding: 5px 14px; color: var(--dim); font-size: 12px;
     border-top: 1px solid var(--line); }
@@ -93,12 +112,7 @@
 <header>
   <a id="home" hidden style="color:var(--dim);text-decoration:none">← Home</a>
   <b>Kinetix Studio</b>
-  <span class="keys">Space play · ←/→ frame (Shift 10) · ↑/↓ cut · J/K/L shuttle · S split ·
-    X delete · M marker · N note for the agent · B snap · drag a cut edge to roll ·
-    Ctrl/Shift-click select · A apply · E speed curve + effects · R review · F next finding ·
-    O roto (type behind the subject) · C crop (9:16: drag the window, Shift = pan's end) ·
-    click a sound (sfx row), X removes it ·
-    Ctrl+Z/Y</span>
+  <span class="keys">pages at the bottom · the GUIDES page explains every feature</span>
   <span id="lint">not reviewed · R</span>
   <button id="pin-btn" class="pins" title="N, or double-click the timeline: a note for the agent. Click the picture to pin a point (it follows the object through the shot), drag for a box, Shift-click the timeline for a range">📍 pin a note</button>
   <button id="prompt-btn" title="Copy a prompt that tells an agent (Claude Code / MCP) to do the pending pins">copy agent prompt</button>
@@ -106,19 +120,28 @@
   <button id="undo" title="Ctrl+Z">undo</button>
   <button id="redo" title="Ctrl+Y">redo</button>
 </header>
+<div id="work"><aside id="side"></aside>
 <div id="stage"><iframe id="player" title="edit"></iframe>
   <div id="fault" role="alert"></div>
   <div id="overlay"></div><div id="box" class="box"></div><div id="pin"></div>
   <div id="roto"><img id="roto-img" alt="the shot's first source frame"><canvas id="roto-mask"></canvas></div>
-  <div id="crop"><img id="crop-img" draggable="false" alt="the shot's first source frame"><canvas id="crop-window"></canvas></div></div>
+  <div id="crop"><img id="crop-img" draggable="false" alt="the shot's first source frame"><canvas id="crop-window"></canvas></div></div></div>
 <div id="inspect"><canvas id="curve"></canvas><div id="fx"></div></div>
 <canvas id="tl"></canvas>
-<div id="note"><input id="note-text" spellcheck="true"
-  placeholder="what should change here? (drag on the picture to point at something)">
-  <span id="note-hint">Enter sends it to the agent · Esc closes</span></div>
+<div id="note"><div class="modes" id="note-modes">
+    <button data-mode="point" title="Click a spot on the picture: the pin follows that object through the shot">● spot</button>
+    <button data-mode="box" title="Drag a box on the picture: an area">▭ area</button>
+    <button data-mode="range" title="Click the timeline where it should end: a stretch of time">↔ from–to</button>
+    <button data-mode="moment" title="This frame, the whole picture">⏱ this moment</button>
+    <button data-mode="text" title="Words to show on screen, from the playhead to where you click on the timeline">T text on screen</button></div>
+  <input id="note-text" spellcheck="true" placeholder="what should change here?">
+  <span id="note-what"></span><span id="note-hint">Enter sends · Esc closes</span></div>
 <div id="apply"><input id="apply-text" spellcheck="false"
   placeholder='drops whip=0 · 2-5,9 speed/0/1=0.4 · section:run whip=90 · beats:4 · whip=null (selected cuts)'>
   <span id="apply-hint">Enter applies (or selects, without =) · Esc closes</span></div>
+<nav id="pages"><button data-page="edit">EDIT</button><button data-page="pins">PINS</button>
+  <button data-page="roto">ROTO</button><button data-page="words">WORDS</button><button data-page="beats">BEATS</button>
+  <button data-page="guides">GUIDES</button><button data-page="wide" title="hide or show the panel">⇤</button></nav>
 <footer><span id="where">loading</span><span id="status"></span></footer>
 <script>
 {
@@ -134,7 +157,7 @@
   const statusEl = document.getElementById('status'), whereEl = document.getElementById('where');
   const snapBtn = document.getElementById('snap');
   const ROW = { ruler: [0, 20], cuts: [22, 72], energy: [98, 40], sfx: [140, 32],
-    markers: [174, 22], findings: [198, 24] };
+    markers: [174, 22], findings: [198, 24], words: [224, 20] };
   const thumbs = new Map(); // "clip@src" -> Image (drawn when loaded)
   let model = null, key = '', frame = 0, snap = true;
   let selected = new Set(); // timeline indices (/cuts/i)
@@ -359,6 +382,11 @@
   canvas.addEventListener('mousedown', (e) => {
     if (!model) return;
     const x = e.offsetX, y = e.offsetY;
+    if (y >= ROW.words[0]) { // a word: go to it
+      const t = tOf(x), hit = ((model.words && model.words.words) || []).find((u) => t >= u.t0 - 0.05 && t <= u.t1 + 0.05);
+      if (hit) { stopShuttle(); seek(Math.round(hit.t0 * model.fps)); }
+      return;
+    }
     if (y >= ROW.findings[0]) { // a finding: go to it (its words show in the footer)
       const hit = placed().find((f) => Math.abs(xOf(f.frame / model.fps) - x) <= 6);
       if (hit) { stopShuttle(); seek(hit.frame); }
@@ -371,11 +399,11 @@
       if (hit) { stopShuttle(); seek(Math.round(hit.e.at * model.fps)); } else draw();
       return;
     }
-    if (e.shiftKey && noteBar.classList.contains('open')) { // a pin's range: from the playhead to here
+    if (noteBar.classList.contains('open') && (e.shiftKey || noteMode === 'range' || noteMode === 'text')) { // a range: playhead to here
       const end = Math.round(Math.max(0, Math.min(duration(), tOf(x))) * model.fps);
       noteUntil = end > frame ? end : null;
-      say(noteUntil ? `pin from frame ${frame} to ${noteUntil}` : 'a range ends after the playhead');
-      draw();
+      if (!noteUntil) say('a range ends AFTER the playhead: click further right', true);
+      sayWhat(); draw();
       return;
     }
     if (y >= ROW.markers[0]) { // a note flag: go to it
@@ -420,7 +448,7 @@
     } else { // zoom around the mouse
       const at = tOf(e.offsetX);
       const fit = canvas.clientWidth / duration();
-      view.pps = Math.max(fit, Math.min(800, view.pps * Math.exp(-e.deltaY / 400)));
+      view.pps = Math.max(fit, Math.min(3000, view.pps * Math.exp(-e.deltaY / 400))); // 3000: a frame is 50 px
       view.t0 = at - e.offsetX / view.pps;
     }
     view.t0 = Math.max(0, Math.min(duration() - canvas.clientWidth / view.pps, view.t0));
@@ -465,11 +493,19 @@
     const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name);
     ctx.font = '11px system-ui, sans-serif';
     // Ruler: seconds on a round step ~every 90 px, beats as ticks.
-    const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * view.pps >= 90) || 300;
+    // Down to 0.05 s labels and a tick per frame when zoomed in (wheel); 5 minor ticks per step.
+    const step = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120].find((s) => s * view.pps >= 90) || 300;
+    const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
     ctx.fillStyle = css('--dim'); ctx.strokeStyle = css('--line');
-    for (let s = Math.ceil(view.t0 / step) * step; xOf(s) < w; s += step) {
+    for (let n = Math.ceil(view.t0 / step); xOf(n * step) < w; n++) {
+      const s = n * step;
       ctx.fillRect(xOf(s), 12, 1, 8);
-      ctx.fillText(`${Math.floor(s / 60)}:${(s % 60).toFixed(step < 1 ? 1 : 0).padStart(2, '0')}`, xOf(s) + 3, 10);
+      for (let m = 1; m < 5; m++) ctx.fillRect(xOf(s + (m * step) / 5), 17, 1, 3);
+      ctx.fillText(`${Math.floor(s / 60)}:${(s % 60).toFixed(digits).padStart(digits ? 3 + digits : 2, '0')}`, xOf(s) + 3, 10);
+    }
+    if (view.pps / model.fps >= 6) { // frames wide enough to see: one tick each
+      ctx.fillStyle = css('--line');
+      for (let f = Math.ceil(view.t0 * model.fps); xOf(f / model.fps) < w; f++) ctx.fillRect(xOf(f / model.fps), 19, 1, 2);
     }
     ctx.fillStyle = css('--beat');
     for (const b of model.beats) { const x = xOf(b); if (x >= 0 && x < w) ctx.fillRect(x, 16, 1, 4); }
@@ -566,8 +602,32 @@
       if (x - lastLabel > 110) { ctx.fillText(f.rule, x + 7, fy + 11); lastLabel = x; }
     }
     if (drag) { ctx.fillStyle = css('--sel'); ctx.fillRect(xOf(drag.t) - 1, cy - 4, 2, ch + 8); }
+    // Words (the WORDS page): each transcribed word over its time; click one to go there.
+    const [wy, wh] = ROW.words, said = (model.words && model.words.words) || [];
+    ctx.fillStyle = '#16181b'; ctx.fillRect(0, wy, w, wh);
+    for (const t of said) {
+      const x0 = xOf(t.t0), x1 = xOf(t.t1);
+      if (x1 < 0 || x0 > w) continue;
+      ctx.fillStyle = '#2f4a3a'; ctx.fillRect(x0, wy + 2, Math.max(2, x1 - x0 - 1), wh - 4);
+      if (x1 - x0 > 14) { ctx.fillStyle = '#cfe8d8'; ctx.fillText(t.w.slice(0, Math.floor((x1 - x0) / 6)), x0 + 2, wy + 14); }
+    }
+    if (!said.length) { ctx.fillStyle = css('--dim'); ctx.fillText('words: none yet (WORDS page: transcribe)', 6, wy + 14); }
+    // Lane names on the left edge (DaVinci's track headers), so every row says what it is.
+    ctx.font = '600 9px system-ui, sans-serif';
+    for (const [name, [ly, lh]] of [['SHOTS', ROW.cuts], ['MUSIC', ROW.energy], ['SFX', ROW.sfx], ['PINS', ROW.markers],
+      ['REVIEW', ROW.findings], ['WORDS', ROW.words]]) {
+      const tw = ctx.measureText(name).width + 8;
+      ctx.fillStyle = 'rgba(13, 14, 16, 0.78)'; ctx.fillRect(0, ly, tw, 12);
+      ctx.fillStyle = css('--dim'); ctx.fillText(name, 4, ly + 9);
+    }
+    ctx.font = '11px system-ui, sans-serif';
+    if (noteBar.classList.contains('open') && noteUntil) { // the range being pinned
+      ctx.fillStyle = 'rgba(255, 210, 40, 0.18)';
+      ctx.fillRect(xOf(frame / model.fps), 0, xOf(noteUntil / model.fps) - xOf(frame / model.fps), h);
+    }
     ctx.fillStyle = css('--head');
     ctx.fillRect(xOf(frame / model.fps) - 1, 0, 2, h);
+    document.dispatchEvent(new CustomEvent('studio:frame', { detail: frame }));
     const c = cutAt(frame);
     const near = model.notes.find((n) => Math.abs(n.frame - frame) <= 30);
     const found = placed().find((f) => Math.abs(f.frame - frame) <= 3);
@@ -597,6 +657,7 @@
     if (reloadEdit && changed) reloadPlayer();
     draw();
     if (cropState) drawCrop();
+    document.dispatchEvent(new CustomEvent('studio:model'));
   }
   async function poll() { // anyone's change (an agent's patch, an editor) shows up here
     try {
@@ -667,6 +728,37 @@
   const noteBar = document.getElementById('note'), noteText = document.getElementById('note-text');
   const overlay = document.getElementById('overlay'), boxEl = document.getElementById('box');
   let region = null, boxDrag = null, point = null, noteUntil = null;
+  // What the pin points at (ADR-090): chosen with the mode buttons, said back in #note-what.
+  let noteMode = 'moment';
+  const modeEl = document.getElementById('note-modes'), whatEl = document.getElementById('note-what');
+  const clock = (f) => { const t = f / model.fps; return `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`; };
+  const HINT = {
+    point: 'now CLICK the spot on the picture (an eye, a sword): the pin follows it through the shot',
+    box: 'now DRAG a box on the picture around the area',
+    range: 'now CLICK the timeline where it should END (it starts at the playhead)',
+    moment: 'the whole picture at this frame: just write what you want',
+    text: 'type the EXACT words to show, then CLICK the timeline where they leave the screen',
+  };
+  function sayWhat() { // the pin in plain words, so you can see it is what you meant
+    const at = clock(frame), c = cutAt(frame);
+    const spot = point ? `● spot (${point.map((v) => v.toFixed(2)).join(', ')}), followed through shot #${c.i}`
+      : region ? `▭ area ${Math.round(region[2] * 100)}% x ${Math.round(region[3] * 100)}% of the picture`
+      : noteMode === 'point' ? '● spot: click the picture' : noteMode === 'box' ? '▭ area: drag on the picture' : 'the whole picture';
+    const when = noteMode === 'range' || noteMode === 'text'
+      ? (noteUntil ? `↔ ${at} → ${clock(noteUntil)} (${noteUntil - frame} frames)` : `↔ from ${at}: click the timeline where it ends`)
+      : `⏱ at ${at}`;
+    whatEl.textContent = `${noteMode === 'text' ? 'T words on screen · ' : ''}${spot} · ${when}`;
+    for (const b of modeEl.children) b.classList.toggle('on', b.dataset.mode === noteMode);
+    overlay.classList.add('open');
+    noteText.placeholder = noteMode === 'text' ? 'the exact words to show, e.g. LET THE WORLD BURN'
+      : 'what should happen here? e.g. a red glow on his eye + a shing sound';
+  }
+  function setMode(mode) {
+    noteMode = mode; point = null; region = null; noteUntil = null;
+    placeBox(null, false); placePin(null, '');
+    sayWhat(); say(HINT[mode]); draw(); noteText.focus();
+  }
+  modeEl.addEventListener('click', (e) => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); });
   const pinEl = document.getElementById('pin');
   function frameRect() { // the edit's picture on this page, in page pixels
     const stage = inPage('#k-stage');
@@ -723,21 +815,27 @@
   addEventListener('mouseup', () => {
     if (!boxDrag) return;
     boxDrag = null;
-    if (!region || region[2] < 0.01 || region[3] < 0.01) { // a click, not a box: a point pin
+    // The hand says what it meant: a click is a spot, a drag an area (in spot mode, always
+    // a spot: a hand that wobbles while clicking still means one point).
+    const dragged = region && region[2] >= 0.01 && region[3] >= 0.01 && noteMode !== 'point';
+    if (dragged) {
+      point = null;
+      if (noteMode === 'moment') noteMode = 'box';
+      say('✓ area marked. Now write what you want and press Enter');
+    } else {
       point = last; region = null;
-      say(`pinned (${point.map((v) => v.toFixed(2)).join(', ')}): it follows the object through the shot`);
-    } else point = null;
+      if (noteMode === 'moment' || noteMode === 'box') noteMode = 'point';
+      say('✓ spot pinned: the dot will follow it through the shot. Now write what you want and press Enter');
+    }
     placeBox(region, false); placePin(point, '');
-    noteText.focus();
+    sayWhat(); noteText.focus();
   });
-  function openNote() {
+  function openNote(mode = 'moment') {
     if (playing()) togglePlay();
     stopShuttle();
-    region = null; point = null; noteUntil = null;
-    noteBar.classList.add('open'); overlay.classList.add('open');
+    noteBar.classList.add('open');
     noteText.value = '';
-    noteText.focus();
-    say(`pin at frame ${frame}: say what you imagine here · click the picture to pin a point · drag for a box · Shift-click the timeline for a range`);
+    setMode(mode);
   }
   function closeNote() {
     noteBar.classList.remove('open'); overlay.classList.remove('open');
@@ -779,10 +877,23 @@
   noteText.addEventListener('keydown', async (e) => {
     e.stopPropagation();
     if (e.code === 'Escape') { closeNote(); return; }
-    if (e.code !== 'Enter' || !noteText.value.trim()) return;
+    if (e.code !== 'Enter') return;
+    const words = noteText.value.trim();
+    // Refuse a half-made pin with what is missing, instead of saving something vague.
+    const missing = !words ? (noteMode === 'text' ? 'type the words to show' : 'write what you want')
+      : noteMode === 'point' && !point ? 'click the spot on the picture first (or pick ⏱ this moment)'
+      : noteMode === 'box' && !region ? 'drag a box on the picture first'
+      : (noteMode === 'range' || noteMode === 'text') && !noteUntil ? 'click the timeline where it should end' : '';
+    if (missing) { say(`not saved yet: ${missing}`, true); return; }
     const look = point || region ? await snapshot() : undefined;
-    const answer = await edit({ kind: 'note', frame, text: noteText.value, region, point, until: noteUntil, look_jpeg: look }, 'pin');
-    if (answer) closeNote();
+    const text = noteMode === 'text' ? `show on screen: "${words}"` : words;
+    const answer = await edit({ kind: 'note', frame, text, region, point, until: noteUntil, look_jpeg: look,
+      show: noteMode === 'text' ? words : undefined }, 'pin');
+    if (answer) {
+      closeNote();
+      const pending = model.notes.filter((n) => !n.done).length;
+      say(`✓ pin saved (${pending} waiting for the agent). Next: tell Claude "do my pins", or COPY AGENT PROMPT, or keep pinning`);
+    }
   });
 
   // ---- the cut inspector (B4, E): the shot's speed curve (k.ramp stops) and its effects.
@@ -1216,7 +1327,8 @@
 
   window.studio = {
     get model() { return model; }, get frame() { return frame; }, get key() { return key; },
-    get selected() { return [...selected]; }, seek, edit, undo, onKey,
+    get selected() { return [...selected]; }, seek, edit, undo, onKey, say, post, refresh, openNote, closeNote,
+    openRoto: () => openRoto(), get noteMode() { return noteMode; },
     xOfFrame: (f) => xOf(f / model.fps), // timeline x of a frame (tests click markers)
     get effect() { return effect; },
     // The crop view's window on the page: its centre and the source width in page px.
@@ -1249,4 +1361,5 @@
   };
 })();
 </script>
+<script src="/__kinetix/studio/panels.js"></script>
 </html>

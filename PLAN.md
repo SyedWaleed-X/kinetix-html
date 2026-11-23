@@ -206,10 +206,11 @@ sound/taste. Each phase is one session ending in HANDOFF.md + the next session's
 | Phase | What | Needs | State |
 |---|---|---|---|
 | E1 | Studio errors visible (ADR-087) · tempo by grid fit (ADR-086) · Pins (ADR-088) | — | done 2026-11-23 |
+| E1.5 | Usable now: pages + side panels, pin modes + readback + refusals, live pin watcher, WORDS (transcribe, lane, export anywhere), guides, 0.05 s ruler (ADR-089/090); Beat This! measured (ADR-091) | E1 | done 2026-11-23 |
 | E2 | Anime shot cuts · shot manifest + names (`ingest(split=)`, Qwen3-VL spike) · ingest < 4K · AX errors | E1 | next |
 | E3 | `runtime/blocks/` from ae_showcase (camera, glow/echo buffers, 9 transitions, type3d) · draft vocabulary as data | E1, E2 | |
-| E4 | Studio 2: ES-module split, media bin, lanes, inspector + FX browser, pins panel, `?` drawer, edit-space tracking | E1-E3 | |
-| E5 | Layered SFX + ducking · energy metrics in review · drum-stem pulse spike · bars/sections | E1 | |
+| E4 | Studio 2: ES-module split of studio.html, media bin + drag-drop import, matte export (alpha / PNG), FX + transition browser, inspector drawer, edit-space tracking for bespoke engines | E1-E3 | |
+| E5 | Beat This! downbeats = real bars + speech rejection (ADR-091) · layered SFX + ducking · energy metrics · sections | E1 | |
 
 ## Done (details in DECISIONS.md)
 M0 doctor, tiers, pins (ADR-001/009/010/013) · M1 analysis + all-intra proxy (016/019) ·

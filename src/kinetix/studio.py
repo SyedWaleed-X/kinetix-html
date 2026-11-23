@@ -23,7 +23,20 @@ from typing import Any
 import cv2
 import numpy as np
 
-from kinetix import api, cache, director, media, pins, project, proxy, roto, sfx, sheet, timeline
+from kinetix import (
+    api,
+    cache,
+    director,
+    media,
+    pins,
+    project,
+    proxy,
+    roto,
+    sfx,
+    sheet,
+    timeline,
+    words,
+)
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import LocalServer, Route
@@ -36,6 +49,9 @@ ENERGY_POINTS = 2400  # the energy row: enough for a 2400 px wide timeline
 THUMB_WIDTH = 160
 MAX_THUMB = 960  # the crop view: enough to see a face; a 720p proxy frame at most
 STUDIO_PAGE = Path(__file__).parent / "runtime" / "studio.html"
+PANELS_JS = STUDIO_PAGE.with_name(
+    "studio_panels.js"
+)  # the workspaces: pins, roto, words, beats, guides
 EDIT_KINDS = ("split", "roll", "delete", "marker", "apply", "speed", "fx", "remove_sfx", "crop")
 MAX_SPEED = 16.0  # the curve editor's ceiling: past it a shot is a flash, not a ramp
 
@@ -486,7 +502,7 @@ def notes(edit: Path) -> list[dict[str, Json]]:
     doc, _ = timeline.read(file)
     found = doc.get("notes") if isinstance(doc, dict) else None
     keys = ("frame", "text", "region", "done", "reply", "cut", "point", "until", "kinds",
-            "track", "look")  # fmt: skip
+            "track", "look", "show", "when", "bar", "track_note")  # fmt: skip
     return [
         {"i": i, **{k: n.get(k) for k in keys}}
         for i, n in enumerate(found if isinstance(found, list) else [])
@@ -716,6 +732,9 @@ def add_note(edit: Path, request: Json) -> api.Patched:
     value = note_value(
         doc, frame, text, request.get("region"), beats, request.get("point"), request.get("until")
     )
+    if isinstance(request.get("show"), str) and request["show"].strip():
+        value["show"] = request["show"].strip()[:300]  # a text pin: the exact words to show
+        value["kinds"] = ["text"]
     value.update(pin_track(edit, doc, value))
     if isinstance(request.get("look_jpeg"), str):  # the Studio's picture beats a source frame
         value["look"] = save_look(edit, frame, str(request["look_jpeg"]))
@@ -723,6 +742,13 @@ def add_note(edit: Path, request: Json) -> api.Patched:
     if not file.is_file():
         file.write_bytes(timeline.dumps({"notes": []}).encode("utf-8"))
     ops = [{"op": "add", "path": "/notes/-", "value": value}]
+    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE)
+
+
+def remove_note(edit: Path, i: int, text: str) -> api.Patched:
+    """Delete pin /notes/i, guarded by its words (a lost race fails), as a logged patch."""
+    ops = [{"op": "test", "path": f"/notes/{i}/text", "value": text},
+           {"op": "remove", "path": f"/notes/{i}"}]  # fmt: skip
     return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE)
 
 
@@ -786,6 +812,9 @@ def model(edit: Path) -> dict[str, Json]:
         "sfx": [effect_row(edit, i, e) for i, e in enumerate(doc.get("sfx") or [])],
         "markers": list(doc.get("markers", [])),
         "notes": notes(edit),
+        # The Words page (ADR-089): what can be transcribed and the words on the edit's clock.
+        "word_sources": words.sources(edit.parent, doc),
+        "words": words.load(edit.parent),
         "review": last_review(edit),
         # Clip lengths (s): the curve editor shows where a faster curve runs out of footage.
         "clips": {name: clip_seconds(edit, doc, name) for name in {str(c["clip"]) for c in cuts}},
@@ -858,6 +887,8 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             raise KinetixError(f"studio request is not JSON: {exc}") from exc
         if isinstance(request, dict) and request.get("kind") == "note":
             patched = add_note(edit, request)
+        elif isinstance(request, dict) and request.get("kind") == "unpin":
+            patched = remove_note(edit, int(request.get("i", -1)), str(request.get("text", "")))
         elif isinstance(request, dict) and request.get("kind") == "roto":
             patched = bake_matte(edit, request)
         else:
@@ -872,6 +903,27 @@ def hosted(edit: Path) -> Generator[LocalServer]:
                 f"copy {director.DRAFT_HTML} over it, or draw the matte yourself"
             )
         return _json(answer)
+
+    def words_request(_query: dict[str, str], body: bytes) -> Route:
+        # Whisper over one source of the edit, placed on its clock (ADR-089): the Studio's
+        # Words page and its lane. Slow the first time (model load + speech), cached after.
+        request = json.loads(body or b"{}")
+        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+        source = str(request.get("source", "music"))
+        spoken = words.transcribe(edit.parent, doc, source, str(request.get("model", "small")))
+        words.save(edit.parent, source, spoken)
+        return _json({"source": source, "count": len(spoken), "key": data_key(edit)})
+
+    def words_export_request(_query: dict[str, str], body: bytes) -> Route:
+        request = json.loads(body or b"{}")
+        spoken = [words.Spoken(**w) for w in words.load(edit.parent)["words"]]
+        if not spoken:
+            raise KinetixError("no words yet", fix="transcribe a source on the Words page first")
+        folder = str(request.get("folder") or edit.parent.resolve())
+        path = words.export(
+            spoken, str(request.get("format", "srt")), folder, str(request.get("name", "words"))
+        )
+        return _json({"path": path.resolve().as_posix()})
 
     def review_request(_query: dict[str, str], _body: bytes) -> Route:
         # The agent's own review (the same function, the same sheet): its findings land in
@@ -888,6 +940,10 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         edit,
         handlers={
             "/__kinetix/studio": lambda _q: (STUDIO_PAGE.read_bytes(), "text/html; charset=utf-8"),
+            "/__kinetix/studio/panels.js": lambda _q: (
+                PANELS_JS.read_bytes(),
+                "text/javascript; charset=utf-8",
+            ),
             "/__kinetix/studio/model": lambda _q: _json(model(edit)),
             "/__kinetix/studio/key": lambda _q: _json({"key": data_key(edit)}),
             "/__kinetix/studio/select": lambda q: _json(
@@ -903,6 +959,8 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             "/__kinetix/studio/edit": edit_request,
             "/__kinetix/studio/undo": undo_request,
             "/__kinetix/studio/review": review_request,
+            "/__kinetix/studio/words": words_request,
+            "/__kinetix/studio/words/export": words_export_request,
             "/__kinetix/studio/roto/mask": lambda _q, body: _json(
                 roto_mask(edit, json.loads(body or b"{}"))
             ),
