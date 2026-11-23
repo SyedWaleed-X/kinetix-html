@@ -11,8 +11,9 @@
   split shots live beside the D: sources in `<source folder>/shots/` (originals untouched).
 - **Latest (v4, 2026-11-24):** user's 2nd review applied. Lyrics fixed (CTC aligner
   `showcase45/tools/ctc_align.py` + whisper large-v3-turbo on the vocal stem); the Colossal burns
-  (matte flames); the ring is head-tracked; master `showcase45/out_v4.mp4` (-14.0 LUFS, -1.9 dBTP).
-  `review` lint NOT re-run on v4: VLC held out.mp4 (export there = WinError 5); re-run when closed.
+  (matte flames); the ring is head-tracked; master `showcase45/out.mp4` (-14.0 LUFS, -1.9 dBTP).
+  v5 = out.mp4, lint 88 (strobe in v4 fire fixed; 4 off-beat flags = lint grid vs measured grid,
+  1 is a source drawing change). Open files lock exports on Windows (WinError 5): export to a new path.
 - **Last Verified Command & Result:**
   - showcase45 v2: `export` 2700 frames 1080p60 in 35.7 s (84.5 fps render); `review` lint 100
     with beat rules self-skipped (0.70 < 0.75 pulse); sync verified by hand: 37 cuts on the
