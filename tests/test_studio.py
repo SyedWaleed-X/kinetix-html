@@ -1,5 +1,6 @@
 """Studio (B1): its edits are patch ops with exact answers, and the page drives them."""
 
+import base64
 import json
 import shutil
 import urllib.error
@@ -9,9 +10,10 @@ from pathlib import Path
 import pytest
 
 from conftest import in_page
-from kinetix import api, director, studio, timeline
+from kinetix import api, director, pins, studio, timeline
 from kinetix.browser import chromium_page
 from kinetix.errors import KinetixError
+from kinetix.proc import run, which
 
 RUN = [[0, 0.8, "linear"], [58, 0.8, "linear"], [116, 2.6, "inExpo"]]  # a draft's run shot
 
@@ -568,3 +570,117 @@ def test_the_crop_view_drags_a_vertical_shots_window(clip: Path, tmp_path: Path)
         page.keyboard.press("Escape")
         assert page.evaluate("() => studio.cropWindow()") is None
     assert crop() == moved
+
+
+def test_a_bespoke_engines_own_fields_are_shown_not_edited() -> None:
+    cut = {"fx": "flare", "speed": "slam", "crop": [0.2, 0.8]}  # ae_showcase's engine shapes
+    assert studio.studio_shapes(cut) == {"fx": [], "speed": [], "crop": None, "own": cut}
+    stack = {"fx": [{"fx": "kx_grain", "on": True}], "speed": [[0, 1.0, "linear"]]}
+    assert studio.studio_shapes(stack)["own"] == {}
+    doc = _doc()
+    doc["cuts"][0]["fx"] = "flare"
+    with pytest.raises(KinetixError, match='own value "flare"') as caught:
+        studio.fx_ops(doc, 0, {"add": "kx_grain"})
+    assert "0 fx=" in str(caught.value.fix), "the fix is an apply-bar line"
+
+
+@pytest.mark.slow
+def test_the_studio_opens_a_bespoke_edit_and_shows_errors_instead_of_loading(
+    clip: Path, tmp_path: Path
+) -> None:
+    """ae_showcase stayed black on "loading": its `fx` is a name, draw() threw in a promise
+    nobody caught. Now it opens, and a broken edit names its error on the picture."""
+    folder = _tiny_page(tmp_path)
+    page = (folder / "edit.html").read_text(encoding="utf-8").replace("frames: 2", "frames: 120")
+    (folder / "edit.html").write_text(page, encoding="utf-8")
+    shutil.copyfile(clip, folder / "a.mp4")
+    cut = {"at": 0.0, "clip": "a.mp4", "src": 0.5, "fx": "flare", "speed": "slam"}
+    doc = {"frames": 120, "clips": {"a.mp4": ["a.mp4"]}, "cuts": [cut, {**cut, "at": 1.0}]}
+    (folder / "timeline.json").write_text(json.dumps(doc), encoding="utf-8")
+    with (
+        studio.hosted(folder / "edit.html") as server,
+        chromium_page(server.url("__kinetix/studio"), width=1280, height=720) as (tab, _),
+    ):
+        tab.evaluate("() => studio.ready")
+        assert tab.evaluate("() => studio.model.cuts[1].own") == {
+            "fx": "flare",
+            "speed": "slam",
+        }
+        assert tab.evaluate("() => document.getElementById('fault').textContent") == ""
+        (folder / "edit.html").write_text(
+            page.replace("const k =", "throw new Error('boom in the edit'); const k ="),
+            encoding="utf-8",
+        )
+        tab.reload()
+        failed = tab.evaluate("() => studio.ready.then(() => '', (e) => String(e))")
+        shown = tab.evaluate("() => document.getElementById('fault').textContent")
+    assert "boom in the edit" in failed, failed
+    assert "boom in the edit" in shown and "edit.html" in shown, shown
+
+
+def test_pins_say_what_kind_of_change_and_when() -> None:
+    assert pins.kinds_of("add a whoosh and a red glow on his eye") == ["sfx", "vfx"]
+    assert pins.kinds_of('put "LET IT BURN" here') == ["text"]
+    assert pins.kinds_of("don't like it's pacing") == ["other"], "apostrophes are not quotes"
+    assert pins.clock(84.256) == "1:24.26"
+    assert pins.bar_beat([0.5, 1.0, 1.5, 2.0, 2.5], 2.4) == "2.1"
+    value = studio.note_value(_doc(), 130, "slow this down", None, [], [0.25, 0.5], 200)
+    assert (value["kinds"], value["when"], value["until"], value["point"]) == (
+        ["speed"],
+        "0:02.17-0:03.33",
+        200,
+        [0.25, 0.5],
+    )
+    with pytest.raises(KinetixError, match="range end 100 is not after 130"):
+        studio.note_value(_doc(), 130, "x", None, [], None, 100)
+
+
+@pytest.mark.slow
+def test_a_pin_follows_what_was_clicked_through_its_shot(tmp_path: Path) -> None:
+    """A still 120x120 test pattern (testsrc2 animates inside: frozen with loop) slides
+    right at 200 px/s over black: pinned at its centre on frame 60, the track must sit on
+    the centre on every frame, before and after the click."""
+    folder = tmp_path / "pin"
+    folder.mkdir()
+    graph = ("color=black:s=640x360:r=60:d=2[bg];testsrc2=s=120x120:r=60:d=1,"
+             "trim=end_frame=1,loop=loop=150:size=1,setpts=N/60/TB[fg];"
+             "[bg][fg]overlay=x='100+200*t':y=120:shortest=1")  # fmt: skip
+    ffmpeg = which("ffmpeg")
+    if ffmpeg is None:
+        pytest.skip("needs ffmpeg")
+    run([ffmpeg, "-v", "error", "-filter_complex", graph, "-c:v", "libx264", "-pix_fmt",
+         "yuv420p", "-crf", "12", str(folder / "m.mp4")])  # fmt: skip
+    cut = {"at": 0.0, "clip": "m.mp4", "src": 0.0, "speed": [[0, 1.0, "linear"]]}
+    doc = {"frames": 120, "size": [640, 360], "clips": {"m.mp4": ["m.mp4"]}, "cuts": [cut]}
+    (folder / "timeline.json").write_text(json.dumps(doc), encoding="utf-8")
+    (folder / "edit.html").write_text(
+        f"<!doctype html><!-- {studio.DRAFT_SIGN} -->", encoding="utf-8"
+    )
+    truth = lambda f: (160 + 200 * f / 60) / 640  # noqa: E731
+    studio.add_note(
+        folder / "edit.html", {"frame": 60, "text": "a red glint here", "point": [truth(60), 0.5]}
+    )
+    note = json.loads((folder / "directives.json").read_text(encoding="utf-8"))["notes"][0]
+    track = note["track"]
+    assert track[0][0] == 0 and track[-1][0] >= 116, "the whole shot, both ways from frame 60"
+    worst = max(max(abs(x - truth(f)), abs(y - 0.5)) for f, x, y in track)
+    assert worst < 0.01, worst  # < 6.4 px of 640
+    assert note["kinds"] == ["vfx"] and (folder / note["look"]).is_file()
+
+
+def test_a_bespoke_engines_pin_keeps_its_look_and_claims_no_track(tmp_path: Path) -> None:
+    """ae_showcase moves its picture with its own camera: a point on the edit is not a known
+    point on the source, so the pin keeps the Studio's picture and says why it has no track."""
+    folder = tmp_path / "own"
+    folder.mkdir()
+    (folder / "edit.html").write_text("<!doctype html><script>/* own engine */</script>")
+    doc = {"frames": 120, "cuts": [{"at": 0.0, "clip": "a.mp4", "src": 0.0}]}
+    (folder / "timeline.json").write_text(json.dumps(doc), encoding="utf-8")
+    jpeg = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0 tiny").decode()
+    request = {"frame": 30, "text": "glow", "point": [0.5, 0.5], "look_jpeg": jpeg}
+    studio.add_note(folder / "edit.html", request)
+    note = json.loads((folder / "directives.json").read_text(encoding="utf-8"))["notes"][0]
+    assert note["track"] is None and "own engine" in note["track_note"]
+    assert (folder / note["look"]).read_bytes().startswith(b"\xff\xd8")
+    with pytest.raises(KinetixError, match="JPEG data URL"):
+        studio.save_look(folder / "edit.html", 30, "data:image/png;base64,AAAA")

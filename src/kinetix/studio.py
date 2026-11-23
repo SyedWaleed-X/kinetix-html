@@ -11,6 +11,7 @@ draws) and `hosted`, which serves the page and its endpoints next to the edit.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
 from collections.abc import Callable, Generator
@@ -22,7 +23,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from kinetix import api, cache, director, media, project, roto, sfx, sheet, timeline
+from kinetix import api, cache, director, media, pins, project, proxy, roto, sfx, sheet, timeline
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import LocalServer, Route
@@ -43,7 +44,11 @@ MAX_SPEED = 16.0  # the curve editor's ceiling: past it a shot is a flash, not a
 
 
 def _stops(cut: Json) -> list[Stop]:
-    return [(int(f), float(v), str(e)) for f, v, e in cut["speed"]]
+    """A cut's speed stops; a cut without a stop list (a bespoke engine's) plays real time."""
+    speed = cut.get("speed")
+    if not _is_stops(speed):
+        return [(0, 1.0, "linear")]
+    return [(int(s[0]), float(s[1]), str(s[2]) if len(s) > 2 else "linear") for s in speed]
 
 
 def shift_stops(stops: list[Stop], by: int) -> list[list[Json]]:
@@ -246,6 +251,12 @@ def fx_ops(doc: Json, i: int, request: Json) -> list[dict[str, Json]]:
     {"remove": n} deletes. Guarded by a test op on the stack, so a lost race fails."""
     _span(doc, i)
     stack = doc["cuts"][i].get("fx")
+    if stack is not None and not _is_stack(stack):
+        raise KinetixError(
+            f"cut {i}'s fx is this edit's own value {json.dumps(stack)[:60]}, not an effect stack",
+            fix=f"change it with the apply bar: {i} fx=<value> (its engine reads it), "
+            f'or make it a stack: {i} fx=[{{"fx": "kx_grain"}}]',
+        )
     have = stack if isinstance(stack, list) else []
     guard = [{"op": "test", "path": f"/cuts/{i}/fx", "value": stack}] if stack is not None else []
     if "add" in request:
@@ -282,12 +293,29 @@ def marker_ops(doc: Json, seconds: float) -> list[dict[str, Json]]:
     return [{"op": "add", "path": "/markers", "value": [value]}]
 
 
+def _unit_point(value: Json) -> list[float] | None:
+    if value is None:
+        return None
+    ok = isinstance(value, list) and len(value) == 2
+    ok = ok and all(isinstance(v, int | float) and 0 <= v <= 1 for v in value)
+    if not ok:
+        raise KinetixError(f"bad point {value!r}", fix="[x, y] in 0..1 of the frame")
+    return [round(float(value[0]), 4), round(float(value[1]), 4)]
+
+
 def note_value(
-    doc: Json, frame: int, text: str, region: Json, beats_s: list[float]
+    doc: Json,
+    frame: int,
+    text: str,
+    region: Json,
+    beats_s: list[float],
+    point: Json = None,
+    until: Json = None,
 ) -> dict[str, Json]:
-    """A note for the agent (B3) at edit frame `frame`: the words, an optional box on the
-    frame, and what was on screen when it was written (the cut, its clip and source
-    second, the nearest beat), so it still means the same after the cut moves."""
+    """A note for the agent (B3) at edit frame `frame`: the words, an optional box or point
+    on the frame and an optional end frame (`until`: a range), and what was on screen when
+    it was written (the cut, its clip and source second, the nearest beat as bar.beat), so
+    it still means the same after the cut moves. Pins (ADR-088) add `kinds` and `when`."""
     words = text.strip()
     if not words:
         raise KinetixError("a note needs words", fix="write what you want changed")
@@ -306,14 +334,24 @@ def note_value(
     cut = doc["cuts"][i]
     local = frame - round(float(cut["at"]) * FPS)
     t = frame / FPS
+    end = None
+    if until is not None:
+        end = int(until)
+        if not frame < end <= int(doc["frames"]):
+            raise KinetixError(f"range end {end} is not after {frame}", fix="end inside the edit")
     return {
         "frame": frame,
         "at": round(t, 3),
+        "when": pins.clock(t) + (f"-{pins.clock(end / FPS)}" if end else ""),
+        "until": end,
         "beat": round(min(beats_s, key=lambda b: abs(b - t)), 3) if beats_s else None,
+        "bar": pins.bar_beat(beats_s, t),
         "cut": i,
         "clip": cut["clip"],
         "src": round(float(cut["src"]) + director.consumed_s(tuple(_stops(cut)), local), 3),
         "region": box,
+        "point": _unit_point(point),
+        "kinds": pins.kinds_of(words),
         "text": words[:500],
         "done": False,
         "reply": "",
@@ -447,7 +485,8 @@ def notes(edit: Path) -> list[dict[str, Json]]:
         return []
     doc, _ = timeline.read(file)
     found = doc.get("notes") if isinstance(doc, dict) else None
-    keys = ("frame", "text", "region", "done", "reply", "cut")
+    keys = ("frame", "text", "region", "done", "reply", "cut", "point", "until", "kinds",
+            "track", "look")  # fmt: skip
     return [
         {"i": i, **{k: n.get(k) for k in keys}}
         for i, n in enumerate(found if isinstance(found, list) else [])
@@ -565,6 +604,101 @@ def review_image(edit: Path, which: str) -> Route:
     return image.read_bytes(), "image/png"
 
 
+def _source_frame(src: Path, frame: int) -> np.ndarray:
+    built = proxy.build_proxy(media.probe(src))
+    return next(proxy.rgb_blocks(built, frame, frame + 1))[0]
+
+
+DRAFT_SIGN = "First draft from `kinetix draft`"  # runtime/draft.html's header comment
+LOOK_MAX_BYTES = 400_000
+
+
+def save_look(edit: Path, frame: int, data_url: str) -> str:
+    """The Studio's own picture of the pinned frame (a JPEG data URL, ring drawn by the
+    page): exactly what the person saw, whatever the edit's engine does to its picture."""
+    head, _, body = data_url.partition(",")
+    if head != "data:image/jpeg;base64" or not body:
+        raise KinetixError("a look must be a JPEG data URL", fix="canvas.toDataURL('image/jpeg')")
+    raw = base64.b64decode(body, validate=True)
+    if len(raw) > LOOK_MAX_BYTES:
+        raise KinetixError(f"look is {len(raw)} bytes", fix=f"under {LOOK_MAX_BYTES}: 480 px wide")
+    look = Path(".kinetix") / "pins" / f"{frame}-{hashlib.sha256(raw).hexdigest()[:10]}.jpg"
+    (edit.parent / look).parent.mkdir(parents=True, exist_ok=True)
+    (edit.parent / look).write_bytes(raw)
+    return look.as_posix()
+
+
+def pin_track(edit: Path, doc: Json, note: Json) -> dict[str, Json]:
+    """Where a pinned point (or a box's centre) goes through its whole shot, and a picture of
+    what was pinned: `track` = [[edit frame, x, y], ...] every TRACK_EVERY frames in edit
+    coords (0..1, through the shot's crop), ending where Lucas-Kanade loses it; `look` = a
+    JPEG (relative to the edit folder) of the source frame with the pin and its path drawn.
+    Costs one half-size luma decode of the shot (~0.1-0.3 s for a 2 s shot)."""
+    point, box = note.get("point"), note.get("region")
+    if point is None and box is None:
+        return {"track": None, "look": None}
+    if DRAFT_SIGN not in edit.read_text(encoding="utf-8"):
+        # A bespoke engine moves its picture itself (ae_showcase: a 2.5D camera, zooms): a
+        # point on the edit is not a known point on the source, so a source track would
+        # follow the wrong thing. The look the Studio sends (what the person saw) stays.
+        return {
+            "track": None,
+            "look": None,
+            "track_note": "no track: this edit's own engine "
+            "moves the picture; the look image shows what was pinned",
+        }
+    x, y = (point[0], point[1]) if point else (box[0] + box[2] / 2, box[1] + box[3] / 2)
+    i, frame = int(note["cut"]), int(note["frame"])
+    cut = doc["cuts"][i]
+    src, first, last = shot_source(edit, doc, i)
+    start_f, end_f = _span(doc, i)
+    rate = float(media.probe(src).video.fps)  # ty: ignore[missing-union-attribute]
+    stops = tuple(_stops(cut))
+
+    def clip_index(f: int) -> int:  # edit frame -> index into the shot's clip frames
+        at = float(cut["src"]) + director.consumed_s(stops, f - start_f)
+        return min(max(round(at * rate) - first, 0), last - first - 1)
+
+    crop = cut.get("crop") if _is_stops(cut.get("crop")) else None
+    gray = proxy.half_gray(proxy.build_proxy(media.probe(src)), first, last)
+    h, w = gray.shape[1:]
+    size = doc.get("size") or [1920, 1080]
+    window = min(1.0, (h * float(size[0]) / float(size[1])) / w) if crop else 1.0
+
+    def centre(f: int) -> float | None:
+        return pins.crop_x(crop, f - start_f) if crop else None
+
+    sx, sy = pins.to_source(x, y, centre(frame), window)
+    path = pins.follow(gray, clip_index(frame), sx, sy)
+    track: list[list[float]] = []
+    for f in range(start_f, end_f, pins.TRACK_EVERY):
+        at = path[clip_index(f)]
+        if at is None:
+            if f > frame:
+                break
+            continue  # lost before the clicked frame: the track starts where it holds
+        ex, ey = pins.to_edit(at[0], at[1], centre(f), window)
+        track.append([f, round(ex, 4), round(ey, 4)])
+    # The look: the clicked source frame, the pin ringed, the path it takes drawn in amber.
+    image = cv2.cvtColor(_source_frame(src, first + clip_index(frame)), cv2.COLOR_RGB2BGR)
+    ih, iw = image.shape[:2]
+    pts = [(round(p[0] * iw), round(p[1] * ih)) for p in path if p is not None]
+    if len(pts) > 1:
+        cv2.polylines(image, [np.array(pts, np.int32)], False, (40, 200, 255), 2, cv2.LINE_AA)
+    if box is not None:
+        bx, by = pins.to_source(box[0], box[1], centre(frame), window)
+        p0 = (round(bx * iw), round(by * ih))
+        p1 = (round((bx + box[2] * window) * iw), round((by + box[3]) * ih))
+        cv2.rectangle(image, p0, p1, (40, 210, 255), 2, cv2.LINE_AA)
+    cv2.circle(image, (round(sx * iw), round(sy * ih)), 14, (40, 210, 255), 3, cv2.LINE_AA)
+    scale = 480 / iw
+    small = cv2.resize(image, (480, round(ih * scale)), interpolation=cv2.INTER_AREA)
+    look = Path(".kinetix") / "pins" / f"{frame}-{round(sx * 1e4)}-{round(sy * 1e4)}.jpg"
+    (edit.parent / look).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(edit.parent / look), small, [cv2.IMWRITE_JPEG_QUALITY, 82])
+    return {"track": track, "look": look.as_posix()}
+
+
 def add_note(edit: Path, request: Json) -> api.Patched:
     """Append a note to directives.json (created on the first one), as a logged patch."""
     data = edit.parent / api.DATA_FILE
@@ -579,12 +713,44 @@ def add_note(edit: Path, request: Json) -> api.Patched:
         beats = api.timeline_beats(doc, data)
     except KinetixError:
         beats = []  # no music or no grid: the note just has no nearest beat
-    value = note_value(doc, frame, text, request.get("region"), beats)
+    value = note_value(
+        doc, frame, text, request.get("region"), beats, request.get("point"), request.get("until")
+    )
+    value.update(pin_track(edit, doc, value))
+    if isinstance(request.get("look_jpeg"), str):  # the Studio's picture beats a source frame
+        value["look"] = save_look(edit, frame, str(request["look_jpeg"]))
     file = edit.parent / api.NOTES_FILE
     if not file.is_file():
         file.write_bytes(timeline.dumps({"notes": []}).encode("utf-8"))
     ops = [{"op": "add", "path": "/notes/-", "value": value}]
     return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE)
+
+
+def _is_stack(value: Json) -> bool:
+    return isinstance(value, list) and all(isinstance(e, dict) and "fx" in e for e in value)
+
+
+def _is_stops(value: Json) -> bool:
+    return isinstance(value, list) and all(isinstance(s, list) and len(s) >= 2 for s in value)
+
+
+def studio_shapes(cut: Json) -> dict[str, Json]:
+    """The fields the Studio edits, in the shape it edits them, plus `own` naming any the
+    edit's own engine shapes differently (kept, shown, not edited here). A bespoke engine
+    (ae_showcase) writes `fx: "flare"` where drafts keep a B4 stack; passing that through
+    made the timeline throw in draw() and the Studio sat on "loading" forever."""
+    fx, speed, crop = cut.get("fx"), cut.get("speed"), cut.get("crop")
+    own = {name: value for name, value, fits in (
+        ("fx", fx, fx is None or _is_stack(fx)),
+        ("speed", speed, speed is None or _is_stops(speed)),
+        ("crop", crop, crop is None or _is_stops(crop)),
+    ) if not fits}  # fmt: skip
+    return {
+        "fx": fx if _is_stack(fx) else [],
+        "speed": speed if _is_stops(speed) else [],
+        "crop": crop if _is_stops(crop) else None,  # [[frame, x], [frame, x, ease]]
+        "own": own,
+    }
 
 
 def model(edit: Path) -> dict[str, Json]:
@@ -598,11 +764,10 @@ def model(edit: Path) -> dict[str, Json]:
     for k, i in enumerate(order):
         cut = doc["cuts"][i]
         end = doc["cuts"][order[k + 1]]["at"] if k + 1 < len(order) else frames / FPS
-        cuts.append({"i": i, "at": cut["at"], "end": end, "clip": cut["clip"],
-                     "src": cut["src"], "drop": bool(cut.get("drop")),
-                     "section": cut.get("section", ""), "speed": cut.get("speed", []),
-                     "fx": cut.get("fx", []), "matte": bool(cut.get("matte")),
-                     "crop": cut.get("crop")})  # fmt: skip
+        cuts.append({"i": i, "at": cut["at"], "end": end, "clip": str(cut.get("clip", "")),
+                     "src": float(cut.get("src", 0)), "drop": bool(cut.get("drop")),
+                     "section": str(cut.get("section", "")), **studio_shapes(cut),
+                     "matte": bool(cut.get("matte"))})  # fmt: skip
     music = str(doc.get("music") or "")
     beats, energy, rate = (
         api.music_beats((edit.parent / music).resolve()) if music else ([], [], 1.0)
@@ -611,6 +776,7 @@ def model(edit: Path) -> dict[str, Json]:
     return {
         "key": data_key(edit),
         "page": edit.name,
+        "folder": edit.parent.resolve().as_posix(),  # the agent prompt names directives.json
         "fps": FPS,
         "frames": frames,
         "title": doc.get("title", ""),

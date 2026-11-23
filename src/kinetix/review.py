@@ -39,6 +39,13 @@ class Directive:
     cut: int  # /cuts/i in timeline.json at that frame when the note was written
     text: str
     region: tuple[float, float, float, float] | None  # x, y, w, h in 0..1; None = all
+    # Pins (ADR-088): the full track ([edit frame, x, y] through the shot) stays in
+    # directives.json /notes/i/track; the reply carries what routes and locates the work.
+    when: str = ""  # m:ss.ss (or a range m:ss.ss-m:ss.ss)
+    kinds: tuple[str, ...] = ()  # sfx / vfx / text / cut / speed / look / other
+    point: tuple[float, float] | None = None  # x, y in 0..1 where the person clicked
+    until: int | None = None  # a range pin's last edit frame
+    look: str | None = None  # JPEG (relative to the edit) of what was pinned, path drawn
 
 
 def _thin(frames: list[int], keep: int) -> list[int]:

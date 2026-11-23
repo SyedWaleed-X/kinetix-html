@@ -62,7 +62,7 @@ from kinetix.proxy import Proxy
 from kinetix.roto import Matte
 from kinetix.timeline import Json
 
-ANALYZER_VERSION = 8  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 9  # bump when eyes/ears output changes: it is part of the cache key
 # 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz). 6: flow samples kept.
 # 7: per-frame luminance (whole frame + quarters) for flash safety.
 # Most items any one list in a response carries. A 20-minute clip has ~3200 beats: listing
@@ -1293,7 +1293,7 @@ def _judge(source: Path) -> _Judged:
         notes.append("no audio track: beats/energy skipped")
     elif heard is None:
         notes.append(f"audio tier not installed: beats/energy skipped (fix: {ears.AUDIO_FIX})")
-    clarity = taste.pulse(list(heard.onset_frames) if heard else [], beats, fps)
+    clarity = taste.pulse(list(heard.accent_frames) if heard else [], beats, fps)
     if len(beats) < taste.MIN_BEATS:
         notes.append(
             f"fewer than {taste.MIN_BEATS} beats heard in the export: beat and drop rules skipped"
@@ -1376,6 +1376,15 @@ def _box(value: object) -> tuple[float, float, float, float] | None:
     return None
 
 
+def _point(value: object) -> tuple[float, float] | None:
+    """A pin's clicked point, or None for a note without one."""
+    if not (isinstance(value, list) and len(value) == 2):
+        return None
+    x, y = value
+    ok = isinstance(x, int | float) and isinstance(y, int | float)
+    return (float(x), float(y)) if ok else None
+
+
 def _directives(source: Path) -> list[review_pass.Directive]:
     """The notes a person left in the Studio that nobody has marked done yet, oldest first."""
     file = source.parent / NOTES_FILE
@@ -1390,6 +1399,11 @@ def _directives(source: Path) -> list[review_pass.Directive]:
             cut=int(n.get("cut", -1)),
             text=str(n.get("text", ""))[:300],
             region=_box(n.get("region")),
+            when=str(n.get("when", "")),
+            kinds=tuple(str(k) for k in n.get("kinds") or ()),
+            point=_point(n.get("point")),
+            until=int(n["until"]) if isinstance(n.get("until"), int) else None,
+            look=str(n["look"]) if n.get("look") else None,
         )
         for i, n in enumerate(notes if isinstance(notes, list) else [])
         if isinstance(n, dict) and not n.get("done") and "frame" in n

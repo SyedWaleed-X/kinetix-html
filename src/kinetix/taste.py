@@ -64,8 +64,11 @@ def _near(sorted_frames: list[int], frame: int, tolerance: int) -> bool:
 # Share of audio onsets that land on the beat grid (beats + half-beats) for the beat rules
 # to apply. A beat tracker always returns a regular grid, even over speech, and phrases
 # after a pause read as "drops": the captions example scored 73 on 5 false dead drops.
-# Measured on our exports: music 0.97, speech 0.79-0.82 (one track, one TTS voice: thin).
-PULSE_MIN = 0.9
+# Read on the stronger half of the onsets over beats held to a grid-fitted tempo (ADR-086):
+# speech 0.65 (was 0.79-0.82 on all onsets with librosa's free beats), a 168 BPM DnB export
+# 0.82, the 99 BPM draft music 0.88, the montage 1.0. A loose phonk track (808 slides,
+# triplet hats) still reads 0.56-0.72: its rhythm rules stay off until a drum stem lands.
+PULSE_MIN = 0.75
 
 
 def pulse(onsets: list[int], beats: list[int], fps: float) -> float:

@@ -32,11 +32,23 @@
   #stage { min-height: 0; display: flex; justify-content: center; background: #000;
     position: relative; }
   /* Notes (B3): drag a box on the picture while the note bar is open. */
+  /* A load or runtime error, on the picture where it is seen (never a silent "loading"). */
+  #fault { position: absolute; left: 12px; right: 12px; bottom: 12px; display: none; z-index: 5;
+    background: #2a0f0d; border: 1px solid #a2382b; border-radius: 6px; padding: 10px 12px;
+    color: #ffd2c9; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; max-height: 45%; overflow: auto; }
+  #fault.open { display: block; }
+  #fault b { color: #ff8a7a; }
   #overlay { position: absolute; inset: 0; display: none; cursor: crosshair; }
   #overlay.open { display: block; }
   .box { position: absolute; border: 2px solid #ffd228; box-shadow: 0 0 0 1px #000;
     pointer-events: none; display: none; }
   .box.done { border-color: #8b8a86; border-style: dashed; }
+  /* Pins (ADR-088): a clicked point, and while playing, where its tracked object is now. */
+  #pin { position: absolute; width: 18px; height: 18px; margin: -11px 0 0 -11px; border-radius: 50%;
+    border: 3px solid #ffd228; box-shadow: 0 0 0 1px #000, 0 0 12px #ffd228; pointer-events: none; display: none; }
+  #pin.done { border-color: #8b8a86; box-shadow: none; }
+  #pin.live { border-style: dotted; }
+  header .pins { background: #3a320f; color: #ffd228; }
   #player { border: 0; width: 100%; height: 100%; }
   /* Click roto (C1, O): the shot's first source frame, clicks, SAM2's mask tinted over it. */
   #roto { position: absolute; inset: 0; display: none; background: #000; cursor: crosshair; }
@@ -88,12 +100,15 @@
     click a sound (sfx row), X removes it ·
     Ctrl+Z/Y</span>
   <span id="lint">not reviewed · R</span>
+  <button id="pin-btn" class="pins" title="N, or double-click the timeline: a note for the agent. Click the picture to pin a point (it follows the object through the shot), drag for a box, Shift-click the timeline for a range">📍 pin a note</button>
+  <button id="prompt-btn" title="Copy a prompt that tells an agent (Claude Code / MCP) to do the pending pins">copy agent prompt</button>
   <button id="snap" class="on" title="B: snap drags and markers to beats">snap</button>
   <button id="undo" title="Ctrl+Z">undo</button>
   <button id="redo" title="Ctrl+Y">redo</button>
 </header>
 <div id="stage"><iframe id="player" title="edit"></iframe>
-  <div id="overlay"></div><div id="box" class="box"></div>
+  <div id="fault" role="alert"></div>
+  <div id="overlay"></div><div id="box" class="box"></div><div id="pin"></div>
   <div id="roto"><img id="roto-img" alt="the shot's first source frame"><canvas id="roto-mask"></canvas></div>
   <div id="crop"><img id="crop-img" draggable="false" alt="the shot's first source frame"><canvas id="crop-window"></canvas></div></div>
 <div id="inspect"><canvas id="curve"></canvas><div id="fx"></div></div>
@@ -131,6 +146,29 @@
   const say = (text, bad = false) => {
     statusEl.textContent = text; statusEl.className = bad ? 'err' : '';
   };
+  // Every error the Studio or the edit's page throws is shown on the picture with where it
+  // came from: ae_showcase sat on "loading" because draw() threw inside an unhandled promise.
+  const faultEl = document.getElementById('fault'), faults = [];
+  const esc = (s) => String(s).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
+  function fault(source, error) {
+    const text = error && error.stack ? String(error.stack).split('\n').slice(0, 3).join('\n')
+      : String(error && error.message || error);
+    if (faults.some((f) => f.text === text)) return;
+    faults.push({ source, text });
+    console.error(`[studio] ${source}:`, error);
+    faultEl.innerHTML = faults.slice(-4).map((f) => `<b>${esc(f.source)}</b> ${esc(f.text)}`).join('\n')
+      + '\n<span style="color:#b98">the terminal running kinetix studio has the server side · reload once fixed</span>';
+    faultEl.classList.add('open');
+    say(`${source}: ${text.split('\n')[0]}`, true);
+  }
+  const watch = (win, source) => {
+    win.addEventListener('error', (e) => fault(source, e.error || `${e.message} (${e.filename}:${e.lineno})`));
+    win.addEventListener('unhandledrejection', (e) => fault(source, e.reason));
+  };
+  watch(window, 'studio');
+  // Who the Studio is still waiting on, named after 15 s instead of a silent "loading".
+  let stage = 'the timeline model (/__kinetix/studio/model)';
+  setTimeout(() => { if (stage) fault('still loading', `after 15 s, waiting on ${stage}`); }, 15000);
   const duration = () => model.frames / model.fps;
   const xOf = (t) => (t - view.t0) * view.pps;
   const tOf = (x) => view.t0 + x / view.pps;
@@ -169,8 +207,17 @@
     }
   }
   player.addEventListener('load', () => {
-    player.contentWindow.__kinetix.ready.then(() => { reloading = false; seek(frame); },
-      () => { reloading = false; }); // a broken edit shows its own error; keep following
+    const page = player.contentWindow, name = model ? model.page : 'edit';
+    watch(page, name);
+    for (const error of page.__kinetixErrors || []) fault(name, error); // thrown before load
+    if (!page.__kinetix) {
+      fault(name, page.Kinetix ? 'its script stopped before Kinetix.edit(...) ran (the error above)'
+        : 'loaded without the runtime: add <script src="/kinetix.js"><\/script> as its first script');
+      reloading = false;
+      return;
+    }
+    page.__kinetix.ready.then(() => { reloading = false; seek(frame); },
+      (error) => { reloading = false; fault(model.page, error); }); // keep following
     // Keys inside the player are the Studio's (captured before the page's own handler):
     // one owner of the playhead, so nothing steps twice.
     player.contentWindow.addEventListener('keydown', (e) => { e.stopImmediatePropagation(); onKey(e); }, true);
@@ -324,6 +371,13 @@
       if (hit) { stopShuttle(); seek(Math.round(hit.e.at * model.fps)); } else draw();
       return;
     }
+    if (e.shiftKey && noteBar.classList.contains('open')) { // a pin's range: from the playhead to here
+      const end = Math.round(Math.max(0, Math.min(duration(), tOf(x))) * model.fps);
+      noteUntil = end > frame ? end : null;
+      say(noteUntil ? `pin from frame ${frame} to ${noteUntil}` : 'a range ends after the playhead');
+      draw();
+      return;
+    }
     if (y >= ROW.markers[0]) { // a note flag: go to it
       const hit = model.notes.find((n) => Math.abs(xOf(n.frame / model.fps) + 8 - x) <= 9);
       if (hit) { stopShuttle(); seek(hit.frame); return; }
@@ -447,6 +501,8 @@
       }
       if (live && x1 - x0 > 30) { // the shot has effects on
         ctx.fillStyle = css('--marker'); ctx.fillText(`fx${live}`, x1 - 26, cy + 11);
+      } else if (typeof (c.own || {}).fx === 'string' && x1 - x0 > 40) { // a bespoke engine's named fx
+        ctx.fillStyle = css('--marker'); ctx.fillText(c.own.fx.slice(0, Math.floor((x1 - x0 - 8) / 6)), x0 + 4, cy + ch - 4);
       }
     });
     // Drops D1..: through the cuts row.
@@ -489,10 +545,14 @@
     for (const n of model.notes) {
       const x = xOf(n.frame / model.fps);
       ctx.fillStyle = n.done ? css('--dim') : '#ffd228';
+      if (n.until) ctx.fillRect(x, my + mh - 3, Math.max(2, xOf(n.until / model.fps) - x), 3); // a range pin
       ctx.fillRect(x - 1, my, 2, mh);
       ctx.fillRect(x, my, 16, 11);
       ctx.fillStyle = '#111';
       ctx.fillText(`${n.i}`, x + 3, my + 9);
+      if (n.kinds && n.kinds[0] !== 'other') { // what the pin asks for: sfx, vfx, text...
+        ctx.fillStyle = n.done ? css('--dim') : '#ffd228'; ctx.fillText(n.kinds.join('+'), x + 19, my + 9);
+      }
     }
     // Findings of the last review: red ticks on their frames (grey once a change made the
     // review stale: they may have moved), the rule beside each when there is room.
@@ -523,7 +583,9 @@
   }
 
   async function refresh(reloadEdit) {
-    const next = await fetch('/__kinetix/studio/model').then((r) => r.json());
+    const reply = await fetch('/__kinetix/studio/model');
+    if (!reply.ok) throw new Error(`the timeline model: HTTP ${reply.status} ${(await reply.text()).slice(0, 400)}`);
+    const next = await reply.json();
     // The key is timeline/notes/edit.html/review stamps: only the 1st and 3rd change pixels,
     // so a note or a review refreshes the timeline without reloading the player.
     const pixels = (k) => { const p = k.split('/'); return `${p[0]}/${p[2]}`; };
@@ -540,7 +602,9 @@
     try {
       const now = await fetch('/__kinetix/studio/key').then((r) => r.json());
       if (model && now.key !== key) { await refresh(true); say('timeline.json changed: reloaded'); }
-    } catch { /* the server stopped: keep the last picture */ }
+    } catch (error) { // a fetch TypeError = the server stopped: keep the last picture
+      if (!(error instanceof TypeError && /fetch/i.test(error.message))) fault('reload', error);
+    }
     setTimeout(poll, 300);
   }
 
@@ -602,7 +666,8 @@
   // box drawn, and its reply comes back here.
   const noteBar = document.getElementById('note'), noteText = document.getElementById('note-text');
   const overlay = document.getElementById('overlay'), boxEl = document.getElementById('box');
-  let region = null, boxDrag = null;
+  let region = null, boxDrag = null, point = null, noteUntil = null;
+  const pinEl = document.getElementById('pin');
   function frameRect() { // the edit's picture on this page, in page pixels
     const stage = inPage('#k-stage');
     if (!stage) return null;
@@ -618,17 +683,37 @@
       top: `${f.top + r[1] * f.height}px`, width: `${r[2] * f.width}px`, height: `${r[3] * f.height}px` });
     boxEl.classList.toggle('done', Boolean(done));
   }
+  function placePin(p, cls) {
+    const f = frameRect();
+    if (!p || !f) { pinEl.style.display = 'none'; return; }
+    Object.assign(pinEl.style, { display: 'block', left: `${f.left + p[0] * f.width}px`, top: `${f.top + p[1] * f.height}px` });
+    pinEl.className = cls || '';
+  }
+  // Where a pin's tracked object is at frame f (its track is sampled every 2 frames).
+  function tracked(n, f) {
+    const tr = n.track;
+    if (!tr || !tr.length || f < tr[0][0] || f > tr[tr.length - 1][0] + 2) return null;
+    let k = 0;
+    while (k + 1 < tr.length && tr[k + 1][0] <= f) k++;
+    const a = tr[k], b = tr[Math.min(k + 1, tr.length - 1)], u = b[0] > a[0] ? (f - a[0]) / (b[0] - a[0]) : 0;
+    return [a[1] + (b[1] - a[1]) * Math.min(1, u), a[2] + (b[2] - a[2]) * Math.min(1, u)];
+  }
   function showBox() { // the region of a note at this frame, or the one being drawn
-    if (noteBar.classList.contains('open')) { placeBox(region, false); return; }
+    if (noteBar.classList.contains('open')) { placeBox(region, false); placePin(point, ''); return; }
     const at = model.notes.find((n) => n.region && Math.abs(n.frame - frame) <= 6);
     placeBox(at ? at.region : null, at && at.done);
+    const live = model.notes.map((n) => [n, tracked(n, frame)]).reverse().find(([, p]) => p); // newest first
+    const still = model.notes.find((n) => n.point && Math.abs(n.frame - frame) <= 6);
+    if (live) placePin(live[1], live[0].done ? 'done live' : 'live');
+    else placePin(still ? still.point : null, still && still.done ? 'done' : '');
   }
   const inFrame = (e) => {
     const f = frameRect(), host = document.getElementById('stage').getBoundingClientRect();
     const clamp01 = (v) => Math.max(0, Math.min(1, v));
     return [clamp01((e.clientX - host.left - f.left) / f.width), clamp01((e.clientY - host.top - f.top) / f.height)];
   };
-  overlay.addEventListener('mousedown', (e) => { if (frameRect()) boxDrag = inFrame(e); });
+  let last = null; // where the press began: a click there is a point
+  overlay.addEventListener('mousedown', (e) => { if (frameRect()) { boxDrag = inFrame(e); last = boxDrag; region = null; } });
   overlay.addEventListener('mousemove', (e) => {
     if (!boxDrag) return;
     const [x, y] = inFrame(e), [x0, y0] = boxDrag;
@@ -638,28 +723,65 @@
   addEventListener('mouseup', () => {
     if (!boxDrag) return;
     boxDrag = null;
-    if (region && (region[2] < 0.01 || region[3] < 0.01)) region = null; // a click, not a box
-    placeBox(region, false);
+    if (!region || region[2] < 0.01 || region[3] < 0.01) { // a click, not a box: a point pin
+      point = last; region = null;
+      say(`pinned (${point.map((v) => v.toFixed(2)).join(', ')}): it follows the object through the shot`);
+    } else point = null;
+    placeBox(region, false); placePin(point, '');
     noteText.focus();
   });
   function openNote() {
     if (playing()) togglePlay();
     stopShuttle();
-    region = null;
+    region = null; point = null; noteUntil = null;
     noteBar.classList.add('open'); overlay.classList.add('open');
     noteText.value = '';
     noteText.focus();
-    say(`note at frame ${frame}: write it, drag on the picture to point`);
+    say(`pin at frame ${frame}: say what you imagine here · click the picture to pin a point · drag for a box · Shift-click the timeline for a range`);
   }
   function closeNote() {
     noteBar.classList.remove('open'); overlay.classList.remove('open');
-    region = null; noteText.blur(); draw();
+    region = null; point = null; noteUntil = null; noteText.blur(); draw();
   }
+  // The pin's look: the edit's own picture at this frame (whatever its engine does to the
+  // footage), 480 px wide, the pin drawn on it. Read right after seekFrame resolves, in the
+  // same task, as savePng does: the WebGL buffer is not preserved past compositing.
+  async function snapshot() {
+    const kx = player.contentWindow && player.contentWindow.__kinetix, stage = inPage('#k-stage');
+    if (!kx || !stage) { say('pin: no picture to keep (the edit is not ready)', true); return undefined; }
+    await kx.seekFrame(frame);
+    const c = document.createElement('canvas');
+    c.width = 480; c.height = Math.round(480 * stage.height / stage.width);
+    const g = c.getContext('2d');
+    g.drawImage(stage, 0, 0, c.width, c.height);
+    g.strokeStyle = '#ffd228'; g.lineWidth = 3; g.shadowColor = '#000'; g.shadowBlur = 3;
+    if (region) g.strokeRect(region[0] * c.width, region[1] * c.height, region[2] * c.width, region[3] * c.height);
+    if (point) { g.beginPath(); g.arc(point[0] * c.width, point[1] * c.height, 12, 0, Math.PI * 2); g.stroke(); }
+    return c.toDataURL('image/jpeg', 0.82);
+  }
+  document.getElementById('pin-btn').addEventListener('click', () => openNote());
+  canvas.addEventListener('dblclick', (e) => { // "right here": seek where clicked and pin
+    if (!model || e.offsetY >= ROW.markers[0]) return;
+    seek(Math.round(Math.max(0, Math.min(duration(), tOf(e.offsetX))) * model.fps));
+    openNote();
+  });
+  document.getElementById('prompt-btn').addEventListener('click', async () => {
+    const open = model.notes.filter((n) => !n.done);
+    const text = `Kinetix pins: ${open.length} pending in "${model.folder}/directives.json". `
+      + 'Each pin has when (m:ss, bar.beat), the cut/clip/source second, kinds (sfx/vfx/text/cut/speed/look), '
+      + 'a point or box and a `track` ([edit frame, x, y] 0..1, following the object through the shot), '
+      + 'and `look` (a JPEG of what was pinned). Do each one in timeline.json or edit.html, then patch '
+      + 'file="directives.json" /notes/<i>/done=true and /notes/<i>/reply="what you did". '
+      + 'review(edit) shows them first on its sheet.';
+    try { await navigator.clipboard.writeText(text); say(`copied: a prompt for ${open.length} pending pin(s)`); }
+    catch (error) { say(`copy failed (${error.message}); the prompt is in the console`, true); console.log(text); }
+  });
   noteText.addEventListener('keydown', async (e) => {
     e.stopPropagation();
     if (e.code === 'Escape') { closeNote(); return; }
     if (e.code !== 'Enter' || !noteText.value.trim()) return;
-    const answer = await edit({ kind: 'note', frame, text: noteText.value, region }, 'note');
+    const look = point || region ? await snapshot() : undefined;
+    const answer = await edit({ kind: 'note', frame, text: noteText.value, region, point, until: noteUntil, look_jpeg: look }, 'pin');
     if (answer) closeNote();
   });
 
@@ -846,7 +968,10 @@
         + `${e.on === false ? '' : ' checked'}> ${n + 1} ${e.fx} <small>${params || 'defaults'}</small>`
         + `<button data-up="${n}" title="earlier in the stack">↑</button><button data-remove="${n}" title="remove">×</button></div>`;
     });
-    fxEl.innerHTML = `<div><b>effects on #${c.i}</b> (in order)</div>${rows.join('') || '<div class="hint">none</div>'}`
+    // Fields this edit's own engine shapes its own way (a bespoke edit's fx: "flare"): shown, set with A.
+    const own = Object.entries(c.own || {}).map(([p, v]) => `<div class="row"><small>${esc(p)} = ${esc(JSON.stringify(v)).slice(0, 80)}`
+      + ` · this edit's own engine · A: ${c.i} ${esc(p)}=…</small></div>`).join('');
+    fxEl.innerHTML = `<div><b>effects on #${c.i}</b> (in order)</div>${own}${rows.join('') || (own ? '' : '<div class="hint">none</div>')}`
       + (names.length ? `<div class="row"><select id="fx-add"><option value="">add an effect…</option>`
         + names.map((n) => `<option>${n}</option>`).join('') + '</select></div>' : '')
       + '<div class="hint">1-9 switches · values: select the cut, A, fx/0/amount=0.2</div>';
@@ -1112,10 +1237,15 @@
     },
     // Ready = the model drawn and the edit's own player ready (its frame shows on seek).
     ready: refresh(false).then(() => new Promise((resolve, reject) => {
-      player.addEventListener('load', () => player.contentWindow.__kinetix.ready.then(resolve, reject),
-        { once: true });
+      stage = `${model.page} to load (its own runtime's ready)`;
+      player.addEventListener('load', () => {
+        const kx = player.contentWindow.__kinetix;
+        if (kx) kx.ready.then(resolve, reject);
+        else reject(new Error(`${model.page} did not start: ${(player.contentWindow.__kinetixErrors || [])[0] || 'no kinetix.js runtime'}`));
+      }, { once: true });
       player.src = `/${model.page}`;
-    })).then(() => { poll(); follow(); seek(frame); say('ready'); }),
+    })).then(() => { stage = ''; poll(); follow(); seek(frame); say('ready'); },
+      (error) => { stage = ''; poll(); fault('load', error); throw error; }),
   };
 })();
 </script>

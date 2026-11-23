@@ -1,44 +1,48 @@
-# HANDOFF (Last Updated: 2026-11-23 01:30)
+# HANDOFF (Last Updated: 2026-11-23)
 
-- **Phase / Milestone:** v1.0.x showcase: MONSTERS (`examples/monsters`, AoT x Demon Slayer,
-  47 s, own engine + plan.json) made through MCP, lint 100; 3 new sfx kinds (ADR-085);
-  README hero + timings replaced; V1.1.md = the roadmap for the next session.
-- **Active Goal:** two equal doors over one data file + patch log: agents (MCP/CLI) and
-  people (`kinetix studio`); drafts that sound, hit and frame like an editor made them.
+- **Phase / Milestone:** Phase E1 done (V1.1 -> V2.0 grand plan in `V1.1.md`, table in `PLAN.md`):
+  Studio errors visible (ADR-087), tempo by grid fit (ADR-086), Pins (ADR-088). Next: E2.
+- **Active Goal:** two equal doors over one data file + patch log: agents (MCP/CLI) and people
+  (`kinetix studio`); a person points at the picture, an agent knows exactly what and where.
 
-- **Environment Status:** no server or browser left running. Working media lives OUTSIDE the
-  repo in `../kinetix-work/` (never committed): `monsters/edit/` (the live MONSTERS edit with
-  clips/ hardlinks, flow/, mattes/, depth/, assets/ music; `out.mp4` 74 MB), `monsters/
-  showcase.mp4` (9.45 MB 720p for GitHub drag-and-drop), `monsters/session.jsonl` (MCP
-  timings), `demon-slayer/` (v1.0 edit), `wolf-demo/` (Studio GIF draft), `profile/`.
-  Source episode folders on D: are read-only; never write there.
+- **Environment Status:** no server or browser left running. `starter-clips-draft/` (gitignored)
+  holds two dogfood pins in `directives.json` + `.kinetix/pins/*.jpg`. A hardlinked dogfood copy
+  of ae_showcase sits in the session scratchpad (disposable). `../kinetix-work/ae_showcase`
+  untouched (no notes written there).
 - **Last Verified Command & Result:**
-  - Gate: ruff + ty clean; pytest -n 3 295 passed, 123 s wall.
-  - MONSTERS: review 100 (beat rules skipped: tempo octave error, V1.1 §3); full render
-    21.7 s / 142 fps; patch one word + export 0.1 + 2.3 s (2 of 48 segments); -13.9 LUFS.
-  - New sfx kinds: tests/test_sfx.py shapes (reverse swell, braam low, shing high + decay).
+  - Gate: ruff + format + ty clean; `pytest -n 3`: 301 passed in 88.9 s (90 s wall).
+  - Browser (built-in pane): `kinetix studio ../kinetix-work/ae_showcase` reaches ready in 5.3 s
+    (was: black "loading" forever); pins on the 9:16 starter draft follow a cloud while playing.
+  - Tempo: DnB 112.3 -> 168.5 BPM; phonk 92.3, 99 BPM, montage 161.5 and the ae export unchanged.
 - **Files Changed This Turn (paths + 5-word role):**
-  - `src/kinetix/sfx.py`, `tests/test_sfx.py` — reverse, braam, shing kinds
-  - `examples/monsters/*` — bespoke engine, plan, how-to
-  - `docs/media/monsters.webp` (new hero), `docs/media/demon-slayer.webp` removed
-  - `README.md`, `BENCHMARKS.md` (MONSTERS table), `SKILL.md` (sfx kinds), `AGENTS.md`
-    (budgets), `DECISIONS.md` (ADR-085), `V1.1.md` (roadmap), `HANDOFF.md`
+  - `src/kinetix/studio.py` shapes, pins, look upload, tolerant stops
+  - `src/kinetix/pins.py` NEW: kinds, clock, bar.beat, LK follow
+  - `src/kinetix/runtime/studio.html` fault overlay, pins UI, prompt copy
+  - `src/kinetix/runtime/kinetix.js` records edit script errors early
+  - `src/kinetix/ears.py` grid_tempo, accent onsets, tight beats
+  - `src/kinetix/taste.py` PULSE_MIN 0.9 -> 0.75 (accents)
+  - `src/kinetix/api.py`, `review.py`, `exported.py` pin fields; versions bumped
+  - `bench/tempo_spike.py`, `bench/tempo_spike2.py` the measured tempo spikes
+  - `tests/test_studio.py`, `tests/test_m1.py` 6 new known-answer tests
+  - `V1.1.md` (rewritten grand plan), `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `AGENTS.md`
 - **Locked Invariants / Gotchas Discovered:**
-  - HTML layers: hidden (`display:none`) elements keep stale inline styles in the layer's
-    markup and dirty later segments: detach hidden type instead (11 -> 2 of 48 segments).
-  - `getBoundingClientRect` inside an HTML layer reads 0 (laid out offscreen): use known boxes.
-  - Falloff under type: Gaussian of distance outside the box, in `screen` space (uv shifts
-    with punch/push); hard edges read as a dark box.
-  - Ears tempo can be off by 3:2 (168 BPM DnB read as 112): fit a grid to onsets_s.
-  - `np.roll` as a delay wraps audio; use zero-padded `_delayed`.
-  - `fetch` needs the folder to exist; Openverse audio is mostly short samples.
-  - `bench/mcp_call.py` truncates replies at 4,000 chars: use the CLI `--json` for long ones.
-  - Moving media files does not invalidate segments (content-addressed): review stayed 5.2 s.
-- **Exact Next 1–3 Steps:** (all in `V1.1.md`)
-  1. Engine vocabulary in `draft`: transition library, type styles as data, per-act looks,
-     type falloff; fix tempo octave errors so the lint judges rhythm.
-  2. AX fixes: patch re-flows, analyze on audio, ingest reply < 4K, fetch mkdir/min_seconds.
-  3. Win back the warm re-edit budget (< 1 s) and keep roto/depth models resident.
-- **Open questions for the user:** keep fan-footage loops in the README or swap for PD/original.
+  - A bespoke engine may shape timeline fields its own way (`fx: "flare"`): the Studio edits
+    only stacks/stop lists; anything else is `own` (shown, set with A). Never assume shapes in JS.
+  - `</script>` inside an inline script string closes the tag: write `<\/script>`.
+  - kinetix.js changed (error capture): `runtime_hash` moved, cached exports re-render once.
+  - librosa `beat_track(y=)` tracks on a MEDIAN-aggregated onset envelope; onset_detect uses the
+    mean. Feeding the mean one to the tracker moved 93 BPM to 96.9.
+  - Grid "energy on the grid" picks the slowest tempo; F-measure (grid vs onsets) does not.
+  - Pins map edit <-> source only for draft-engine edits (`studio.DRAFT_SIGN` in edit.html);
+    bespoke engines get the Studio's look image and `track_note`, no track.
+  - Opening the note bar shrinks the picture: take screenshots AFTER opening it when driving clicks.
+  - LK follows texture: an animated test pattern (testsrc2) moves inside; freeze it with `loop`.
+  - Beat/bar in notes are on the music file's clock (edits with `musicFrom` are offset).
+- **Exact Next 1–3 Steps:** (Phase E2, details in `V1.1.md`)
+  1. Anime shot cuts: histogram + edge-change detector on the motion thumb; ds120 has ~6 cuts.
+  2. Shot manifest via `ingest(split=true)`: one line per shot; spike Qwen3-VL naming first.
+  3. AX: ingest reply < 4K for 9 clips; locked-file errors name the file; analyze audio-only.
+- **Open questions for the user:** keep fan-footage loops in the README or swap for PD/original;
+  OK to add a `vision` AI tier (Qwen3-VL, ~4-8 GB weights) if the E2 spike earns it.
 
-- **Read On Demand:** `V1.1.md` | `examples/monsters/README.md` | `BENCHMARKS.md` MONSTERS
+- **Read On Demand:** `V1.1.md` | `PLAN.md` Phase E | ADR-086..088 | `../kinetix-work/ae_showcase/README.md`

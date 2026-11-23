@@ -59,6 +59,10 @@ class Ears:
     tempo_bpm: float
     beat_frames: list[int]
     onset_frames: list[int]
+    # The stronger half of the onsets (kicks, snares, hits): what the lint's pulse reads.
+    # Measured (ADR-086): speech 0.65, a 168 BPM DnB export 0.82 on these; on all onsets
+    # 0.64 vs 0.78, too close to call.
+    accent_frames: list[int]
     drop_frames: list[int]  # frames where energy jumps: where the big hits belong
     firm_drop_frames: list[int]  # drop_frames clearly above the threshold (see DROP_MARGIN)
     soft_drop_frames: list[int]  # anything that may be a drop, uncapped up to 4x MAX_DROPS
@@ -133,6 +137,84 @@ def find_drops(
     return [(f, float(rise[f - window])) for f in chosen]
 
 
+# Tempo by grid fit (ADR-086). librosa's tracker called a 168 BPM drum and bass track 112
+# (3:2) and the lint skipped its rhythm. Candidates are the tracker's tempo times these
+# ratios; each is scored by how well a beat grid of that period matches the onsets
+# (F-measure of grid points vs onsets, best phase, per window so drifting live tempo still
+# fits; median over windows). Measured (bench/tempo_spike2.py): 168.5 F 0.635 vs 112.3
+# 0.497. BeatScope folds tempo into 80-160 and never tries 3:2, so it fails the same way.
+TEMPO_RATIOS = (1.0, 2.0, 0.5, 1.5, 2 / 3, 4 / 3, 0.75)
+TEMPO_RANGE = (60.0, 200.0)  # BPM; drum and bass runs to ~175
+GRID_TOL_S = 0.035  # an onset this close to a grid point is on it (taste.pulse uses 35 ms)
+GRID_WINDOW_S, GRID_STEP_S = 8.0, 4.0
+# Double or half the tempo is a counting choice, not an error: hats on the 8ths make the
+# double grid score as well (99 BPM: 0.638 vs 0.626; a 93 BPM phonk track: 0.526 vs 0.427
+# from its 186 BPM hat layer). The tracker's octave stays unless another wins by this much
+# (drum and bass: 168.5 F 0.635 vs 84.3 0.430 = +48 %).
+OCTAVE_MARGIN = 1.25
+# Leaving the tracker's tempo for another ratio (3:2, 4:3) takes a clear win: the
+# ae_showcase export (music + sfx + a splice) scored 4:3 at 0.375 vs the right 92 BPM at
+# 0.357 (+5 %); the drum and bass fix is +28 %.
+SWITCH_MARGIN = 1.15
+PHASE_STEP_S = 0.005
+
+
+def _grid_f(
+    times: npt.NDArray[np.float64], weights: npt.NDArray[np.float64], period: float
+) -> float:
+    """Best F-measure over phase between a beat grid of ``period`` s and onsets in one window:
+    recall = onset strength on the grid, precision = grid points with an onset."""
+    if times.size < 4:
+        return 0.0
+    phases = np.arange(0.0, period, PHASE_STEP_S)
+    offset = (times[None, :] - phases[:, None]) % period
+    near = np.minimum(offset, period - offset) < GRID_TOL_S  # phases x onsets
+    recall = (near * weights).sum(axis=1) / weights.sum()
+    first, last = float(times[0]), float(times[-1])
+    best = 0.0
+    for k in np.argsort(-recall)[:6]:  # precision needs a search: only the likeliest phases
+        grid = np.arange(first + (phases[k] - first) % period, last + 1e-9, period)
+        if grid.size == 0:
+            continue
+        j = np.clip(np.searchsorted(times, grid), 1, times.size - 1)
+        gap = np.minimum(np.abs(times[j] - grid), np.abs(times[j - 1] - grid))
+        precision, r = float((gap < GRID_TOL_S).mean()), float(recall[k])
+        if precision + r > 0:
+            best = max(best, 2 * precision * r / (precision + r))
+    return best
+
+
+def grid_tempo(
+    times: npt.NDArray[np.float64], weights: npt.NDArray[np.float64], start_bpm: float
+) -> tuple[float, dict[float, float]]:
+    """(tempo BPM, F per candidate) for onsets at ``times`` s with strengths ``weights``,
+    starting from a tracker's ``start_bpm``. See TEMPO_RATIOS and OCTAVE_MARGIN."""
+    lo, hi = TEMPO_RANGE
+    candidates = sorted(
+        {round(start_bpm * r, 2) for r in TEMPO_RATIOS if lo <= start_bpm * r <= hi}
+    )
+    if not candidates or times.size < 8:
+        return start_bpm, {}
+    starts = np.arange(0.0, max(float(times[-1]) - GRID_WINDOW_S, 0.0) + 1e-9, GRID_STEP_S)
+    windows = [(times >= s) & (times < s + GRID_WINDOW_S) for s in starts]
+    scores = {
+        bpm: float(np.median([_grid_f(times[m], weights[m], 60.0 / bpm) for m in windows]))
+        for bpm in candidates
+    }
+    best = max(scores, key=scores.__getitem__)
+    tracker = min(scores, key=lambda b: abs(b - start_bpm))
+
+    def family(of: float) -> list[float]:  # of's octaves: x2, /2
+        return [b for b in scores if abs(np.log2(b / of) - round(np.log2(b / of))) < 0.02]
+
+    if best not in family(tracker):
+        if scores[best] >= SWITCH_MARGIN * scores[tracker]:
+            return best, scores  # a 3:2-type fix: the tracker's octave says nothing here
+        best = max(family(tracker), key=scores.__getitem__)
+    # The tracker's own count stays unless its double or half clears it by OCTAVE_MARGIN.
+    return (best if scores[best] >= OCTAVE_MARGIN * scores[tracker] else tracker), scores
+
+
 def _to_frames(times_s: npt.ArrayLike, fps: Fraction, frames: int) -> list[int]:
     indices = np.rint(np.asarray(times_s, dtype=np.float64) * float(fps)).astype(np.int64)
     return sorted({int(i) for i in indices if 0 <= i < frames})
@@ -146,8 +228,20 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
     samples = decode_mono(src)
     if samples.size == 0:
         raise KinetixError(f"{src.name}: audio stream decoded to zero samples")
-    tempo, beats = librosa.beat.beat_track(y=samples, sr=SAMPLE_RATE, units="time")
-    onsets = librosa.onset.onset_detect(y=samples, sr=SAMPLE_RATE, units="time")
+    strength = librosa.onset.onset_strength(y=samples, sr=SAMPLE_RATE)
+    peaks = librosa.onset.onset_detect(onset_envelope=strength, sr=SAMPLE_RATE)
+    onsets = librosa.frames_to_time(peaks, sr=SAMPLE_RATE)
+    # The tracker's own envelope is the median across bands (what beat_track(y=) builds):
+    # tracking on the mean one moved a 93 BPM track to 96.9.
+    pulse = librosa.onset.onset_strength(y=samples, sr=SAMPLE_RATE, aggregate=np.median)
+    tracked, _ = librosa.beat.beat_track(onset_envelope=pulse, sr=SAMPLE_RATE)
+    weights = strength[peaks].astype(np.float64)
+    tempo, _ = grid_tempo(onsets, weights, float(np.atleast_1d(tracked)[0]))
+    # Beats on the chosen tempo, held tight to it (librosa's default tightness 100 let the
+    # grid wander after fills: pulse 0.89 -> 0.98 on the 99 BPM track, 0.34 -> 0.82 on DnB).
+    _, beats = librosa.beat.beat_track(
+        onset_envelope=pulse, sr=SAMPLE_RATE, bpm=tempo, tightness=400, units="time"
+    )
     energy = frame_energy(samples, fps, frames)
     coarse = frame_energy(samples, DROP_GRID, max(1, round(samples.size / SAMPLE_RATE * DROP_GRID)))
 
@@ -161,6 +255,9 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
         tempo_bpm=round(float(np.atleast_1d(tempo)[0]), 2),
         beat_frames=_to_frames(beats, fps, frames),
         onset_frames=_to_frames(onsets, fps, frames),
+        accent_frames=_to_frames(
+            onsets[weights >= np.median(weights)] if weights.size else [], fps, frames
+        ),
         drop_frames=on_grid(drops),
         firm_drop_frames=on_grid(firm),
         soft_drop_frames=on_grid(soft),

@@ -13,7 +13,7 @@ it, no React, no Electron, no cloud. The editor is never the bottleneck.
 frames looked at); a measured number against the budgets in `AGENTS.md`; docs + ADR;
 `HANDOFF.md`. Spike and measure before building anything performance-critical.
 
-## Where we are (2026-11-18)
+## Where we are (2026-11-23: v1.0 shipped, Phase E1 done; Phase E below)
 | Area | State |
 |---|---|
 | Install, doctor, vendor pins, three doors (CLI / MCP stdio + HTTP / SKILL) | done |
@@ -199,6 +199,17 @@ player keeps the playhead. Undo/redo = the patch log (Ctrl+Z / Ctrl+Y).
 - [x] Manga example (ADR-083): ink + screentone panels, impact frames, speed lines, type
       behind the subject.
 - [x] README for GitHub: two-command start, measured benchmarks.
+
+## Phase E — V1.1 -> V2.0 (why, order and done-criteria in V1.1.md)
+Order is by dependency: trusted signals -> ready footage -> building blocks -> Studio 2 ->
+sound/taste. Each phase is one session ending in HANDOFF.md + the next session's prompt.
+| Phase | What | Needs | State |
+|---|---|---|---|
+| E1 | Studio errors visible (ADR-087) · tempo by grid fit (ADR-086) · Pins (ADR-088) | — | done 2026-11-23 |
+| E2 | Anime shot cuts · shot manifest + names (`ingest(split=)`, Qwen3-VL spike) · ingest < 4K · AX errors | E1 | next |
+| E3 | `runtime/blocks/` from ae_showcase (camera, glow/echo buffers, 9 transitions, type3d) · draft vocabulary as data | E1, E2 | |
+| E4 | Studio 2: ES-module split, media bin, lanes, inspector + FX browser, pins panel, `?` drawer, edit-space tracking | E1-E3 | |
+| E5 | Layered SFX + ducking · energy metrics in review · drum-stem pulse spike · bars/sections | E1 | |
 
 ## Done (details in DECISIONS.md)
 M0 doctor, tiers, pins (ADR-001/009/010/013) · M1 analysis + all-intra proxy (016/019) ·

@@ -212,3 +212,26 @@ def test_inspect_frames_on_an_unproxied_video_does_not_build_a_proxy(
     looked = api.inspect_frames(str(copy), "0,45,75")
     assert looked.frames == [0, 45, 75] and Path(looked.path).is_file()
     assert proxy.cached_proxy(media.probe(copy)) is None
+
+
+def _grid(bpm: float, seconds: float, sub: int = 1, offset: float = 0.0) -> np.ndarray:
+    return np.arange(offset, seconds, 60.0 / bpm / sub)
+
+
+def test_grid_tempo_fixes_a_three_two_error_and_keeps_the_counted_octave() -> None:
+    """ADR-086: the tracker said 112 for a 168 BPM DnB track; the grid fit says 168. Hats on
+    the 8ths do not double a 99 BPM count; onsets with no grid leave the tracker's tempo."""
+    beats = _grid(168.0, 40.0)
+    kicks = beats[::4]  # 4-on-the-floor accents on top
+    times = np.sort(np.concatenate([beats, kicks + 1e-4]))
+    weights = np.where(np.isin(times, kicks + 1e-4), 2.0, 1.0)
+    bpm, scores = ears.grid_tempo(times, weights, 112.0)
+    assert abs(bpm - 168.0) < 0.5, scores
+    hats = _grid(99.0, 40.0, sub=2)
+    strong = np.isclose((hats / (60 / 99.0)) % 1, 0) | np.isclose((hats / (60 / 99.0)) % 1, 1)
+    bpm, scores = ears.grid_tempo(hats, np.where(strong, 1.0, 0.3), 99.0)  # quiet hats
+    assert abs(bpm - 99.0) < 0.5, scores
+    rng = np.random.default_rng(7)
+    speech = np.sort(rng.uniform(0, 40, 160))
+    bpm, _ = ears.grid_tempo(speech, np.ones_like(speech), 121.0)
+    assert bpm == 121.0, "no grid fits better by SWITCH_MARGIN: the tracker's tempo stays"

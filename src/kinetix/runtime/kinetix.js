@@ -24,6 +24,13 @@
 (() => {
   'use strict';
 
+  // Errors the edit's own scripts throw, kept for hosts (the Studio shows them on the
+  // picture): a script that stops before Kinetix.edit() leaves no __kinetix to ask.
+  const thrown = window.__kinetixErrors = [];
+  window.addEventListener('error', (e) => thrown.push(String((e.error && e.error.stack)
+    || `${e.message} (${e.filename}:${e.lineno})`)));
+  window.addEventListener('unhandledrejection', (e) => thrown.push(String((e.reason && e.reason.stack) || e.reason)));
+
   // ---- time: the runtime owns the clock --------------------------------------------------
   // Installed the moment this script runs, i.e. before any library the edit loads after it:
   // a GSAP timeline or a Lottie player created at load sees time 0, not page-load jitter.
