@@ -393,6 +393,14 @@ Then **rebuild the 3 weakest seconds**, and watch it once as a stranger would, f
 
 **Restraint on hits.** The full stack (shockwave, zoom blur, chroma, flash, layered sound) is reserved for the 2-4 real drops. Ordinary hits get one element. Chromatic aberration is a seasoning, never a sauce. Grade fire on luma (a per-channel highlight roll-off turns fire lime green) and keep it orange-red.
 
+**Get the words right before timing them.** Transcribe the isolated vocals with a strong model (whisper large-v3 with word timestamps) and compare it with the published lyrics. Where the person who listened says otherwise, they win. Then time each corrected line with a CTC forced aligner (wav2vec2, the WhisperX method) on a short window. Where the aligners disagree, take the median of the CTC, whisper and pitch-track times. Never paint a lyric you have not confirmed: a guessed word ("I let *it* burn") is worse than no word. Show the whole phrase a viewer hears ("calling out my name", not "calling"), and let it outlive its shot when the line ends on a cut.
+
+**One shot, one place.** Never use the same source shot twice in an edit, even at different seconds, unless the repeat is a deliberate callback the viewer is meant to notice.
+
+**Every frame of anything tracked.** Anything pinned to moving footage (type orbiting a head, an eye glow, a pupil dive) must be tracked per frame from the footage: a matte, a point track or keyframes measured on full-size frames. Then check it on a sheet of every 2nd or 3rd frame across the whole shot, not just its first frame. A ring that starts on the head and drifts off by the end of the shot is a broken edit.
+
+**When a line names an action, do it to the picture.** "Let it all *burn*" over a titan means the titan burns: rotoscope it, and make flames rise off its matte and off the word.
+
 **Judge like the viewer.** For every lyric moment, render the frame of the sung onset and the 2 frames after, and check that the word is readable there. Then ask of every shot: "why this shot under this line?" If the answer is "it looked cool", replace it.
 
 ---
