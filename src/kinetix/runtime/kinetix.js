@@ -1209,97 +1209,123 @@ R${fingerprint}.${f}`;
           scenes: scenes.map(({ name, start, end }) => ({ name, start, end })),
         };
       },
+      // The encoder an export uses, resolved before anything renders: with the browser build
+      // it is part of every segment's cache key, so two encoders' output never splices into
+      // one stream (Chrome 158 changed its SPS and its colour range, ADR-098).
+      async encoderConfig(bitrate, latencyMode) {
+        const config = { codec: `avc1.6400${avcLevel(WIDTH, HEIGHT, RATE)}`, width: WIDTH, height: HEIGHT, framerate: RATE, bitrate };
+        for (const hardwareAcceleration of ['prefer-hardware', 'prefer-software']) {
+          if ((await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
+            return { ...config, hardwareAcceleration, latencyMode: latencyMode || 'quality', avc: { format: 'annexb' } };
+          }
+        }
+        throw new Error(`no H.264 encoder for ${WIDTH}x${HEIGHT} at ${RATE.toFixed(2)} fps (${config.codec}) in this browser: `
+          + 'check with uv run kinetix doctor; a smaller size or frame rate may fit');
+      },
       async exportSegments(jobs, options) {
-        const config = { codec: `avc1.6400${avcLevel(WIDTH, HEIGHT, RATE)}`, width: WIDTH, height: HEIGHT, framerate: RATE, bitrate: options.bitrate };
-        let hardwareAcceleration = 'prefer-hardware';
-        if (!(await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
-          hardwareAcceleration = 'prefer-software';
-          if (!(await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
-            throw new Error(`no H.264 encoder for ${WIDTH}x${HEIGHT} at ${RATE.toFixed(2)} fps (${config.codec}) in this browser: `
-              + 'check with uv run kinetix doctor; a smaller size or frame rate may fit');
-          }
-        }
-        const started = real.now();
-        prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
-        // One encoder for the whole run, an IDR forced at each segment's first frame. A fresh
-        // encoder per segment (configure + flush + close) cost ~120 ms per 1 s segment: 88 fps
-        // vs 138 at 3 s segments (bench/bench_parallel.py). An IDR resets every reference, so
-        // all of a segment's bytes come out before the next segment's IDR: a segment is
-        // complete, and uploads while the next renders, as soon as a later chunk arrives.
-        // Each IDR carries its own SPS/PPS (checked in tests), so segments still splice by
-        // byte concat and any cached segment can start a file.
-        const stamp = (f) => Math.round((f * 1e6) / RATE);
-        // No wait in an export may be open-ended. A draft's export hung for > 10 minutes:
-        // a GPU-side failure at one frame left a decode or the encoder's 'dequeue' (which
-        // never fires once the encoder has failed) pending forever. Now each wait ends in
-        // STALL_MS with the frame named, or at once when the encoder reports its error.
-        const STALL_MS = 60000;
-        let wake = null; // resolves a pending wait when the encoder fails
-        const bounded = (promise, what) => new Promise((resolve, reject) => {
-          const timer = real.timeout(() => reject(new Error(`${what} stalled for ${STALL_MS / 1000} s `
-            + '(a video decode or the GPU stopped answering): render that frame alone with '
-            + 'kinetix render-frames <edit> <frame> to see its error')), STALL_MS);
-          promise.then((value) => { real.clear(timer); resolve(value); },
-            (error) => { real.clear(timer); reject(error); });
-        });
-        const ordered = [...jobs].sort((a, b) => a.start - b.start);
-        const owner = (timestamp) => {
-          for (let i = ordered.length - 1; i >= 0; i--) if (timestamp >= stamp(ordered[i].start)) return i;
-          return 0;
+        // No wait in an export may be open-ended. A GPU-side failure left a decode or the
+        // encoder's 'dequeue' pending forever (a draft hung > 10 minutes; an ae_showcase export
+        // sat 200 minutes). One watchdog covers every await: nothing moving for STALL_MS fails
+        // the export, naming the stage it stalled in (V11-00).
+        const STALL_MS = options.stallMs || 30000;
+        let stage = 'checking the encoder', beat = real.now(), settled = false, stalled = null;
+        const step = (what) => { stage = what; beat = real.now(); };
+        const watchdog = new Promise((_, reject) => { stalled = reject; });
+        watchdog.catch(() => {});
+        const tick = () => {
+          if (settled) return;
+          const idle = real.now() - beat;
+          if (idle < STALL_MS) { real.timeout(tick, Math.min(1000, STALL_MS - idle + 1)); return; }
+          stalled(new Error(`export stalled: nothing moved for ${(idle / 1000).toFixed(0)} s while ${stage} `
+            + '(a video decode or the GPU stopped answering); render that frame alone with '
+            + 'kinetix render-frames <edit> <frame> to see its error'));
         };
-        const parts = ordered.map(() => []);
-        const uploads = [];
-        let open = 0, failure = null;
-        const upload = (i) => {
-          const { name } = ordered[i];
-          uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts[i]) }).then((response) => {
-            if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
-          }));
-          parts[i] = null;
-        };
-        const encoder = new VideoEncoder({
-          output: (chunk) => {
-            const i = owner(chunk.timestamp);
-            while (open < i) upload(open++);
-            const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); parts[i].push(bytes);
-          },
-          error: (e) => { failure = e; if (wake) wake(); },
-        });
-        encoder.configure({ ...config, hardwareAcceleration, latencyMode: options.latencyMode || 'quality', avc: { format: 'annexb' } });
-        const segmentMs = [];
-        for (const { start, end } of ordered) {
-          const segmentStarted = real.now();
-          for (let f = start; f < end; f++) {
-            if (failure) throw failure;
-            await bounded(renderFrame(f), `frame ${f}`);
-            let t = real.now();
-            const frame = new VideoFrame(canvas, { timestamp: stamp(f) });
-            encoder.encode(frame, { keyFrame: f === start });
-            frame.close();
-            prof.capture += real.now() - t;
-            if (encoder.encodeQueueSize > 8) { // backpressure: queued frames are held in VRAM
-              t = real.now();
-              await bounded(new Promise((resolve) => {
-                wake = resolve;
-                encoder.addEventListener('dequeue', resolve, { once: true });
-              }), `the encoder after frame ${f}`);
-              wake = null;
+        real.timeout(tick, Math.min(1000, STALL_MS));
+        const guard = (promise) => Promise.race([promise, watchdog]);
+        try {
+          const config = options.config || await guard(this.encoderConfig(options.bitrate, options.latencyMode));
+          const started = real.now();
+          prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
+          // One encoder for the whole run, an IDR forced at each segment's first frame. A fresh
+          // encoder per segment (configure + flush + close) cost ~120 ms per 1 s segment: 88 fps
+          // vs 138 at 3 s segments (bench/bench_parallel.py). An IDR resets every reference, so
+          // all of a segment's bytes come out before the next segment's IDR: a segment is
+          // complete, and uploads while the next renders, as soon as a later chunk arrives.
+          // Each IDR carries its own SPS/PPS (checked in tests), so segments still splice by
+          // byte concat and any cached segment can start a file.
+          const stamp = (f) => Math.round((f * 1e6) / RATE);
+          let wake = null; // resolves a pending wait when the encoder fails
+          const ordered = [...jobs].sort((a, b) => a.start - b.start);
+          const owner = (timestamp) => {
+            for (let i = ordered.length - 1; i >= 0; i--) if (timestamp >= stamp(ordered[i].start)) return i;
+            return 0;
+          };
+          const parts = ordered.map(() => []);
+          const uploads = [];
+          let open = 0, failure = null, colorSpace = null;
+          const upload = (i) => {
+            const { name } = ordered[i];
+            uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts[i]) }).then((response) => {
+              if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
+            }));
+            parts[i] = null;
+          };
+          const encoder = new VideoEncoder({
+            output: (chunk, metadata) => {
+              // What the encoder wrote, which its stream no longer says: Chrome 158's hardware
+              // encoder writes full-range BT.709 and no colour VUI at all (measured).
+              if (!colorSpace && metadata && metadata.decoderConfig && metadata.decoderConfig.colorSpace) {
+                colorSpace = metadata.decoderConfig.colorSpace;
+              }
+              const i = owner(chunk.timestamp);
+              while (open < i) upload(open++);
+              const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); parts[i].push(bytes);
+            },
+            error: (e) => { failure = e; if (wake) wake(); },
+          });
+          encoder.configure(config);
+          const segmentMs = [];
+          for (const { start, end } of ordered) {
+            const segmentStarted = real.now();
+            for (let f = start; f < end; f++) {
               if (failure) throw failure;
-              prof.wait += real.now() - t;
+              step(`rendering frame ${f}`);
+              await guard(renderFrame(f));
+              let t = real.now();
+              const frame = new VideoFrame(canvas, { timestamp: stamp(f) });
+              encoder.encode(frame, { keyFrame: f === start });
+              frame.close();
+              prof.capture += real.now() - t;
+              if (encoder.encodeQueueSize > 8) { // backpressure: queued frames are held in VRAM
+                t = real.now();
+                step(`waiting for the encoder after frame ${f}`);
+                await guard(new Promise((resolve) => {
+                  wake = resolve;
+                  encoder.addEventListener('dequeue', resolve, { once: true });
+                }));
+                wake = null;
+                if (failure) throw failure;
+                prof.wait += real.now() - t;
+              }
             }
+            segmentMs.push(Math.round(real.now() - segmentStarted));
           }
-          segmentMs.push(Math.round(real.now() - segmentStarted));
+          step('flushing the encoder');
+          await guard(encoder.flush()); encoder.close();
+          if (failure) throw failure;
+          while (open < ordered.length) upload(open++);
+          step('uploading the segments');
+          await guard(Promise.all(uploads));
+          if (SOFTWARE_GL) {
+            hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
+              + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
+              + 'export at 720p, drop passes nobody sees, or fix the GPU driver (uv run kinetix doctor)');
+          }
+          const { hardwareAcceleration } = config;
+          return { hardwareAcceleration, colorSpace, ms: real.now() - started, phases: prof, segmentMs, hints: [...hints] };
+        } finally {
+          settled = true;
         }
-        await bounded(encoder.flush(), 'the encoder flush'); encoder.close();
-        if (failure) throw failure;
-        while (open < ordered.length) upload(open++);
-        await Promise.all(uploads);
-        if (SOFTWARE_GL) {
-          hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
-            + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
-            + 'export at 720p, drop passes nobody sees, or fix the GPU driver (uv run kinetix doctor)');
-        }
-        return { hardwareAcceleration, ms: real.now() - started, phases: prof, segmentMs, hints: [...hints] };
       },
       async frameHash() {
         const pixels = new Uint8Array(WIDTH * HEIGHT * 4);

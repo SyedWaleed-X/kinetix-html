@@ -93,7 +93,25 @@ Order inside v1.1, in waves:
 
 ## v1.1: Truth, Blocks, Diet
 
-### V11-00 Export integrity (CHUNK 1, P0) · S-M
+### V11-00 Export integrity (CHUNK 1, P0) · S-M · DONE 2026-11-24 (ADR-098)
+- **Result.**
+  - Cause 1 (timing): Chrome 158's SPS lost VUI timing_info; ffmpeg applies `-framerate` only
+    to the ~50 probed packets, then 1 tick each (moves with `-probesize`). Fixed by setts
+    timestamps + durations: the repro muxes to 21.1667 s, 1,270 frames, one stts run.
+  - Cause 2 (colour, found by the failing test_motion): the hardware encoder now writes
+    full-range BT.709 (black Y=0, white 255, red 55), no colour VUI; tagged limited, darks
+    crushed. Fixed by tagging the range `decoderConfig.colorSpace` reports.
+  - `mp4.check_grid` (MP4 index, 11.3 ms for 36,000 frames vs 0.47 s `-count_packets`) on
+    every splice and reuse, review `broken_timing` = 0, inspect_frames on recorded exports;
+    a forced bad pts is refused naming frame 17. Watchdog 30 s, stage named (tested).
+  - Gate: 316 passed in 1.9 min (5 formerly failing + 8 new). Grain bar 0.5 -> 0.45: Chrome
+    158 keeps 0.487 (the old 0.569 was the wrong range tag stretching levels by 255/219).
+  - wolf / MONSTERS spliced from their cached segments: payloads identical packet for packet,
+    only timestamps differ (old: +1 tick jitter on 3,599/3,600 and 2,847/2,848 packets).
+  - Bench: mux + check 0.449 -> 0.391 s (wolf, -13 %), 0.431 -> 0.342 s (MONSTERS, -21 %);
+    20-min edit is disk-bound (21-41 s spread), fastest runs 21.30 s vs 20.95 s with setts.
+    Warm one-change re-export 0.627 s (wolf, budget < 1.4 s). Canary: 60 frames, 2.000 s,
+    1.8 s cold.
 - **Why.**
   - KX-COLD-20's master was 1,270 frames timestamped into 0.83 s: frames 0-50 at 1/60 s, then
     +1 µs each. Players show ~51 frames.
@@ -497,6 +515,8 @@ names what is missing.
   - Engine, cache, proxies, GPU export (dirty 1 s segments), the three doors, AI passes
     (roto, depth, flow, faces, whisper), the director, the lint, review/patch/undo/variants.
   - Studio B1-B5, click roto, sfx, fetch, reframe, style, takes, Home, the MIT launch.
+- **V11-00 (2026-11-24).** Export integrity under Chrome 158: explicit timestamps, an
+  index-checked frame grid, encoder-keyed segments, measured colour range, a canary (098).
 - **E1-E1.6 (2026-11-23).**
   - Studio errors visible (087), tempo by grid fit (086), pins that follow the object (088).
   - Studio pages, panels, pin modes and the live pin watcher (089/090). Beat This! measured

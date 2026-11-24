@@ -98,6 +98,7 @@
 - ADR-095 KX-COLD-20: the frozen cold-agent benchmark
 - ADR-096 Sync targets and the lyric method
 - ADR-097 Blocks + anchors: an edit is data that picks seek-safe blocks
+- ADR-098 Export integrity: explicit timestamps, an index-checked grid, encoder-keyed segments, a canary
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -735,3 +736,23 @@ Why:
 - Anchors let a fixed signal re-time the edit.
 
 Revisit: after V11-05's spike (the cost of each block, and a frame-diff vs ae_showcase).
+
+**ADR-098 — Export integrity: explicit timestamps, an index-checked grid, encoder-keyed segments, a canary**
+Decision:
+- The mux writes every frame's time and duration (`setts=ts=N*den/(num*TB):duration=...`).
+  `-framerate` alone only seeds ffmpeg's probe: once Chrome 158 dropped VUI timing_info,
+  every packet after the ~50 probed ones was 1 tick long (KX-COLD-20: 1,270 frames in 0.83 s).
+- `mp4.check_grid` reads the MP4 index (stts/ctts/elst; no sample is read, ~ms for 20 min)
+  and refuses wrong frame counts, a frame off its slot by > 1 tick, the last frame's
+  duration and the total (±1 frame), naming the frame. It runs on every splice, every reuse
+  of an out.mp4, in review (`broken_timing`, scores 0) and on recorded exports in inspect_frames.
+- Segments are keyed by the browser build + its resolved encoder config, and tagged with the
+  colour range the encoder reports (`decoderConfig.colorSpace`): Chrome 158's hardware encoder
+  writes full-range BT.709 with no colour VUI, its software one and Chrome <= 157 limited.
+- One 30 s no-progress watchdog covers every await of an export, naming the stage.
+- `export.canary()` (a fresh 2 s export) runs in `doctor` and at MCP-server start.
+
+Why: Chrome auto-updated (158.0.8127.37, 2026-11-24) and silently broke timing and colour;
+the packet-count check passed a 0.83 s file, and review scored it 100.
+
+Revisit: if WebCodecs gains a colour-range option (exports could be limited everywhere again).

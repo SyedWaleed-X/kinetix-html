@@ -87,7 +87,10 @@ def _page_call(page: Page, script: str, argument: object = None) -> Any:  # noqa
         return page.evaluate(script, argument)
     except PlaywrightError as exc:
         message = str(exc).splitlines()[0].removeprefix("Page.evaluate: ").removeprefix("Error: ")
-        raise KinetixError(f"edit failed: {message}", fix="fix edit.html and run again") from exc
+        # The runtime's watchdog (V11-00): a stall is the browser's or the GPU's, not the edit's.
+        stalled = message.startswith("export stalled")
+        fix = "uv run kinetix doctor" if stalled else "fix edit.html and run again"
+        raise KinetixError(f"edit failed: {message}", fix=fix) from exc
 
 
 @contextmanager
@@ -125,6 +128,9 @@ class Plan:
     width: int
     height: int
     audio: str  # the mixed AAC track ("" for a silent edit)
+    # The segments' YUV range, as their encoder reported it: they carry no colour VUI, and
+    # Chrome 158's hardware encoder writes full range where earlier builds wrote limited.
+    full_range: bool
 
 
 def _memo(edit: Path, out: Path, bitrate: int) -> Path:
@@ -176,6 +182,7 @@ def render(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Rendered:
             width=int(info["width"]),
             height=int(info["height"]),
             audio=audio,
+            full_range=bool(plan["full_range"]),
         ),
         edit=edit,
         out=out,
@@ -229,13 +236,20 @@ def _plan(
     with opened(edit) as (page, browser, info):
         page.evaluate("stamp => window.__kinetix.setFingerprint(stamp)", stamp)
         described = _page_call(page, "n => window.__kinetix.plan(n)", _segment_frames(info))
+        config = _page_call(page, "b => window.__kinetix.encoderConfig(b)", bitrate)
+        # Segments are keyed by the encoder that made them (browser build + its resolved
+        # config): Chrome 158's output differs in SPS and colour range, and a warm re-export
+        # after an update would otherwise splice two encoders into one stream (ADR-098).
+        identity = [browser, config]
+        made_by = cache.entry("encoders", cache.key_of("encoder", identity), ".json")
         size = [info["width"], info["height"]]
         jobs, paths = [], []
         for segment in described["segments"]:
-            key = cache.key_of("segment", runtime, bitrate, size, info["fps"], segment["hash"])
-            path = cache.entry("segments", key, ".h264")
+            parts = (runtime, bitrate, size, info["fps"], identity, segment["hash"])
+            path = cache.entry("segments", cache.key_of("segment", *parts), ".h264")
             paths.append(str(path))
-            if not path.is_file():
+            # Without the encoder's colour report a segment cannot be tagged: render it again.
+            if not path.is_file() or not made_by.is_file():
                 name = f"segments/{path.name}"
                 jobs.append({"start": segment["start"], "end": segment["end"], "name": name})
         encoder, render_fps, phases, hints = "cached", 0.0, NO_PHASES, []
@@ -243,8 +257,15 @@ def _plan(
             report = _page_call(
                 page,
                 "job => window.__kinetix.exportSegments(job.jobs, job.options)",
-                {"jobs": jobs, "options": {"bitrate": bitrate}},
+                {"jobs": jobs, "options": {"bitrate": bitrate, "config": config}},
             )
+            if not report.get("colorSpace"):
+                raise KinetixError(
+                    f"{browser}'s encoder did not report the colour space it wrote",
+                    fix="uv run kinetix doctor",
+                )
+            with cache.atomic_output(made_by) as tmp:
+                tmp.write_text(json.dumps(report["colorSpace"]), encoding="utf-8")
             frames = sum(job["end"] - job["start"] for job in jobs)
             encoder = str(report["hardwareAcceleration"])
             render_fps = frames / (float(report["ms"]) / 1000)
@@ -261,6 +282,7 @@ def _plan(
         "audio": described["audio"],
         "sources": assets,
         "media": _file_states(edit, assets),
+        "full_range": bool(json.loads(made_by.read_text(encoding="utf-8")).get("fullRange")),
         # Advice comes from rendering; an all-cached export keeps what the last render said.
         "notes": hints if jobs else earlier_notes,
     }
@@ -386,29 +408,22 @@ def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
             "-map",
             "1:a:0",
         ]
-    # Chrome's encoder converts the canvas with BT.709, limited range (measured: decoding
-    # an export as BT.709 matches the render within 2 levels, as BT.601 off by 14). Say so
-    # in the H.264 stream and the MP4, or each player guesses (by resolution) differently.
+    # Tag the colour the encoder reported writing (BT.709; limited range up to Chrome 157 and
+    # from its software encoder, full range from Chrome 158's hardware one: measured black
+    # Y=0, white Y=255, red Y=55). Untagged, each player guesses by resolution.
     # Explicit timestamps (ADR-098): -framerate only seeds the probe, so once Chrome 158
     # dropped VUI timing_info every packet after the ~50 probed ones got 1 tick (0.83 s
     # files). setts puts frame N at N/fps and gives every frame, the last too, its duration.
     num, den = info["fps"]
+    full = bool(plan["full_range"])
     tags = [
         "-bsf:v",
         f"setts=ts=N*{den}/({num}*TB):duration={den}/({num}*TB),"
         "h264_metadata=colour_primaries=1:transfer_characteristics=1"
-        ":matrix_coefficients=1:video_full_range_flag=0",
+        f":matrix_coefficients=1:video_full_range_flag={int(full)}",
     ]
-    tags += [
-        "-color_primaries",
-        "bt709",
-        "-color_trc",
-        "bt709",
-        "-colorspace",
-        "bt709",
-        "-color_range",
-        "tv",
-    ]
+    tags += ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
+    tags += ["-color_range", "pc" if full else "tv"]
     with cache.atomic_output(out) as tmp_out:
         result = feed(
             [*cmd, "-c", "copy", *tags, "-movflags", "+faststart", str(tmp_out)],
@@ -418,9 +433,27 @@ def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
             raise KinetixError(f"mux failed: {result.error_line}")
 
 
+def written(out: Path) -> Path:
+    """Where `finish` records what the MP4 at ``out`` must hold (frames, fps) once verified."""
+    return cache.entry("exports", cache.key_of("written", str(out.resolve())), ".json")
+
+
+def check_written(path: Path) -> None:
+    """Hold an MP4 this engine exported to the export's own timing check (ms: the index
+    only); any other video passes untouched (a VFR camera clip is not mistimed)."""
+    record = written(path)
+    if not record.is_file():
+        return
+    expected = json.loads(record.read_text(encoding="utf-8"))
+    fps = Fraction(expected["fps"][0], expected["fps"][1])
+    fix = f"export the edit again (the file changed since it was exported): {path}"
+    mp4.check_grid(path, int(expected["frames"]), fps, fix=fix)
+
+
 def finish(done: Rendered) -> Export:
-    """Splice the rendered segments into the MP4 and verify its frame count. Needs no
-    browser: safe on any thread, alongside readers of the segments."""
+    """Splice the rendered segments into the MP4 and hold it to its frame grid (count, every
+    frame's slot, the last frame's duration: `mp4.check_grid`, raising BrokenTiming). Needs
+    no browser: safe on any thread, alongside readers of the segments."""
     plan: dict[str, Any] = json.loads(done.saved)
     info = plan["info"]
     # Nothing re-rendered and out.mp4 is the very file the last export wrote and verified:
@@ -433,6 +466,9 @@ def finish(done: Rendered) -> Export:
         memo = _memo(done.edit, done.out, done.bitrate)
         with cache.atomic_output(memo) as tmp:
             tmp.write_text(json.dumps(plan | {"out": _out_state(done.out)}), encoding="utf-8")
+        # inspect_frames holds this file to the same check later (by its path).
+        with cache.atomic_output(written(done.out)) as tmp:
+            tmp.write_text(json.dumps({"frames": info["frames"], "fps": info["fps"]}), "utf-8")
     else:  # never reuse an out.mp4 unchecked: the index read costs milliseconds
         fix = f'delete "{done.out}" and export again'
         mp4.check_grid(done.out, info["frames"], fps, fix=fix)
@@ -458,6 +494,57 @@ def finish(done: Rendered) -> Export:
 def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
     """Export the edit at ``edit`` to ``out`` (.mp4), re-rendering only dirty segments."""
     return finish(render(edit, out, bitrate=bitrate))
+
+
+CANARY_FRAMES = 60  # 2 s at 30 fps: two segments, so the splice joins two IDR-led streams
+_CANARY = """<!doctype html><meta charset="utf-8"><script src="/kinetix.js"></script><script>
+  const k = Kinetix.edit({{ size: [320, 180], fps: 30, frames: {frames} }});
+  const wash = k.shader('uniform float seed; '
+    + 'vec4 pixel(vec2 uv) {{ return vec4(fract(uv.x + seed), uv.y, 0.5, 1.0); }}');
+  k.scene('canary', 0, {frames}, (s) => s.fill(wash, {{ seed: {seed} + s.frame / {frames} }}));
+</script>"""
+
+
+@dataclass(frozen=True, slots=True)
+class Canary:
+    frames: int
+    seconds: float  # the export's length as its MP4 index says
+    browser: str  # "chrome 158.0.8127.37": the build whose encoder was checked
+    encoder: str  # prefer-hardware | prefer-software
+    full_range: bool  # the YUV range the encoder reported writing
+    took: float  # wall seconds
+
+
+def canary() -> Canary:
+    """A real 2 s export through the whole path: a fresh render (a new seed each run, so the
+    encoder really runs), the splice and the timing check. Chrome updates itself and changed
+    its encoder under us (158, V11-00): `doctor` and the MCP server's start run this so the
+    next change is caught there, not in a user's file. Raises like `export`; leaves nothing
+    behind (its segments, memo and record are deleted)."""
+    import tempfile
+
+    started = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="kinetix-canary-", ignore_cleanup_errors=True) as tmp:
+        edit = Path(tmp) / "edit.html"
+        seed = time.time_ns() % 1_000_003 / 1_000_003
+        edit.write_text(_CANARY.format(frames=CANARY_FRAMES, seed=seed), encoding="utf-8")
+        out = Path(tmp) / "canary.mp4"
+        memo = _memo(edit, out, 1_000_000)
+        done = render(edit, out, bitrate=1_000_000)
+        try:
+            made = finish(done)
+            timing = mp4.video_timing(out)
+        finally:
+            for leftover in [*map(Path, done.plan.segments), memo, written(out)]:
+                leftover.unlink(missing_ok=True)
+    return Canary(
+        frames=made.frames,
+        seconds=round(timing.total / timing.timescale, 6),
+        browser=made.browser,
+        encoder=made.encoder,
+        full_range=done.plan.full_range,
+        took=round(time.perf_counter() - started, 3),
+    )
 
 
 def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:

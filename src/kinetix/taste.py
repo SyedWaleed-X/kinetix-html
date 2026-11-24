@@ -27,6 +27,8 @@ WEIGHTS: dict[str, tuple[int, int]] = {
     "strobe": (30, 30),
     "low_contrast": (6, 18),
     "type_over_face": (8, 16),
+    # Not taste: a file whose frames are off their grid plays wrong everywhere. Scores 0.
+    "broken_timing": (100, 100),
 }
 
 # Families that read as "default UI", never as a design choice (SKILL.md taste bans).

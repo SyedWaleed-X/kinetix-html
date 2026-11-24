@@ -142,14 +142,17 @@ def probe_browser(timeout_ms: int = 30_000) -> BrowserProbe:
 
 def launch(pw: Playwright) -> tuple[Browser, str]:
     """Launch the first available Chromium (system Chrome/Edge first), headless, tuned for
-    rendering. Returns (browser, channel name)."""
+    rendering. Returns (browser, "channel version"): the build is part of every segment's
+    cache key and of every export reply, because Chrome updates silently and its encoder
+    changed under us (158: no VUI timing, full-range colour; ADR-098)."""
     from playwright.sync_api import Error as PlaywrightError
 
     failures: list[str] = []
     for channel in CHANNELS:
         label = channel or "chromium"
         try:
-            return pw.chromium.launch(channel=channel, headless=True, args=render_args()), label
+            browser = pw.chromium.launch(channel=channel, headless=True, args=render_args())
+            return browser, f"{label} {browser.version}"
         except PlaywrightError as exc:
             failures.append(f"{label}: {str(exc).splitlines()[0]}")
     raise KinetixError(

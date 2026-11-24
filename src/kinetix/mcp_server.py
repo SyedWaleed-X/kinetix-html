@@ -7,6 +7,8 @@ A tool returns exactly the JSON the CLI prints with `--json`.
 from __future__ import annotations
 
 import json
+import sys
+import threading
 from collections.abc import Callable
 
 from mcp.server import MCPServer
@@ -70,6 +72,22 @@ def build() -> MCPServer:
     return server
 
 
+def _canary() -> None:
+    from kinetix import export
+
+    try:
+        found = export.canary()
+    except KinetixError as exc:
+        print(f"kinetix: EXPORT CANARY FAILED: {exc} | fix: {exc.fix}", file=sys.stderr)
+        return
+    rng = "full" if found.full_range else "limited"
+    print(
+        f"kinetix: export canary ok: {found.frames} frames, {found.seconds:.3f} s, "
+        f"{found.browser} ({found.encoder}, {rng} range), {found.took:.1f} s",
+        file=sys.stderr,
+    )
+
+
 def serve(*, http: bool, host: str, port: int) -> None:
     """Block serving MCP. stdio by default (stdout is the wire); ``http`` listens on a port."""
     server = build()
@@ -77,6 +95,10 @@ def serve(*, http: bool, host: str, port: int) -> None:
     # many times per edit, and each would otherwise pay a cold Chrome start. It works ahead:
     # a draft's first render starts while the agent reads the reply (ADR-060).
     with session.activated(ahead=True):
+        # A real 2 s export on the warm browser while the server comes up (ADR-098): Chrome
+        # updates itself, and its 158 encoder broke every export's timing silently. stderr
+        # is the log channel under stdio (stdout is the wire).
+        threading.Thread(target=_canary, name="kinetix-canary", daemon=True).start()
         if http:
             server.run(transport="streamable-http", host=host, port=port)
         else:

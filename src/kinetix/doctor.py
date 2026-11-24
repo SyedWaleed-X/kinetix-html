@@ -150,6 +150,23 @@ def check_browser() -> Check:
     return Check("export", "chromium", "ok", detail)
 
 
+def check_export_canary() -> Check:
+    """A real 2 s export (`export.canary`): frames and duration as the MP4 index says."""
+    from kinetix import export
+    from kinetix.errors import KinetixError
+
+    try:
+        found = export.canary()
+    except KinetixError as exc:
+        return Check("export", "export canary", "fail", str(exc)[:160], exc.fix or "")
+    rng = "full" if found.full_range else "limited"
+    detail = (
+        f"{found.frames} frames, {found.seconds:.3f} s on {found.browser} "
+        f"({found.encoder}, {rng} range) in {found.took:.1f} s"
+    )
+    return Check("export", "export canary", "ok", detail)
+
+
 # --- roto / audio ---------------------------------------------------------------------
 
 
@@ -242,7 +259,7 @@ def _as_list(result: Check | list[Check]) -> list[Check]:
 
 
 def run_checks(*, quick: bool = False) -> list[Check]:
-    """Run every probe. ``quick`` skips the browser launch and the torch import."""
+    """Run every probe. ``quick`` skips the browser launch, the export canary and torch."""
     uv_fix = _os_fix(
         windows="winget install astral-sh.uv",
         macos="brew install uv",
@@ -264,7 +281,7 @@ def run_checks(*, quick: bool = False) -> list[Check]:
         check_audio,
     ]
     if not quick:
-        probes += [check_browser, check_torch]
+        probes += [check_browser, check_export_canary, check_torch]
     checks = [check for probe in probes for check in _as_list(probe())]
     return sorted(checks, key=lambda c: TIERS.index(c.tier))  # stable: keeps order within a tier
 

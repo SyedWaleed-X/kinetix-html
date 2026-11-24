@@ -186,5 +186,19 @@ def test_colours_survive_the_round_trip(clip: Path, tmp_path: Path) -> None:
         timeout=30.0,
     )  # fmt: skip
     tags = json.loads(probe.stdout)["streams"][0]
-    assert tags == {"color_range": "tv", "color_space": "bt709", "color_transfer": "bt709",
-                    "color_primaries": "bt709"}, tags  # fmt: skip
+    # The range is whatever the encoder wrote (Chrome 158's hardware encoder: full; earlier
+    # builds and its software encoder: limited). A wrong range tag crushes or lifts every
+    # level, so the decoded export must match the source as the render does.
+    assert tags.pop("color_range") in ("tv", "pc")
+    assert tags == {"color_space": "bt709", "color_transfer": "bt709", "color_primaries": "bt709"}
+    decoded = tmp_path / "export.png"
+    made = run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", exported.path,
+         "-vf", r"select=eq(n\,7),format=rgb24", "-frames:v", "1", "-y", str(decoded)],
+        timeout=60.0,
+    )  # fmt: skip
+    assert made.ok, made.stderr
+    back = cv2.imread(str(decoded))
+    assert back is not None
+    for x in (50, 160, 270, 600):
+        assert np.abs(back[340, x].astype(int) - source[340, x].astype(int)).max() <= 6, x

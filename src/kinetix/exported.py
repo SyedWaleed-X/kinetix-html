@@ -31,10 +31,17 @@ from kinetix.proc import require, run_bytes
 
 STATS_VERSION = 2  # bump when what a segment's stats hold or mean changes
 EARS_VERSION = 4  # bump when ears.listen's output changes
-# Segments carry no colour tags (the mux adds BT.709 limited, export._splice). Decoded
-# untagged, gray differed from the MP4's by up to 13 levels and saturated red by 9 (BT.601
-# assumed). Tagged as the MP4 is, both are identical (tested).
-TAGS = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+
+
+def _tags(full_range: bool) -> str:
+    """Segments carry no colour tags (the mux adds them, export._splice). Decoded untagged,
+    gray differed from the MP4's by up to 13 levels and saturated red by 9 (BT.601 assumed),
+    and Chrome 158's full-range segments read as limited crushed every dark level. Tagged as
+    the MP4 is, both are identical (tested)."""
+    rng = "pc" if full_range else "tv"
+    return f"setparams=range={rng}:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+
+
 BATCH = 32  # segments per ffmpeg call: bounds the bytes held in memory (~50 MB at 1080p)
 
 
@@ -85,12 +92,13 @@ def _load(segment: str) -> dict[str, np.ndarray]:
     return {k: v.copy() if k in ("motion", "flow") else v for k, v in found.items()}
 
 
-def _decode(segments: list[str], counts: list[int]) -> list[np.ndarray]:
+def _decode(segments: list[str], counts: list[int], full_range: bool) -> list[np.ndarray]:
     """Thumbs of several segments in ONE ffmpeg call: segments concatenate byte for byte."""
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     w, h = eyes.GRID_W, eyes.GRID_H
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
-    cmd += ["-vf", f"{TAGS},scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "pipe:1"]
+    shrink = f"{_tags(full_range)},scale={w}:{h}:flags=area,format=gray"
+    cmd += ["-vf", shrink, "-f", "rawvideo", "pipe:1"]
     raw = run_bytes(cmd, stdin=b"".join(Path(s).read_bytes() for s in segments), timeout=600.0)
     frames = np.frombuffer(raw, dtype=np.uint8).reshape(-1, h, w)
     if len(frames) != sum(counts):
@@ -108,7 +116,9 @@ def _segment_stats(plan: Plan) -> tuple[list[dict[str, np.ndarray]], int]:
     cache.folder("segment-eyes")
     for at in range(0, len(missing), BATCH):
         chosen = missing[at : at + BATCH]
-        decoded = _decode([plan.segments[i] for i in chosen], [counts[i] for i in chosen])
+        decoded = _decode(
+            [plan.segments[i] for i in chosen], [counts[i] for i in chosen], plan.full_range
+        )
         for i, frames in zip(chosen, decoded, strict=True):
             with cache.atomic_output(_stats_path(plan.segments[i])) as tmp, tmp.open("wb") as f:
                 np.savez(f, **_measure(frames))  # ty: ignore[invalid-argument-type]
@@ -167,13 +177,16 @@ def _tile_path(segment: str, offset: int, width: int) -> Path:
     return cache.entry("tiles", f"{Path(segment).stem}-{offset}-{width}-v2", ".png")
 
 
-def _segment_tiles(segment: str, offsets: list[int], size: tuple[int, int]) -> None:
+def _segment_tiles(
+    segment: str, offsets: list[int], size: tuple[int, int], full_range: bool
+) -> None:
     """Decode ``offsets`` of one segment (one ffmpeg) and cache each as a PNG tile."""
     ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     w, h = size
     pick = "+".join(rf"eq(n\,{o})" for o in offsets)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", segment]
-    cmd += ["-vf", f"{TAGS},select='{pick}',scale={w}:{h}:flags=area", "-fps_mode", "passthrough"]
+    chosen = f"{_tags(full_range)},select='{pick}',scale={w}:{h}:flags=area"
+    cmd += ["-vf", chosen, "-fps_mode", "passthrough"]
     raw = run_bytes([*cmd, "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"], timeout=120.0)
     if len(raw) != w * h * 3 * len(offsets):
         raise KinetixError(f"could not decode frames {offsets} of segment {Path(segment).name}")
@@ -201,7 +214,7 @@ def tiles(plan: Plan, frames: list[int], width: int) -> np.ndarray:
         cache.folder("tiles")
         with ThreadPoolExecutor(max_workers=8) as pool:
             jobs = [
-                pool.submit(_segment_tiles, s, sorted(o), (width, height))
+                pool.submit(_segment_tiles, s, sorted(o), (width, height), plan.full_range)
                 for s, o in wanted.items()
             ]
             for job in jobs:

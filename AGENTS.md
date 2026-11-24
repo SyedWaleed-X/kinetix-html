@@ -82,14 +82,14 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 
 | Key budget (full table: `BENCHMARKS.md`) | Budget | Now |
 |---|---|---|
-| One-change re-export, warm | < 1 s | 0.92-1.36 s (OVER at times) |
+| One-change re-export, warm | < 1 s | 0.63 s (wolf, Chrome 158, V11-00) |
 | Render, simple 1080p edit, one tab | >= 150 fps | 177-245 fps |
 | `review` after one change, 5-min edit, warm | < 3 s | 2.30 s |
 | Draft, warm (60 s, six clips) | < 1 s | 0.33 s |
 | Lyrics of an 81 s song, cold / cached | < 60 s / < 0.5 s | 37.8 s / 0.05 s |
 | Rotoscope / depth / flow at 720p | >= 8 / >= 20 / >= 15 fps | 6.2-10 / 17-22 / 19 fps |
 | Any capability reply | < 4K chars | ingest of 7-9 clips 4.7-5.4K: OVER |
-| Full test suite, `-n 3` | < 2.5 min, all green | ~2 min; RED since Chrome 158: 303 pass, 5 export tests fail (PLAN V11-00) |
+| Full test suite, `-n 3` | < 2.5 min, all green | 1.9 min, 316 green (Chrome 158, V11-00) |
 
 ## How we work (this loop produced every win so far)
 1. **Understand.** Read the code. Search primary sources for fast-moving APIs: WebCodecs, MCP,
@@ -156,11 +156,12 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
   `performance.now`, `Date.now`, rAF and `Math.random` are virtual. If natural web code
   breaks, fix the runtime.
 - **Decode** is lookahead, with stale frames closed on arrival.
-- **Export:** one encoder per run, an IDR per 1 s segment, byte concat + `ffmpeg -c copy`,
-  frame count verified. Preview and export share one render path: scrubbing equals export
-  frame for frame.
+- **Export:** one encoder per run, an IDR per 1 s segment, byte concat + `ffmpeg -c copy`
+  with explicit timestamps; every frame's slot checked from the MP4 index (ADR-098).
+  Preview and export share one render path: scrubbing equals export frame for frame.
 - **Colour:** sources decode in their own colour space (untagged: BT.601 below 720 lines,
-  BT.709 above). Exports are tagged BT.709 limited.
+  BT.709 above). Exports are tagged BT.709, in the range the encoder reports writing
+  (Chrome 158 hardware: full; software and older builds: limited).
 
 ## Serving and hardware (do not relitigate)
 - **Serving:** edits are served on `http://127.0.0.1:<port>`, never `file://`.
@@ -205,8 +206,9 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 - Open files lock exports on Windows (WinError 5): export to a new path. A folder that is any
   process's working directory cannot be renamed ("resource busy").
 - **Chrome auto-updates silently, and the encoder is Chrome's.** The 158 update (2026-11-24)
-  broke export timing. Record the Chrome version with every benchmark, and suspect the
-  browser first when export tests fail with no src change.
+  dropped VUI timing and switched to full-range colour. Every export reply names the build,
+  `doctor` and the MCP server's start run a 2 s export canary: suspect the browser first
+  when export tests fail with no src change.
 - `import mcp` costs ~1.0 s per process.
 
 ## Safety

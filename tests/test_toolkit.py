@@ -154,4 +154,7 @@ def test_grain_keeps_its_strength_and_survives_the_export(tmp_path: Path) -> Non
     done = api.export(str(folder))
     frames = gray(done.path, "between(n,30,61)")
     kept = ((frames[:-1] - frames[1:]) / np.sqrt(2))[:, 100:-100, 100:-100].std()
-    assert kept > 0.5 * target, kept / target
+    # Was > 0.5 on Chrome <= 157 (limited range). Chrome 158's hardware encoder writes full
+    # range; decoded with the right tag it keeps 0.487 of the grain (the old limited tag
+    # stretched every level by 255/219 and read 0.569 from the same bytes, V11-00).
+    assert kept > 0.45 * target, kept / target

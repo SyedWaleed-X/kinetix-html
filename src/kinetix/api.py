@@ -31,6 +31,7 @@ from kinetix import (
     exported,
     eyes,
     media,
+    mp4,
     paths,
     project,
     roto,
@@ -415,6 +416,9 @@ def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
     off it (rotoscope points, where a face is). Use it to choose in-points and check motion
     around a hit before cutting. ~0.4 s, cached.
     """
+    # An export is held to its own timing check first: frames read from a mistimed file are
+    # not the frames a viewer sees (KX-COLD-20's 1,270 frames played as 51, V11-00).
+    export_pass.check_written(Path(src))
     info, video, proxy = _look_source(src)
     chosen = sheet.parse_frames(frames, proxy.frames if proxy else video.frames)
     if len(chosen) == 1:
@@ -1282,7 +1286,14 @@ def _judge(source: Path) -> _Judged:
         seeing = pool.submit(exported.observe, plan)
         samples = _type_samples(source, plan)
         seen = seeing.result()
-        made = muxing.result()
+        broken: list[taste.Finding] = []
+        try:
+            exported_to = muxing.result().path
+        except mp4.BrokenTiming as exc:
+            # A mistimed file must never score: it is what review once gave 100 (V11-00).
+            exported_to = str(done.out)
+            at = exc.frame / float(plan.fps)
+            broken = [taste.Finding("broken_timing", at, str(exc), exc.fix)]
     heard = seen.ears
     fps = float(plan.fps)
     beats: list[int] = list(heard.beat_frames) if heard else []
@@ -1313,6 +1324,7 @@ def _judge(source: Path) -> _Judged:
         + taste.strobe([list(row) for row in picture.luma], fps)
         + taste.contrast(samples, fps)
         + taste.type_over_face(samples, fps)
+        + broken
     )
     counts: dict[str, int] = {}
     for f in findings:
@@ -1324,7 +1336,7 @@ def _judge(source: Path) -> _Judged:
         findings=worst[:LINT_CAP],
         cuts=len(picture.cuts),
         beats=len(beats),
-        export=made.path,
+        export=exported_to,
         notes=notes,
     )
     return _Judged(lint, seen, plan, samples, beats, drops)
