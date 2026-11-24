@@ -436,6 +436,18 @@ Where the audio differs from the published text (audio edits cut and repeat line
 - **Coverage:** every span where the vocal stem is voiced and loud has words on screen. A missing sentence between two lyrics is a failure.
 - **Sync:** every on-screen word starts within 1 frame of its onset, and every cut sits on the measured grid.
 
+**How to hear a song right (any song; replaces guessing).** Every step is measured:
+1. **Transcribe in the models' best condition.** Run Qwen3-ASR (the best open model for sung lyrics) in **long context**: 20 s windows with a 10 s hop. Run it on both the edit's *own* audio, splices included, and that audio's separated vocal stem. Short 3-4 s fragments of a stem are its worst condition: they produced nonsense and missed whole lines.
+2. **Published lyrics are a hypothesis, not the truth.** Audio edits cut, repeat and replace lines; this song's edit has no published bridge at all.
+3. **Let the acoustics decide** (`showcase45/tools/lyric_judge.py`). Score each competing text (published, each model's version, and nothing) by its CTC likelihood against the stem, relative to silence. Show only text that beats "no words". A passage no text explains (processed vocals, ad-libs) gets **no lyrics**, never guessed ones.
+4. **Time the winning text** with CTC forced alignment, one short window per line.
+5. **Verify what the viewer sees, not what the plan says.** A word counts as shown only if its block is visible from its onset for at least 0.3 s. A line whose block closes at the next cut is a missing line. Every voiced span of the stem must be covered. Then look at one exported frame just after each line's last word.
+
+**3D effects must be built from the picture.** Flat halos, rings and stickers floating near a subject read as cheap. Build the effect out of the footage itself, and keep every piece of it tracked to the footage frame by frame:
+- the subject's own pixels as 3D particles that lift away through the moving camera, while the plate burns away along the same sweep;
+- flames and steam rising off its matte;
+- type locked behind it in depth.
+
 **Hits the viewer feels.** Find the pulse that repeats in nearly every bar: measure each eighth-note slot's drum strength across all bars (in half-time trap it is the snare on beat 3, every ~2.6 s). Give that hit a signature, the same every time so the viewer learns to feel it coming:
 - a 4-5 % punch-in;
 - a turbulent shake that decays in about 14 frames;
