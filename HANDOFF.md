@@ -1,9 +1,9 @@
 # HANDOFF (Last Updated: 2026-11-24)
 
-- **Phase / Milestone:** v1.1, PLAN.md **V11-00 Export integrity (P0): DONE** on branch
-  `v1.1/V11-00` (from `v1.1-phase-e1` 17b4b04). Not pushed, not merged.
-- **Active Goal:** merge `v1.1/V11-00` into `v1.1-phase-e1` (the gate is green), then main
-  when the user says (their answer: hold main until V11-00 turns the gate green: it has).
+- **Phase / Milestone:** v1.1, PLAN.md **V11-00 Export integrity (P0): DONE and merged**:
+  `main`, `v1.1-phase-e1` and `v1.1/V11-00` all at the gate-green V11-00 commit
+  (fast-forwards, refs moved in place). Nothing pushed: origin/main is behind.
+- **Active Goal:** start V11-01 (Sync truth in review) on `v1.1/V11-01` from `v1.1-phase-e1`.
 - **Environment Status:**
   - Gate GREEN: ruff, format, ty (1 pre-existing bench/ warning), `pytest -n 3`: 316 passed
     in 1.9 min (308 + 8 new in `tests/test_export_timing.py`). One Studio drag test
@@ -36,9 +36,9 @@
   - A synchronous infinite loop in edit code still freezes an export: the watchdog lives in
     the page and needs its event loop (Playwright's sync evaluate cannot be interrupted).
 - **Exact Next 1–3 Steps:**
-  1. Merge `v1.1/V11-00` into `v1.1-phase-e1`; ask the user before merging to main.
-  2. V11-01 Sync truth in review. V11-08 and V11-09 can run in parallel sessions.
-  3. V11-02 lyrics, then V11-03 beats.
+  1. V11-01 Sync truth in review. V11-08 and V11-09 can run in parallel sessions.
+  2. V11-02 lyrics, then V11-03 beats.
+  3. Push `main` only when the user asks; optionally prune the orphaned segments.
 - **Notes for later:** BS-RoFormer ViperX 1296/1297 weights are MIT (user confirmed).
   Diarization without an HF login: sherpa-onnx offline diarization (Apache-2.0, 3dspeaker +
   segmentation) or Silero VAD + WeSpeaker/ECAPA clustering.
