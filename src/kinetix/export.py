@@ -22,7 +22,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from kinetix import cache, paths, project, session, sfx
+from kinetix import cache, mp4, paths, project, session, sfx
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import feed, require, run
@@ -129,7 +129,8 @@ class Plan:
 
 def _memo(edit: Path, out: Path, bitrate: int) -> Path:
     stamp = project.fingerprint(edit, exclude=out)
-    key = cache.key_of("export", stamp, project.runtime_hash(), bitrate)
+    # 2: out.mp4 states recorded before the timing check (ADR-098) are never trusted again.
+    key = cache.key_of("export", 2, stamp, project.runtime_hash(), bitrate)
     return cache.entry("exports", key, ".json")
 
 
@@ -388,8 +389,13 @@ def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
     # Chrome's encoder converts the canvas with BT.709, limited range (measured: decoding
     # an export as BT.709 matches the render within 2 levels, as BT.601 off by 14). Say so
     # in the H.264 stream and the MP4, or each player guesses (by resolution) differently.
+    # Explicit timestamps (ADR-098): -framerate only seeds the probe, so once Chrome 158
+    # dropped VUI timing_info every packet after the ~50 probed ones got 1 tick (0.83 s
+    # files). setts puts frame N at N/fps and gives every frame, the last too, its duration.
+    num, den = info["fps"]
     tags = [
         "-bsf:v",
+        f"setts=ts=N*{den}/({num}*TB):duration={den}/({num}*TB),"
         "h264_metadata=colour_primaries=1:transfer_characteristics=1"
         ":matrix_coefficients=1:video_full_range_flag=0",
     ]
@@ -412,18 +418,6 @@ def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
             raise KinetixError(f"mux failed: {result.error_line}")
 
 
-def _count_frames(path: Path) -> int:
-    ffprobe = require("ffprobe", fix=FFMPEG_FIX)
-    shown = ["-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"]
-    result = run(
-        [ffprobe, "-v", "error", "-select_streams", "v:0", *shown, str(path)], timeout=600.0
-    )
-    count = result.stdout.strip().split("\n")[0].strip(",") if result.ok else ""
-    if not count.isdigit():
-        raise KinetixError(f"cannot verify export: {result.error_line}")
-    return int(count)
-
-
 def finish(done: Rendered) -> Export:
     """Splice the rendered segments into the MP4 and verify its frame count. Needs no
     browser: safe on any thread, alongside readers of the segments."""
@@ -432,14 +426,16 @@ def finish(done: Rendered) -> Export:
     # Nothing re-rendered and out.mp4 is the very file the last export wrote and verified:
     # re-splicing a 5-minute export (300 segments) and re-counting its packets cost ~1.5 s
     # of every unchanged lint and review.
+    fps = Fraction(info["fps"][0], info["fps"][1])
     if done.rendered or plan.get("out") != _out_state(done.out):
         _splice(done.edit, plan, done.out)
-        written = _count_frames(done.out)
-        if written != info["frames"]:
-            raise KinetixError(f"export has {written} frames, the edit declares {info['frames']}")
+        mp4.check_grid(done.out, info["frames"], fps, fix="uv run kinetix doctor")
         memo = _memo(done.edit, done.out, done.bitrate)
         with cache.atomic_output(memo) as tmp:
             tmp.write_text(json.dumps(plan | {"out": _out_state(done.out)}), encoding="utf-8")
+    else:  # never reuse an out.mp4 unchecked: the index read costs milliseconds
+        fix = f'delete "{done.out}" and export again'
+        mp4.check_grid(done.out, info["frames"], fps, fix=fix)
     return Export(
         path=str(done.out.resolve()),
         frames=info["frames"],
