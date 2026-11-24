@@ -427,6 +427,31 @@ Then **rebuild the 3 weakest seconds**, and watch it once as a stranger would, f
 
 **Get the words right before timing them.** Transcribe the isolated vocals with a strong model (whisper large-v3 with word timestamps) and compare it with the published lyrics. Where the person who listened says otherwise, they win. Then time each corrected line with a CTC forced aligner (wav2vec2, the WhisperX method) on a short window. Where the aligners disagree, take the median of the CTC, whisper and pitch-track times. Never paint a lyric you have not confirmed: a guessed word ("I let *it* burn") is worse than no word. Show the whole phrase a viewer hears ("calling out my name", not "calling"), and let it outlive its shot when the line ends on a cut.
 
+**The lyric-truth pipeline (no guessing).**
+1. Get the published lyrics as the reference text.
+2. Transcribe the isolated vocals with two independent models, each on short overlapping windows: whisper large-v3-turbo, and Qwen3-ASR (the editor's lyrics model).
+3. Force-align the reference lines with a CTC aligner, one short window per line.
+
+Where the audio differs from the published text (audio edits cut and repeat lines), show what is *sung*: two models agreeing beat the published text. Where the vocal is too processed for any model to resolve words, show the line *line by line* on its measured phrase onset, never word by word on a guess. Two checks must pass before an export:
+- **Coverage:** every span where the vocal stem is voiced and loud has words on screen. A missing sentence between two lyrics is a failure.
+- **Sync:** every on-screen word starts within 1 frame of its onset, and every cut sits on the measured grid.
+
+**Hits the viewer feels.** Find the pulse that repeats in nearly every bar: measure each eighth-note slot's drum strength across all bars (in half-time trap it is the snare on beat 3, every ~2.6 s). Give that hit a signature, the same every time so the viewer learns to feel it coming:
+- a 4-5 % punch-in;
+- a turbulent shake that decays in about 14 frames;
+- a chroma flick;
+- an exposure pop of 5 % or less.
+
+Give the downbeat a lighter bump. Scale both by section (soft in grief and breathers, full in drops). The full stack stays reserved for the drops. One pop per bar never strobes; still run the strobe rule on the final file.
+
+**Sound effects are recorded, chosen and placed.** Never ship synthesized ticks, shings or glitches as filler: they read as cheap.
+- **Source:** the user's own kit first, then CC0/Pixabay via `fetch`.
+- **Choose:** measure each candidate (attack, where its peak sits, sub-to-air balance) and pick by job: booms with sub weight for drops, fire for "burn", air for designed moves.
+- **Place:** align each sample's loudest moment to its hit. Cut risers at their peak so the silence before a drop is real.
+- **Restraint:** few sounds, mixed under the music, never on a plain hard cut. The music's own drums are the beat.
+
+**Check every export's container.** Frame count, fps and duration must match the timeline (a browser update once broke export timestamps). If they don't, remux before judging anything, and never let the lint judge a broken file.
+
 **One shot, one place.** Never use the same source shot twice in an edit, even at different seconds, unless the repeat is a deliberate callback the viewer is meant to notice.
 
 **Every frame of anything tracked.** Anything pinned to moving footage (type orbiting a head, an eye glow, a pupil dive) must be tracked per frame from the footage: a matte, a point track or keyframes measured on full-size frames. Then check it on a sheet of every 2nd or 3rd frame across the whole shot, not just its first frame. A ring that starts on the head and drifts off by the end of the shot is a broken edit.
