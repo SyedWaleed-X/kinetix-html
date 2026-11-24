@@ -5,6 +5,89 @@ Measured on one machine (RTX 3060 12 GB, i5-13400F, 32 GB, Windows 11, Chrome 15
 tool's own CLI in a fresh process (what a person or an agent runs), Python/Node start-up
 included.
 
+## KX-COLD-20 v1: a fresh agent, a cold cache, a real lyric edit (2026-11-24)
+This is the scoreboard every version is judged by (ADR-095; `bench/cold_edit/`).
+
+**Setup.**
+- **The agent:** fresh, with no prior context (Claude Opus 5.5 as a subagent).
+- **The brief** (frozen): a ~21 s 1080p60 edit of "Let the World Burn", song 19.53-40.70 s,
+  from 7 cold files (AoT S1E1 x2, Demon Slayer S4E8 x3, Mushoku Tensei AV1 720p60, the mp3).
+  Two scripted user notes followed.
+- **The run:** a fresh `KINETIX_HOME` and server; GPU sampled every 0.5 s and CPU every 1 s.
+- **One run is one sample.** A usage limit paused the run for 5.6 h (server restarted, cache
+  kept); the outage is excluded below.
+
+| Stage | Wall (s) | In tools (s) | What happened |
+|---|---|---|---|
+| docs | 44 | 0 | Read 74K chars: AGENTS 17.1K, SKILL ~30K, PLAYBOOK ~16K, WORKFLOW 6.2K, HANDOFF 4.1K |
+| plan | 56 | 0 | |
+| inventory | 59 | 28 | `ingest` of 7 cold files: 28 s. The reply was 4,736 chars, and the client cut 2 clips |
+| lyrics | 553 | 80 | `captions(song)` took 79 s cold (budget 38 s); its words collapsed and repeated the mishearing. The agent hand-built 4 scripts: whisper on the stem, a CTC aligner, a pitch/flux envelope, a BURN onset |
+| beats | 59 | 1 | Hand-built attack grid: 0.6454 s, 3.8 ms median residual. The lint's beat rules self-skipped |
+| shots | 24 | 0 | The detector missed 5 Twixtor cuts; DS(120) shows 1 shot where there are ~6 |
+| roto / depth / flow | 33 / 10 / 6 | 32 / 8 / 4.5 | Roto ran at 6.5 fps (budget 8). Depth returned no values, so the focus was guessed |
+| build | 79 | 7 | edit.html (10.1K) and make_plan.py (4.2K) by hand: `draft` has no lyric layer |
+| review (3 rounds) | 265 | 62 | Lint went 82 -> 100 |
+| export | 3 | 1 | **Broken timestamps** (below) |
+| re-edit 1: BURN on the syllable, swap the weakest shot | ~240 | | 5 calls |
+| re-edit 2: the user's lyric correction | ~240 | 11 | 6 calls; only the hand-built CTC re-ran |
+| **Total active** | **1,664 (27.7 min)** | **223 (13 %)** | The gaps between calls were 1,243 s (75 %): the agent thinking and writing |
+
+| Agent cost | |
+|---|---|
+| Assistant messages / tool calls / MCP calls | 85 / 91 / 29 (5 errors) |
+| Output tokens / input tokens (of which cache reads) | 149K / 16.0M (15.5M) |
+| Images looked at | 12 |
+| Code written by hand | 7 scripts, 16.5K chars (make_plan 4.2K, beats 3.5K, ctc_align 3.1K, vocal_words 2.7K, tool_docs 1.1K, envelope 1.0K, burn_onset 0.9K), plus edit.html 10.1K |
+| MCP reply chars / client start-up | 28.7K / ~32 s (1.1 s per call) |
+| GPU busy (util > 10 %) / VRAM peak / CPU | 29 % of the run / 6.9 GB (lyrics) / 8 % average |
+
+Quality was scored by `score.py` against the user-corrected truth from SHOWCASE45:
+
+| Quality | KX-COLD-20 v1 | SHOWCASE45 (approved) |
+|---|---|---|
+| Word onsets, median / p90 / max (frames at 60 fps) | 2.31 / 9.38 / 31.6 (bias -1.9: early) | 0.12 / 0.24 / 0.30 |
+| Words missing / extra | 1 / 1 | 0 extra (7 left out by choice) |
+| Cuts vs the measured grid, median / p90 / max (ms) | 10 / 158 / 244 | 4.7 / 7.1 / 8.0 |
+| Drops hit | 1 / 2 | 2 / 2 |
+| Lint | 100, on a broken file | 88-100 |
+| Plays at its true length | **no**: 1,270 frames timed into 0.83 s | yes |
+
+**The export bug.**
+- The engine's own outputs for this edit (v1 and v2) carry 1,270 packets with pts from 0 to
+  0.8346 s. Frames 0-50 step 1/60 s; after that, each steps 1 µs.
+- The packet-count check passed, and `review` scored the file 100.
+- It reproduces offline from the stream alone: `ffmpeg -f h264 -framerate 60/1 -i stream.h264
+  -c copy`. Adding `-bsf:v setts=ts=N/(60*TB)` fixes it: 21.15 s, all 1,270 frames decode.
+- SHOWCASE45 and ae_showcase came out of the same ffmpeg 8.1 correct.
+- **The trigger was Chrome itself.** It auto-updated to 158.0.8127.37 at 06:46 that morning,
+  19 minutes before the run, so this run used Chrome 158. The sections below were measured on
+  Chrome 152. Since the update the gate is red: 303 pass, and 5 export-exactness tests fail.
+- The fix is PLAN V11-00.
+
+**What it says.**
+- The engine's stages were fast: only 13 % of the run was spent inside tools.
+- The cost was the agent: it re-derived lyric and beat tools the engine lacks, wrote code for a
+  lyric layer, and read 74K chars of docs.
+- PLAN v1.1 (truth, anchors, blocks, diet) targets exactly that.
+
+## Past showcase sessions (forensics of the Claude Code transcripts, 2026-11-24)
+| Edit | Active min | Output tokens | Input tokens | MCP calls | Code written by hand |
+|---|---|---|---|---|---|
+| MONSTERS | 34 | 120.9K | 57.1M | 29 | edit.html 19.3K + make_plan 10.3K + 28.4K of shell patches |
+| hype30 | 26 | 115.5K | 27.1M | 29 | edit.html 18.3K + make_plan 13.4K |
+| ae_showcase | 59 | 261.2K | 48.9M | 44 | edit.html 40.3K + make_plan 10.7K + 82.2K of patch scripts |
+| SHOWCASE45 | 78 | 317.5K | 86.8M | 45 | a copied 100K engine + ~105K of patch scripts + make_plan 59.3K + tools 80.7K; $28.69 |
+
+- **Think time dominates.** In every MCP log, the agent's time between calls is 2-8x the tool
+  time.
+- **Mechanisms are re-typed.** MONSTERS → hype30 → ae_showcase each re-implemented the same
+  things: plumbing, grade, finish pass, subject over type, ink frames, three different
+  whips, kinetic type.
+- **No multi-pass bloom exists.** Every "glow" is a single-pass loop.
+- **A stalled export cost 200 minutes.** An ae_showcase export stalled and sat until the user
+  typed "Try again" (V11-00 also adds a progress watchdog).
+
 ## Head to head: KinetixHTML vs HyperFrames vs Remotion
 
 **The composition** (`bench/rivals/make.py` writes it for all three from one spec): a
@@ -159,11 +242,37 @@ skipped ("0.34 of onsets on the beat grid"): the ears call the 168 BPM track 112
 octave error); cuts are on the grid by construction (make_plan.py), not by lint.
 Loudness: -13.9 LUFS integrated, the limiter's -0.1 dBFS ceiling on the biggest hits.
 
-## KinetixHTML's own budgets
+## KinetixHTML's own budgets (regression guards; moved from AGENTS.md 2026-11-24)
+Beat them, never silently lose them. AGENTS.md keeps the eight that matter most; the decisions
+behind each number are in DECISIONS.md (ADR-042 review loop, ADR-044 proxies, ADR-045 GPU whisper).
 
-The regression guards (re-export, review loop, ingest, 20-minute export, proxies, suite)
-live in `AGENTS.md` with their current values; the design decisions behind each number
-are in `DECISIONS.md` (ADR-042 review loop, ADR-044 proxies, ADR-045 GPU whisper).
+| What | Budget | Now |
+|---|---|---|
+| One-change re-export, warm (MCP / watch) | < 1 s | 0.92-1.36 s (wolf, 1-2 segments, 2026-11-22: OVER at times; was 0.83 s) |
+| Plan (hash) cost per frame | < 5 µs | 3.4 µs |
+| Encode floor (fill-only 1080p, Chrome HW encoder) | ceiling, not a target | 270-310 fps |
+| Render, simple 1080p edit, one tab | >= 150 fps | 177-245 fps |
+| 20-min 1080p30 export, cold | < 300 s | 234 s |
+| 20-min clip ingest, cold | < 90 s | 68.6 s |
+| Proxies per 20-min 1080p clip (720p + 1080p) | < 2 GB | 1.86 GB |
+| Look at frames of any video (`inspect_frames`) | < 1 s | 0.37 s |
+| `review` after one change, 5-min edit, warm (`bench/bench_review.py`) | < 3 s | 2.30 s |
+| `review` unchanged, 5-min edit | < 0.5 s | 0.27 s |
+| Rotoscope / depth / flow pass at 720p | >= 8 / >= 20 / >= 15 fps | 10 / 22 / 19 fps (anime 2026-11-23: roto 8.4 warm, 6.2-6.6 incl. model load; depth 17 on 60-frame ranges: OVER) |
+| Studio click -> SAM2 mask on screen (model loaded, `bench/click_roto_spike.py`) | < 150 ms | 30-82 ms |
+| Synthesise one sound effect (`bench/sfx_spike.py`) | < 100 ms | 1.4-33 ms |
+| Pin: track a point through its shot (Studio, ADR-088) | < 0.5 s | 0.16-0.20 s (starter draft, 1-2 s shots) |
+| Tempo grid fit on top of librosa's tracker (ADR-086) | < 0.5 s | 0.02-0.2 s (10-125 s tracks) |
+| Lyrics of a song, cold / cached (ADR-092, 81 s phonk) | < 60 s / < 0.5 s | 37.8 s / 0.05 s |
+| Any capability response, any footage length | < 4K chars | ingest 1.5K (one clip); OVER: 5.35K for a 9-clip folder (2026-11-22) |
+| Draft, warm (10 s montage / 60 s six clips; 9:16 reframed 60 s) | < 1 s | 0.15 / 0.33 s; 0.41 s |
+| Draft, passes cold, ingest warm (10 s / 60 s six clips; `bench/bench_draft.py`) | < 10 s | 4.2 / 7.7 s |
+| Agent session, 60 s edit: draft -> review -> 3 patches -> export, tool time (A9) | < 90 s | 64.9 s |
+| First review after an MCP draft, 60 s edit, 10 s read (renders ahead, ADR-060) | < 15 s | 8.9 s |
+| Tool list + instructions an agent loads (19 tools) | < 15K chars | 14.97K (descriptions + input schemas + instructions, 2026-11-22; 15.02K before takes by the same count) |
+| Stock search / download, cached (`fetch`, through MCP) | < 1 s | 0.49 / ~0.8 s (cold = the provider: Openverse 0.5-9 s, Commons 0.8-1.5 s, Archive 1.2-5 s) |
+| Full test suite, `-n 3` (a warm browser per worker; `cold` for CLI-path tests) | < 2.5 min (ADR-041) | 120 s wall incl. uv (308 tests, 2026-11-23: +lyrics GPU test); 92 s (305 tests); 107 s (295 tests, 2026-11-22); 82.9-95.7 s (294 tests; was 71-91 s at 286; serial 145-151 s; ADR-079) |
+| Look at a fresh edit / the same edit again, warm session (`bench/bench_look.py`) | < 0.5 s | 0.29 / 0.17 s |
 
 ## Reproduce
 

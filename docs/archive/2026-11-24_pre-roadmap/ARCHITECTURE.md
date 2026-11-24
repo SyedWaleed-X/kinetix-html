@@ -1,0 +1,228 @@
+# ARCHITECTURE
+
+## The whole system on one screen
+```
+ clips/ ──► INGEST / ANALYZE (once, cached by content)       ┌── doors: CLI (--json) · MCP (stdio, HTTP)
+            probe ─► proxy pass (one ffmpeg: NVDEC ─► NVENC)  │   generated from one capability registry
+                     ├─ GOP-8 720p .h264 + frame + key index  │
+                     ├─ 160x90 lossless motion thumb ─► eyes: cuts, motion, flow, impacts
+                     └─ .m4a                          ears: tempo, beats, energy, drops, words
+            AI passes on targeted ranges: rotoscope (SAM2.1 -> MatAnyone2) · depth (VDA-Small)
+                                     │ cached assets (proxies, mattes, depth, analysis JSON)
+                                     ▼
+ edit.html (written per video: HTML/CSS/JS/GLSL + GSAP/three/Lottie from /lib)
+   └─ kinetix.js runtime: owns time ─► record commands ─► prepare (decode, DOM snapshot)
+                                                       ─► execute (one WebGL2 canvas)
+                                     │ same frame => same pixels
+                                     ▼
+ EXPORT: plan (hash every frame's commands, µs/frame) ─► dirty 1 s segments only
+         ─► WebGL canvas ─► VideoFrame ─► one HW VideoEncoder per run (IDR per segment)
+         ─► PUT segments ─► byte concat ─► ffmpeg -c copy (+ cached audio mix) ─► ffprobe check
+```
+Left of `edit.html` is slow, cached, and done once per clip. From `edit.html` rightward a
+frame is a pure function of (frame index, the edit's code, cached assets). Everything is
+served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
+
+## Python package (`src/kinetix/`)
+| Module | Role |
+|---|---|
+| `api` | **the capability functions** (the product surface): probe, analyze, ingest, inspect_frames, rotoscope, depth, flow, draft, match_cuts, new_edit, render_frames, export, review, patch, undo, variants, captions, faces, fetch (19; ADR-056, ADR-065) |
+| `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
+| `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
+| `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit; in the MCP server it works ahead (a draft's first render is queued as the draft returns, ADR-060) |
+| `project` | hosts an edit folder: `/kinetix.js` (+ GLSL library + font declarations), proxies on request, `/lib`, `/fonts`, media, `/__kinetix/json` (a data file as a script) |
+| `export` | plan -> render dirty segments -> splice + audio mux -> verify frame count |
+| `proxy` | the proxy pass: GOP-8 Annex B + offsets/keyframes + audio + motion thumb; `decodable`, `rgb_blocks`, `gray_video_command`, `cached_proxy` |
+| `eyes`, `ears`, `peaks` | picture analysis (reads the thumb); sound analysis: librosa's tracker, then `grid_tempo` picks tempo x {1, 2, 1/2, 3/2, 2/3, 4/3, 3/4} by grid-vs-onset F-measure (ADR-086), beats held to it, `accent_frames` for the lint's pulse; spaced top-k |
+| `lyrics` | word-timed lyrics of loud music (ADR-092): BS-RoFormer vocals (cached stem) -> sung segments <= 12 s -> batched Qwen3-ASR-1.7B -> batched Qwen3-ForcedAligner -> repairs; one CUDA model at a time; doors: WORDS engine `lyrics`, export vocals, `captions(song=true)` |
+| `words` | the Studio's WORDS page (ADR-089): faster-whisper over the music / a clip / the export, placed on the edit's clock, `.kinetix/words.json`, SRT/TXT/JSON export to any folder |
+| `pins` | a Studio note made agent-ready (ADR-088): `kinds_of` (sfx/vfx/text/cut/speed/look), m:ss + bar.beat, `follow` (Lucas-Kanade on half-size proxy luma, fwd+back, stops at 2 px FB error), crop-window mapping |
+| `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid (red frames for flagged tiles) |
+| `exported` | an export analysed from its parts: per-segment picture stats + tiles (cached by segment key), ears per audio mix; equals analysing the MP4 (tested) |
+| `review` | pure: which moments to look at (findings, drops, cuts, type), changed segment ranges, the edit map image |
+| `timeline` | edit data: RFC 6902 ops over JSON pointers (type-kept replaces), content-addressed history, undo/redo |
+| `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
+| `flow` | DIS optical flow per frame pair (fwd + bwd, half size, sqrt-companded 8 bit, four quadrants) into a gray MP4; the runtime's `tex()` warps fractional frames with it |
+| `director` | pure planner: music beats/drops + footage motion/impacts/flow -> cut list with speed curves and motivated whips, as timeline.json; the engine page that renders it is `runtime/draft.html` (each cut's `fx` stack = one post pass per effect that is on, from its `FX` table, ADR-060) |
+| `runtime/glsl/transition.glsl` | two-shot transitions in one draw: the outgoing clip is the `from` texture, fitted by its own `fromFit` |
+| `taste` | pure lint rules: rhythm over the export's cuts/beats/drops/motion (only when the audio has a pulse), code habits over edit.html, WCAG flash counting over per-frame luma, type-contrast stretches, capped score |
+| `faces` | YuNet (OpenCV DNN, CPU, ~30 ms at 720p) on chosen frames: normalised boxes; used by `faces`, lint and the director |
+| `captions` | pure: frame-timed words -> phrases (pauses, sentence ends, balanced lines by exact DP) in seconds |
+| `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
+| `sfx` | sound effects synthesised in numpy by name (`sfx:<kind>?seconds=&seed=`), cached WAVs that the preview's media route and the export's mix both resolve (ADR-064) |
+| `fetch` | stock media (C3): Pexels/Pixabay (video, photos), Freesound (CC0 sounds), Openverse (CC0/PDM photos and sounds, no key): search (<= 12 licence-checked hits, cached 24 h) -> download by id into `<folder>/assets/<provider>/`, cached by id, a line in CREDITS.txt; keys from env vars only; all network through `request`/`save` (tests replace them with recorded replies; ADR-065) |
+| `reframe` | where the subject is across a clip (faces at 4 Hz from one 640x360 decode, ONE subject followed; where no face, the thickest mass on a light plain background, else the motion centroid, both from the motion thumb; cached by content) and each shot's crop: still at the median, or one eased pan (ADR-068) |
+| `style` | a reference's look as draft defaults (ADR-070): stats (luma spread, chroma, palette) of small frames; the kx_contrast amount solved against the footage (None where its tones barely respond); saturation and pace as clamped ratios |
+| `serve`, `browser` | loopback server (routes, mounts, GET handlers, POST handlers, PUT sink, Range); Chrome launch/probe |
+| `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over `/__kinetix/studio/{model,key,thumb,select,edit,undo}`; split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057); notes go to `directives.json`, which `review` reads (ADR-059); E = the cut inspector: speed stops and cubic-bezier handles dragged on the edit's own K.key, effect stack toggles (`speed` / `fx` edits, ADR-060); the last `review` (`.kinetix/review.json`) as finding markers, R reviews (ADR-062); O = click roto on a shot's first source frame (resident SAM2, `roto.click_mask`), Enter bakes /cuts/i/matte (ADR-063); fields a bespoke engine shapes differently go under `own` and every load/runtime error is drawn on the picture (ADR-087); pins: click = point, drag = box, Shift-click timeline = range, the point tracked through its shot (`pin_track`), the look captured from the player canvas, copy-agent-prompt (ADR-088); pages: a bottom page bar (EDIT/PINS/ROTO/WORDS/BEATS/GUIDES) switches the left panel (`runtime/studio_panels.js`, only through `window.studio`), pin modes, lane names, 0.05 s ruler; `python -m kinetix.pins <folder>` streams new pins to an agent's monitor (ADR-090) |
+| `home` | Studio Home (ADR-080): `runtime/home.html` over `/__kinetix/home/{state,browse,poster,compare,open,draft,export,starter}`; lists edits (recent in `.kinetix-cache/home.json`, examples, drafts, code edits), browses folders server-side, calls `api.draft` (takes too) / `export` / `fetch`, and starts one Studio (or player) server per opened edit; every loopback POST refuses a foreign Origin |
+| `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |
+| `runtime/kinetix.js` | SDK + clock + renderer + live player + export hooks (runs in the page) |
+| `runtime/glsl/*.glsl` | effect toolkit, 20 `kx_*` functions, auto-included by name with `// needs:` deps |
+| `runtime/template.html` | what `new_edit` scaffolds |
+
+## The runtime (`runtime/kinetix.js`)
+**Time.** Loaded before any library, it replaces `performance.now`, `Date.now`,
+`requestAnimationFrame` and `Math.random` (seeded, reseeded per frame) with a virtual clock.
+Before each frame is recorded, `setClock(f)` pauses and seeks every
+`document.getAnimations()` entry (CSS animations/transitions, `element.animate()`; one born
+later counts from its first frame), renders GSAP's root timeline at the frame's time
+(`gsap.updateRoot`, children kept, ticker asleep), and runs rAF ticks in order up to f
+(never while planning). Result: ordinary web motion is frame-exact in any render order.
+
+**Frame = record -> prepare -> execute.** Scene callbacks append commands (`draw`, `fill`,
+`post`, `clear`); prepare resolves async inputs (video frames, DOM snapshots); execute
+draws into ping-pong framebuffers on one WebGL2 canvas (post passes swap, then blit).
+- Identity (cache key text) per command: shader source, uniforms, transform, blend, source
+  frame + asset key for video, and for HTML layers outerHTML + animation progress + the
+  stylesheet hash (+ the frame if the layer holds a canvas/video). Edits with a live rAF
+  loop add the project fingerprint to every frame. Keyless `k.canvas` layers are opaque
+  per frame. `plan()` hashes these strings only: 3.4 µs/frame, 20 minutes in 0.12 s.
+- DOM layers: HTML-in-Canvas (`<canvas content="drawable">`, `texElementSubImage2D`,
+  re-upload only when the identity changed); SVG `foreignObject` fallback, reported.
+- Video layers: per clip, HTTP Range in 32-frame blocks (6 cached) and a `VideoDecoder`
+  kept 6 chunks ahead; frames the timeline passed are closed on arrival; backward or far
+  jumps reset the decoder; a 25 ms stall triggers a flush. A 4-slot texture pool per clip
+  serves repeated source frames. Source frame for edit frame f uses exact rational math.
+- Proxy height requested = the edit's height snapped to 720/1080/1440/2160, capped at the
+  source: a 1080p edit never upscales 720p frames.
+
+**Type.** `/kinetix.js` ends with `Kinetix.declareFonts([...])`: an `@font-face` rule
+per pinned typeface on disk (family, style, real weight/width axis ranges from the file's
+`fvar` table, `font-display: block`). `ready` loads every library face before frame 0
+(~100 ms for 19 files) so text that first appears late is never captured in a fallback.
+
+`window.__kinetix` (host side): `ready`, `info`, `seekFrame(f)`, `plan(segmentFrames)` ->
+`{segments, audio, stateful, scenes}`, `exportSegments(jobs, opts)`, `frameHash()`,
+`savePng(f, name)`, `mediaSources()`, `setFingerprint(s)`. `Kinetix.time` exposes the clock.
+
+## Export path
+```
+project fingerprint + media file states unchanged?  -> reuse the last plan, no browser (~0.5 s)
+else: page (warm session tab or one-shot Chrome) -> plan() -> segment keys
+      = hash(runtime, size, fps, bitrate, segment command hash)
+      missing segments, in order: render frame -> VideoFrame(canvas) -> one VideoEncoder
+      (IDR forced at each segment start; output routed by timestamp; a segment uploads as
+      soon as the next one's IDR arrives) -> PUT /__sink/segments/<key>.h264
+splice: stream segment bytes into ffmpeg -f h264 -framerate n/d -c copy (+ cached AAC mix)
+verify: ffprobe packet count == the edit's frame count  (both skipped when out.mp4 is the
+        file the last export wrote and nothing re-rendered)
+```
+`export.render` (segments + mix) and `export.finish` (splice + verify) are separate so
+`review` reads the segments while the MP4 is muxed.
+
+## Review path (review = export + lint + sheet + map)
+```
+render dirty segments --+--> finish: splice + verify the MP4                 (ffmpeg, thread)
+                        +--> exported.observe: decode only segments without cached stats,
+                        |    assemble eyes over all (boundary pairs from first/last thumbs);
+                        |    ears.listen once per audio mix                          (thread)
+                        +--> type samples: measureType on changed segments' frames (browser)
+taste rules -> score + findings -> review.pick_moments -> tiles from segments (cached)
+            -> sheet.png + map.png + changed_s (segment keys vs the previous review)
+```
+Every export reports `ms_per_frame` per phase (record, video, dom, draw, capture, wait) and
+`notes` (measured advice from the runtime, e.g. a canvas inside an HTML layer). Speed of
+light here: Chrome's hardware encode path is ~270-310 fps at 1080p (fill-only floor); real
+edits run at 145-245 fps, the rest being the edit's own GPU and DOM cost (ADR-029).
+Segments open AUD, SPS, PPS, IDR, so any cached segment can start a file (tested).
+
+## Proxies and analysis
+- One ffmpeg pass per (source, height): NVDEC -> `split` -> `scale_cuda` -> NVENC, a keyframe
+  (IDR + SPS/PPS) every 8 frames, no B-frames, an AUD per frame, CFR-conformed (ADR-044)
+  + 160x90 lossless gray thumb + AAC. CPU path does the same with `scale`. Index: frame
+  offsets + keyframes; frame k decodes from the keyframe at or before it (`decodable`).
+  20-min 1080p30 source: 50 s at 720p (0.69 GB), 75 s at 1080p (1.17 GB).
+- `analyze`: eyes on the thumb (8000 fps) while ears run concurrently with the proxy build;
+  results windowed and capped in responses, complete in `analysis/<key>.json`.
+- `inspect_frames` (one frame = that frame at full size): from a cached proxy when there is one, else by seeking a CFR file a
+  quarter frame early (exact), else (VFR) build the proxy.
+
+## Asset cache (`.kinetix-cache/`, gitignored; a present entry is trusted, writes are atomic)
+```
+index/sha256.json                 (path, size, mtime) -> content hash memo
+proxy/<key>.h264 .idx.json .m4a .thumb.mp4 .json    proxy, offsets + keyframes, audio, thumb, meta
+analysis/<key>.json               cuts, motion, shots + flow, impacts, beats, energy, drops, words
+mattes/<key>.mp4 .json            rotoscope alpha (frame k = clip frame start + k)
+depth/<key>.mp4 .json             depth, white = near, per shot
+flow/<key>.mp4 .json              flow quadrants F01.x F01.y / F10.x F10.y, frame j = pair (start+j, start+j+1)
+sheets/<key>.png                  contact sheets / frame grids / review maps
+segment-eyes/<segment>-v2.npz     an export segment's picture stats (motion, flow, luma, edge thumbs)
+tiles/<segment>-<offset>-<w>-v2.png   review tiles decoded from a segment
+lint/<key>.json  analysis/<key>.ears.json   type samples per segment; ears per audio mix
+reviews/<key>.json                the segment keys an edit had at its last review
+inspect/<key>.png  frames/<key>.png   source frames; rendered edit frames
+segments/<key>.h264               export segments
+exports/<key>.json  audio/<key>.m4a   last plan per project; cached audio mix
+reframe/<key>.json                a clip's subject x per frame (for one window width)
+fetch/<key>.json  fetch/<key>.bin .json   stock searches (24 h) and hits by id; downloaded files + their credit
+```
+`models/` holds weights, `models/libs/` the web libraries, `models/fonts/` the typefaces
+and `models/cuda12/` native runtime DLLs (all pinned by sha256 in `vendor.toml`); `vendor/` holds pinned research repos. None of
+them is committed.
+
+## Measured numbers (RTX 3060 12 GB, i5-13400F; benches in `bench/`)
+| Path | Number | Bench / evidence |
+|---|---|---|
+| Capture: canvas -> HW WebCodecs vs CDP screenshot | 271 vs 17 (JPEG) fps | `bench_export.py` (ADR-002) |
+| Render 1080p, one tab, lookahead + one encoder | 177-181 fps | `bench_parallel.py` (ADR-026) |
+| One-change re-export, warm | 0.83 s | `bench_reedit.py` (ADR-023) |
+| 20-min 1080p30 export / ingest | 234 s / 68.6 s | via MCP (ADR-026, ADR-044) |
+| Proxy per 20 min of 1080p (720p + 1080p) / random seek, 20-min clip | 1.86 GB / 13.9 ms | `bench_proxy_size.py`, `bench_seek.py` (ADR-044) |
+| Rotoscope 720p / depth 720p | 10 / 22 fps | `roto_spike.py`, `depth_spike.py` |
+| Effects (each `kx_*` pass) at 1080p | ~200 fps | `bench_post.py` |
+| Draft (warm, faces checked under the title) | 1.25 s | MCP (ADR-040) |
+| review's lint cold / warm (contrast + faces cached by export hash) | 5-8 s / 0.43 s | MCP (ADR-037/040) |
+| review, 5-min edit, warm: one change / unchanged; lint unchanged | 2.30 s median / 0.27 s; 0.23 s | `bench_review.py` (ADR-042) |
+| Faces (YuNet, CPU) | ~30 ms per 720p frame | `face_spike.py` (ADR-040) |
+| 4K60 export (NVENC-bound) / no-GPU 1080p simple edit | 35.5 fps / 17-42 fps | ADR-039 |
+| Killed export -> re-run | renders only missing segments, 0 partial files | `chaos_kill_spike.py` |
+
+## Cross-platform fallback matrix
+| Capability | Windows/Linux + NVIDIA | macOS (Apple Silicon) | CPU-only |
+|---|---|---|---|
+| Proxy encode / decode | NVENC / NVDEC (`-threads 1`) | VideoToolbox | libx264 (QSV/AMF if probed) / software |
+| Render + export | Chrome/Edge, ANGLE D3D11, HW WebCodecs | Chrome, ANGLE Metal | SwiftShader + SW WebCodecs (slow, warned) |
+| DOM layers | HTML-in-Canvas (Chrome 157+) | same | foreignObject fallback |
+| Torch (roto, depth) | CUDA cu130 | MPS | CPU (warned) |
+| Whisper | CTranslate2 CUDA float16, batched (cuBLAS 12 from `models/cuda12`, ADR-045) | CPU int8 | CPU int8 |
+
+`kinetix doctor` reports which column a machine actually lands in.
+
+## Where it is going (Phases A-D in PLAN.md)
+The engine stays as it is: one render path, content-addressed cache, pure capability
+functions. What is added sits around it, and every piece is a capability first (CLI + MCP),
+a Studio panel second.
+
+```
+            ┌──────────── agent (MCP) ────────────┐   ┌──── person (Studio, 127.0.0.1) ────┐
+            │ review · patch · variants · lint     │   │ timeline · markers · directives    │
+            └──────────────┬───────────────────────┘   └──────────────┬─────────────────────┘
+                           │      the same patch ops (JSON pointer)  │
+                           ▼                                         ▼
+          project/  timeline.json  (cuts, speeds, transitions, effect stacks, titles, captions,
+                    │               markers)            directives.json (intent + frame refs)
+                    │  patches.jsonl: the undo log (content-addressed snapshots)
+                    ▼
+          edit.html  reads timeline.json via k.data; free-form code stays first class
+                    ▼
+          runtime ─► render_frames (review PNGs, one page) / export (dirty segments)
+                    ▼
+          review: lint + sheet.png (auto-picked moments, finding overlays) + map.png
+                  (beats, cuts, drops, speed, motion, type spans) + changed segments
+```
+- **Why timeline.json**: bidirectional GUI <-> agent sync on free-form code is unsolvable
+  in general (parse/print round trips lose intent). Keeping edit *data* in one JSON file
+  that code reads makes both sides edit the same thing with the same ops; the server
+  pushes reloads (SSE) and the player keeps its playhead. Undo is the patch log.
+- **review** never exports to look: it renders only the chosen frames as small PNGs from
+  one warm page (the same path the player and the exporter use: parity is tested), and
+  runs lint on the cached export when one exists.
+- **Interactive roto** (Phase C): SAM2 image encoder runs once per frame clicked (cached
+  embedding); each click runs only the prompt decoder (fast); MatAnyone2 bakes the range
+  into the existing matte cache. One CUDA model resident at a time.
+- **sfx** is pure numpy synthesis (seeded, deterministic), cached like any derived asset.
+- **fetch** adapters (Pexels, Pixabay, Freesound, Openverse; see `resources.md`) download
+  into the edit's `assets/`, cache by URL + licence, and append `CREDITS.txt`. Keys come
+  from environment variables only.
+

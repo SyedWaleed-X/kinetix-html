@@ -1,5 +1,104 @@
 # DECISIONS (ADRs — 3 lines each: Decision / Why / Revisit when)
 
+## Index (one line per ADR: grep here first, then read the entry)
+- ADR-001 Python 3.12 + uv, tiered extras (core / roto / audio / all)
+- ADR-002 Why we beat screenshot-based renderers (hyperframes / Remotion) — measured 2026-11-15
+- ADR-003 Matting = MatAnyone2; tracking = SAM2.1 B+; text grounding = SAM 3.1 on keyframes only
+- ADR-004 SAM2Matting is a bake-off candidate, not the default
+- ADR-005 Depth = Depth-Anything-V2-Small via `transformers`, no vendored repo
+- ADR-006 Licenses: the AI tier is non-commercial as shipped
+- ADR-007 Serve over http://127.0.0.1, never file://
+- ADR-008 Export = WebGL2 -> WebCodecs in the page; ffmpeg only muxes (measured)
+- ADR-009 Encoder picked by real probe encode, not by `ffmpeg -encoders`
+- ADR-010 Vendor pins + weights in `vendor.toml`; weights hard-linked from existing folders
+- ADR-011 Transcription = faster-whisper; ffmpeg's built-in whisper filter is the no-Python fallback
+- ADR-012 AGENTS.md is canonical; CLAUDE.md imports it
+- ADR-013 torch 2.11.0 + cu130 (not cu128, not latest 2.14.1)
+- ADR-014 One capability registry generates both the CLI and the MCP server
+- ADR-015 Taste is enforced, not requested
+- ADR-016 Source identity = full SHA-256, memoised by (path, size, mtime)
+- ADR-017 Segments are independent Annex B streams; a re-edit is a byte concat
+- ADR-018 Walking skeleton before breadth
+- ADR-019 Proxy = all-intra Annex B + frame offset index; video layers decode via WebCodecs (measured)
+- ADR-020 DOM layers via HTML-in-Canvas; foreignObject fallback (measured on this machine, 2026-11-15)
+- ADR-021 Open authoring contract: edits are code; the runtime records commands (supersedes the TIMELINE JSON)
+- ADR-022 Effects are a GLSL function library included by name, not presets or a node graph
+- ADR-023 Warm browser session + 1 s segments + cached audio mix (measured)
+- ADR-024 Rotoscope = SAM2.1 B+ clicks -> MatAnyone2, as a cached matte video (measured)
+- ADR-025 Depth = Video-Depth-Anything-Small, streamed per shot (measured); no 2.5D warp
+- ADR-026 Long footage: fused motion thumb, bounded responses, lookahead decode, one encoder per run (measured on a real 20-minute clip)
+- ADR-027 The runtime owns time: ordinary web animation code is frame-exact
+- ADR-028 A pinned type library every edit can use by family name
+- ADR-029 Speed of light measured; exports report where time goes and how to cut it
+- ADR-030 Director: a first draft from analysis, as readable code, never a preset
+- ADR-031 lint-edit judges the export, not the plan
+- ADR-032 An edit's own fonts load like the library's
+- ADR-033 Time is a material: ramps, blended frames, transitions as toolkit code
+- ADR-034 Captions: phrases from speech, design in CSS, emphasis chosen by reading
+- ADR-035 Warm-session tabs are bounded; the suite runs in one warm browser
+- ADR-036 Director v2: time and transitions from the footage itself
+- ADR-037 lint v2: type contrast is measured; flashing is a safety rule
+- ADR-038 Chaos part 1: the footage people actually have
+- ADR-039 Chaos part 2: killed exports, no GPU, 4K
+- ADR-040 Faces: YuNet on the frames that matter
+- ADR-041 Preview == export, colour included
+- ADR-042 A1 review loop: judge and look in one call; the export is analysed piecewise
+- ADR-043 A2 edit data: timeline.json, JSON Patch, undo, variants
+- ADR-044 A3 proxies: short GOPs, not all-intra (6x smaller, seeks as fast or faster)
+- ADR-045 A6 whisper on the GPU: pinned CUDA 12 cuBLAS, batched on CUDA
+- ADR-046 A7 proof: a reproducible head-to-head and stress suite
+- ADR-047 A4 flow slow motion: a cached DIS flow pass, warped in tex()
+- ADR-048 A4 motion blur from a layer's own move (`motionBlur`)
+- ADR-049 A4 match cuts from the analysis' flow samples
+- ADR-050 A5 part 1: drafts use flow, motion blur and match cuts; two planner fixes
+- ADR-051 Drops with hysteresis: a re-encode cannot flip lint's verdict
+- ADR-052 Audio in-points, lengths and gain curves; drafts give a talking clip a voice moment
+- ADR-053 Texture frames are clamped; the decoder rejects frames a clip does not have
+- ADR-054 Drafts grade with the footage's own palette; the title box holds its motion
+- ADR-055 A8: whisper stays loaded across a draft; one spoken clip per test session
+- ADR-056 A9 lean audit: a real agent session timed; what made it slow or confused, fixed
+- ADR-057 B1 Studio: one page over timeline.json; edits are patch ops with exact speed math
+- ADR-058 B2 multi-apply: a [selector] token inside patch paths, not a new tool
+- ADR-059 B3 directives: Studio notes reach the agent through `review`; no new tools
+- ADR-060 B4 effect stacks, cubic-bezier eases, the curve editor; MCP drafts render ahead
+- ADR-061 Suite back under budget: closing a loopback server no longer waits out a poll
+- ADR-062 B5 review in the Studio: the agent's review, kept next to the edit, drawn as markers
+- ADR-063 C1 click roto: SAM2 stays loaded in the Studio, a click is the prompt decoder only; type behind the subject in drafts
+- ADR-064 C2 sound effects: synthesised by name, resolved like files; drop detection by the 99th percentile; a limiter on the mix
+- ADR-065 C3 `fetch`: stock media by search then id, licence-checked, credited, keys from the environment; a tool of its own
+- ADR-066 Each drop hits as hard as the music and the phrasing say; /sfx is a Studio row
+- ADR-067 D1 audio: no cut clicks (10 ms fades where the mix cuts a waveform); the music under a voice follows the words
+- ADR-068 D1 reframe: vertical drafts follow one subject, one editor's crop per shot
+- ADR-069 Reframing without faces: the thickest mass on a light plain background, before motion
+- ADR-070 "Steal this look": a reference clip's pacing, palette, contrast and saturation as draft defaults
+- ADR-071 Grain survives the export: smooth lattice noise a few pixels across, same strength
+- ADR-072 Faceless close-ups keep the mass rule: three face signals measured, none centres the face
+- ADR-073 D2: depth reaches drafts as data (/cuts/i/depth), and fog goes through the lens
+- ADR-074 A patched shot is re-cropped on what it now plays
+- ADR-075 The falloff under type is a knee, not a gain: black subjects keep their faces
+- ADR-076 The Studio crops vertical shots by hand: C, drag the 9:16 window
+- ADR-077 Vertical footage in a wide edit: shown whole over a blurred fill of itself, cut to, never whipped
+- ADR-078 No title, no falloff
+- ADR-079 The gate runs the suite on 3 workers (pytest-xdist 3.8.0, dev only)
+- ADR-080 Studio Home: `kinetix studio` with no edit, a double-click launcher, and loopback POSTs refuse foreign origins
+- ADR-081 Takes: `draft(takes=3)` writes three rough cuts at three paces and one sheet to choose from (D1)
+- ADR-082 Zero-key stock: Wikimedia Commons (video, images, audio) and the Internet Archive (video)
+- ADR-083 examples/manga: the creative backlog's manga pack as one shader
+- ADR-084 A draft's real-time shots draw their exact cut-local frame
+- ADR-085 Three more synthesised sounds: reverse, braam, shing
+- ADR-086 Tempo by grid fit: the tracker's tempo times seven ratios, scored by how well a beat grid matches the onsets
+- ADR-087 The Studio never sits on "loading": fields in the shapes it edits, every error on the picture
+- ADR-088 Pins: a note anchored to a point, box or range, which follows the object through its shot
+- ADR-089 Words: transcribe any source of an edit onto its timeline, export it anywhere
+- ADR-090 Studio pages (DaVinci page bar, CapCut side panel), explicit pin modes, a live pin watcher
+- ADR-091 Beat This! (CPJKU, ISMIR 2024, MIT) measured: right tempo everywhere, real downbeats, rejects speech; not adopted yet
+- ADR-092 Lyrics: BS-RoFormer vocals -> Qwen3-ASR-1.7B -> Qwen3-ForcedAligner, word-timed, cached; a default WORKFLOW.md
+- ADR-093 Roadmap re-plan: v1.1 -> v2.0+ in one-session chunks, judged by outcome budgets
+- ADR-094 Never write into the user's source folders; shots are ranges by default
+- ADR-095 KX-COLD-20: the frozen cold-agent benchmark
+- ADR-096 Sync targets and the lyric method
+- ADR-097 Blocks + anchors: an edit is data that picks seek-safe blocks
+
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
 Why: librosa 1.0 and sam3 both need >=3.12; core must install in seconds on any machine.
@@ -542,3 +641,97 @@ Why: whisper on the loud phonk mix heard "Thank you."; on the separated vocals i
 Measured (bench/lyrics_spike.py + this module, RTX 3060): "Let the world burn" (81 s): 130 words 3.45-79.05 s, [lyric redacted], cold 37.8 s (separation 20.4, ASR 11.4 incl. load, align 3.0), cached 0.05 s; through MCP 2.5 s wall, reply 3.8K chars. Synthetic bass-boosted rap with known words: WER 0.03 / 0.12 / 0.24 at 0 / -6 / -12 dB voice, line starts 23-30 ms median; 0 words on three instrumentals. BS-RoFormer 13-14 s per minute, 3.3 GB; fp16 = fp32 at 68 dB SDR and 13x faster; bf16 fails in view_as_complex; 1 s overlap halves the time but let one phrase through on an instrumental. Tool context after the `song` flag and the workflow line: 14.66K chars (budget 15K).
 Also: WORKFLOW.md, the default plan agents read first (stages, recipes, folder rules, costs); AGENTS.md and the MCP instructions point to it. Originals are never moved or rewritten; derived shots go to `<source>/shots/` (E2).
 Risks / not done: the BS-RoFormer weights carry no stated licence (fine locally; check before shipping); bs-roformer 0.3.10 needs one patch for torch 2.11 (sdp_kernel removed). Edits that splice their song (ae_showcase `musicSegs`) place words by `musicFrom` only: words after a splice drift. Who-says-what (speaker diarization) is not built (PLAN E2). The Qwen aligner covers 11 languages and raises on others: a word list without times is the fallback to build.
+
+**ADR-093 — Roadmap re-plan: v1.1 -> v2.0+ in one-session chunks, judged by outcome budgets**
+Decision:
+- PLAN.md is the single roadmap. Versions: v1.1 (Truth, Blocks, Diet), v1.2 (footage
+  intelligence + fast passes), v1.3 (Studio for people), v2.0+ (frontier).
+- Each version is split into cards with entry criteria, files, known-answer tests and a bench
+  target.
+- V1.1.md and the old phase history move word for word to `docs/archive/2026-11-24_pre-roadmap/`.
+- Outcome budgets (KX-COLD-20 tokens, wall time, sync error) outrank proxy caps such as the
+  15K tool-context chars. Those caps stay as guards that may be traded when the benchmark
+  shows the trade pays.
+
+Why:
+- The render core is fast.
+- Time and quality go elsewhere: 115-317K output tokens per showcase edit ($28.69 for
+  SHOWCASE45), agent think time 2-8x tool time, hand-built aligners and grids, untrusted
+  signals.
+- The proxy cap blocked the vocabulary that would cut those costs.
+
+Revisit: at each version milestone (a KX-COLD-20 re-run).
+
+**ADR-094 — Never write into the user's source folders; shots are ranges by default**
+Decision:
+- Nothing derived is written beside the user's originals; WORKFLOW rule 7 and stage 2 change
+  accordingly.
+- Split shots go to `<edit>/shots/`, or stay as virtual ranges (`shots.jsonl`, V12-01).
+- The `shots/` folders earlier sessions wrote beside the D: sources (66 files) are left as
+  they are, read-only.
+
+Why:
+- The user's rule: "READ-ONLY originals, never modify D:".
+- Read-only media, network drives and archives must work too.
+
+Revisit: never for originals. A user may name a folder for split files.
+
+**ADR-095 — KX-COLD-20: the frozen cold-agent benchmark**
+Decision: `bench/cold_edit/`.
+- Inputs: 7 files pinned by sha256 (AoT S1E1 x2, Demon Slayer S4E8 x3, Mushoku Tensei AV1
+  720p60, "Let the World Burn").
+- Fixed: the song window 19.53-40.70 s, the brief and the scripted user notes.
+- Run setup: a fresh agent, a fresh KINETIX_HOME and server, telemetry every 0.5 s.
+- `analyze.py` reports stages, tool time and GPU/CPU use. `score.py` scores cuts against the
+  measured grid and word onsets against the corrected truth.
+- The truth contains lyrics, so it stays local in `../kinetix-work/kx-cold-20/` (copyright).
+- Runs happen at milestones only.
+
+Why:
+- Warm, self-reported numbers hid the real costs.
+- This window carries user-approved truth from SHOWCASE45's three review rounds. score.py's
+  self-test on SHOWCASE45: cuts 4.7 ms median, words 0.12 frames.
+
+Revisit: new footage or a new song means v2 with new truth. Never edit v1.
+
+**ADR-096 — Sync targets and the lyric method**
+Decision:
+- `review` measures sync (V11-01). Words: first visible frame within ±1 frame of the sung
+  onset. Cuts: within ±1 frame of the measured grid.
+- `captions(song=true, text=...)` aligns confirmed text with a CTC aligner on the vocal stem
+  (wav2vec2-large-960h-lv60-self, Apache-2.0). We own the Viterbi, because torchaudio's
+  `forced_align` is deprecated.
+- Each word then snaps to the nearest vocal-stem onset within ±80 ms. Per word: onset, vowel,
+  confidence.
+- Whether type reads best at the consonant or at the vowel onset (P-center) is measured in
+  V11-02, not assumed.
+- MMS_FA weights (CC-BY-NC) and madmom models (non-commercial) are not adopted.
+
+Why:
+- Published state of the art on sung vocals is ~40 ms median (Jamendo, 2025-26); nobody
+  publishes 1 frame.
+- The user hears 2-3 frames.
+- SHOWCASE45's fix was this method, done by hand.
+
+Revisit: when a lyrics-specific aligner with released, licence-clean weights beats it on the
+local truth.
+
+**ADR-097 — Blocks + anchors: an edit is data that picks seek-safe blocks**
+Decision:
+- `runtime/blocks/*.js` holds blocks of `{id, JSON-Schema params + defaults, cost_ms_1080p,
+  draw}`: pure in the frame (seeded RNG), with post passes fused per layer.
+- Time fields accept anchors (beat, bar, word, drop, section, shot, track + an offset),
+  resolved by one Python resolver.
+- Edit-local blocks are the escape hatch. A block reused twice is promoted.
+- Glow is a mip-chain / dual-filter bloom.
+- The HyperFrames sub-composition contract (Apache-2.0) is the reference shape, so its
+  registry can be bridged in v2.0.
+- Theatre.js studio (AGPL) and LYGIA (non-commercial) are not dependencies.
+
+Why:
+- MONSTERS -> hype30 -> ae_showcase re-typed the same mechanisms, and SHOWCASE45 patched a
+  copied 100K-char engine with ~105K chars of scripts.
+- A 60-150 line plan is ~20x fewer output tokens than a rewrite.
+- Anchors let a fixed signal re-time the edit.
+
+Revisit: after V11-05's spike (the cost of each block, and a frame-diff vs ae_showcase).

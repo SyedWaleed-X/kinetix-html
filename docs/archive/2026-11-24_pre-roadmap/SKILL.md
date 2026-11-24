@@ -1,0 +1,402 @@
+---
+name: kinetix
+description: Make video edits with KinetixHTML — analyze clips, then write a bespoke edit.html (HTML, CSS, JS, GLSL) against the Kinetix SDK, look at your frames, and export a GPU-rendered MP4. Use for any video edit, AMV, motion-graphics, title or VFX task in this repo.
+---
+
+# KinetixHTML skill
+
+An edit is **code you write for this one video**: an `edit.html` with ordinary HTML/CSS
+for type and layout, JS for timing, and GLSL for looks. There are no presets. The runtime
+makes it deterministic, fast to render, and cheap to re-render after changes.
+
+**Nothing here is a ceiling.** The toolkit, type library and `/lib` libraries are a fast,
+offline head start, not a menu. Write any GLSL shader, any HTML/CSS/SVG, any JS; load any
+font (`@font-face` with a file in the edit folder: preloaded before frame 0 like the
+library's; a missing file fails with its family and path) or any library (a file in the edit
+folder, or a CDN when online) — the runtime owns time for all of it. If something you need does not
+work frame-exact and fast, that is a runtime bug to fix, not a limit to work around.
+
+## 0. Work fast (your round trips are the bottleneck, not the GPU)
+Machine time for a 5-minute edit is ~3-5 min; what is slow is calling tools one at a time
+and rewriting files. Today:
+1. `draft` the folder first (~2 s warm; the first run also computes flow for its slow
+   motion, ~5-8 s a minute of edit, cached): you refine a working edit, never a blank page.
+2. Change the draft's data, not its engine: `timeline.json` holds the cuts (edit seconds,
+   clip, source seconds, speed stops, whip), drops, title and look values. Change it with
+   `patch` ops (`[{"op":"replace","path":"/cuts/4/speed/0/1","value":0.3}]`, ~10 ms,
+   `undo` walks back), not by rewriting files. Many cuts at once: a selector in the path,
+   `/cuts/[drops]/whip`, `/cuts/[2-5,9]/speed/0/1`, `[all]`, `[every:4]`, `[section:run]`,
+   `[clip:wolf.mp4]`, `[beats:4]` (cuts on every 4th beat): one op, one logged patch.
+   Effects per shot: `/cuts/i/fx` is an ordered stack, e.g. `[{"fx":"kx_chroma","on":true,
+   "amount":0.012}, {"fx":"kx_grain","on":true}]` (each a pass over the one before; missing
+   values take the engine's defaults; names and values are the `FX` table in edit.html).
+   Switch with `/cuts/[drops]/fx/0/on` = false: an effect that is off renders nothing, so
+   it costs no re-render. Sound effects: `/sfx` = [{"src": "sfx:riser?seconds=2&seed=0",
+   "at": <edit s>, "gain": 0.45}, ...]; kinds impact, sub, riser (place it to END on the
+   hit), whoosh (centre it on the move), glitch, reverse (a swell: place it to END on the
+   hit), braam (trailer brass: biggest hits, title slams), shing (a blade: sword moves,
+   type slams); synthesised offline, same name = same
+   sound, so patching a value needs no files. In your own code: `k.audio('sfx:...', {at})`.
+   A recorded sound works the same way: `fetch` it (below) and put its `path` in `src`.
+   Vertical: `draft(aspect="9:16")` reframes wider footage per shot: `/cuts/i/crop` =
+   `[[0, x]]` (still, x = the subject's centre, 0..1 of the source width) or
+   `[[0, x0], [n, x1, "inOutCubic"]]` (one pan). Without a face it takes the thickest dark
+   mass on a light plain background (snow, sky, a wall), else motion, which can pick a
+   moving hand over a still subject: look at the frames and patch the crop.
+   Wide drafts show much taller clips (9:16 footage) whole over a blur of themselves:
+   `/cuts/i/fit` = "blur" (remove it for a cover crop); don't whip into or out of them.
+   Patching a cut's clip, src, speed or `at` re-crops it on what it now plays (the reply's
+   `paths` show /cuts/i/crop); set the crop in the same patch to choose it yourself.
+   A look to match: `draft(style=<reference video>)` sets pacing (its median shot vs the
+   draft's), its palette, contrast and saturation (look.sat), and turns the draft's own
+   halation and vignette off; the draft's notes say what was taken and what was kept.
+   Unsure of the rhythm: `draft(takes=3)` writes A tight / B on the beat / C long takes
+   (x0.5 / x1 / x2 shot length) into <out>/A.. and one `compare` sheet (each take's cut
+   strip + frames at the same seconds); continue with the take that reads best.
+   How hard a drop lands: `/cuts/i/hit` on a drop cut (0.3..1; drafts set it from the
+   music's rise, lighter for a drop that follows another within 3 s): punch, shake and
+   scale-in scale with it, only hits >= 0.75 get the negative frame. Do not hit every drop
+   the same: a hierarchy (one big, a few strong, the rest light) reads as music.
+   Type behind a subject: `rotoscope` the shot's source frames with
+   `out="mattes/x.mp4"`, then `/cuts/i/matte` = `{"src": "mattes/x.mp4", "start": <start>}`.
+   Rack focus and fog: `depth` with `out="depth/x.mp4"`, read its values at the subject and
+   the background, then `/cuts/i/depth` = `{"src": "depth/x.mp4", "start": <start>, "focus":
+   [[0, <far>], [20, <far>], [60, <subject>, "inOutCubic"]], "blur": 14, "fog": 0.45}`
+   (range 0.1, near 0.6, far 0.1, haze light blue-grey by default; focus stops are shot frames).
+   it costs no re-render. Eases: a name or CSS `cubic-bezier(x1, y1, x2, y2)` anywhere a
+   stop takes one (speed curves, `K.key`).
+   Unsure between values? `variants` shows 2-4
+   of them side by side in one sheet; patch the winner.
+3. Loop on `review`: ONE call exports (changed segments only), lints, and returns a sheet
+   of the moments that matter (findings framed red, drops, cuts, type in/out) and a map of
+   the whole edit; `changed_s` proves your last fix re-rendered where you meant. Read both
+   images every time. ~2 s warm on a 5-minute edit; `start`/`end` (frames) to zoom in.
+   A person's notes from the Studio (`directives` in the review, their frame first on the
+   sheet with their box in amber) come before anything the lint found: do what they ask,
+   then `patch` file="directives.json" `/notes/<i>/done` true and `/notes/<i>/reply`.
+   Cuts are numbered by the data: review's "cut #40", each moment's `cut: 40` and the
+   draft's `cut_list` "#40" all mean `/cuts/40` (cuts the export shows that the timeline
+   does not have, e.g. inside a clip's own footage, are unnumbered).
+4. While writing, before an export: `render_frames` (many frames in one grid, ~70 ms each;
+   ONE frame comes back alone at full size). `inspect_frames` reads any video the same way.
+5. Batch your fixes per review: one review per idea, not per line.
+Your own edits can use the same loop: keep tweakable values in a JSON file and load it
+with `<script src="/__kinetix/json?src=timeline.json&as=TIMELINE"></script>` (the data
+exists before `K.edit`, so it can size the edit).
+
+## 1. The loop
+| Step | CLI (`--json` for machine output) | MCP tool |
+|---|---|---|
+| **See all footage at once** | `kinetix ingest <folder>` | `ingest` |
+| **First draft from the clips** | `kinetix draft <folder> [--title T] [--seconds S]` | `draft` |
+| Inspect / analyze one clip | `kinetix probe <clip>`, `kinetix analyze <clip> [--words]` | `probe`, `analyze` |
+| Look at frames (grid, any video; one frame = full size) | `kinetix inspect-frames <clip> "40-60:4,90"` | `inspect_frames` |
+| Start an edit | `kinetix new-edit <folder>` | `new_edit` |
+| Cut a subject out (alpha matte) | `kinetix rotoscope <clip> "x,y;x,y" --start a --end b --out m.mp4` | `rotoscope` |
+| Depth video (white = near) | `kinetix depth <clip> --start a --end b --out d.mp4` | `depth` |
+| Flow for slow motion (warp, not blend) | `kinetix flow <clip> --start a --end b --out f.mp4` | `flow` |
+| Match cuts (a move carried across a cut) | `kinetix match-cuts <folder> [--top 12]` | `match_cuts` |
+| Look at YOUR frames (no export; one frame = full size) | `kinetix render-frames <folder> "0-300:30"` | `render_frames` |
+| **Judge + look in one call** (score, fixes, sheet, map) | `kinetix review <folder> [--start a --end b]` | `review` |
+| Change edit data (JSON Patch) / undo | `kinetix patch <folder> '<ops>'`, `kinetix undo <folder>` | `patch`, `undo` |
+| Compare 2-4 values side by side | `kinetix variants <folder> /look/grain "[0,0.05]" "120,300"` | `variants` |
+| Render MP4 (+audio), dirty segments only | `kinetix export <folder>` | `export` |
+| What is said, as caption phrases (file) | `kinetix captions <clip> --out <edit>/captions.json` | `captions` |
+| Where the faces are (boxes, 0..1) | `kinetix faces <clip> "0-300:30"` | `faces` |
+| Stock footage / photos / sounds (free for commercial use, credited in CREDITS.txt; no key needed: Wikimedia Commons, Openverse, `--provider archive` for public-domain films; Pexels/Pixabay/Freesound with keys) | `kinetix fetch <folder> --query "ocean at dusk" --kind video`, then `--id <hit id>` | `fetch` |
+| Live player / auto re-export on save | `kinetix preview <folder>`, `kinetix watch <folder>` | — |
+| Studio: player + timeline a person edits (same timeline.json + patch log); N = a note for the agent; E = a shot's speed curve (drag stops and bezier handles) and effect stack; your last `review`'s findings show there as markers (F steps, R reviews); O = click the subject on a shot's first frame (mask in ~30 ms), Enter bakes its matte; C = a vertical shot's 9:16 window on its source frame (drag it; Shift+drag sets a pan's end); the sfx row shows /sfx (click one: its path; X removes it) | `kinetix studio <folder>`; no folder: the Home (edits, new draft, takes, export) | — |
+
+1. Put the clips (and the music) in the edit's `clips/` folder and `ingest` it. Read every
+   contact sheet image: that is how you see the footage. Per clip you get shot starts and
+   impacts (clip frames), tempo, the **beat grid** (`first_beat_s`, `beat_period_s`) and
+   **drops in seconds** (comparable across clips). Exact beat frames for a section:
+   `analyze <clip> --start a --end b` (lists stop at 400 items; `truncated` says so).
+   Fastest start: `draft` the folder. It writes a beat-cut edit: calm build, runs after
+   drops that hang in slow motion on each cut (warped along optical flow, `flow/`) and
+   accelerate out, a ramp into each drop, breath before them, impacts on drops with motion
+   blur on the punch, whips only where the footage really moves (its own flow direction),
+   a voice moment when a clip talks (its own line, 2.5-7 s of whole phrases, real time,
+   music ducked to 0.25, word-timed captions from `captions.json`; `voice` in timeline.json;
+   whisper on the GPU only, else a note says why not), a match cut where one clip's move
+   continues in another (`match` in timeline.json, at
+   most one per 20 s), mono-to-colour at the big drop into a split-tone from the footage's
+   own palette (`look.lift`/`look.gain`, scaled by `look.tint`: try `variants /look/tint
+   "[0, 0.5, 1]"`), a GSAP title. It lints 100.
+   Export it (~10 s from clips to MP4), look, then rewrite what is generic: the idea, the
+   title, the footage choices, the look. A draft is a floor.
+2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
+   Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
+3. Write `edit.html`. `render-frames` the frames that matter; for motion and timing,
+   `export` then `inspect-frames out.mp4 "<hit-6>-<hit+20>:2"` and **look**.
+4. Re-export after every change: only the 1-second segments whose draw commands changed
+   re-render. Through MCP (or `kinetix watch`) the browser stays warm: a one-change re-export
+   takes under a second; an unchanged edit re-exports in ~0.5 s without a browser.
+   Long footage is fine: 20 minutes ingests in ~75 s and a full 1080p30 export of it
+   renders at ~150 fps (~4.5 min). Look at any export with `inspect-frames` right away:
+   a video without a proxy is read by seeking, not proxied first.
+5. `review` before calling it done (0.3 s when unchanged). Its lint judges the MP4 the viewer gets, so it
+   holds however you wrote the edit: cuts off the beat grid (beats, half-beats and drops
+   count), drops where nothing happens (no cut and no visual hit: punch, flash, slam), 4+
+   equal shot lengths, 1.5 s+ of frozen picture, default UI fonts, one easing for every
+   tween, fade-only entrances, type under 3:1 contrast with the picture under it (measured:
+   each sampled frame rendered with and without its HTML layers), and flashing that fails
+   WCAG 2.3.1 (> 3 flashes a second in the frame or any quarter: a seizure risk, -30), and
+   type covering >= 15 % of a face for half a second (faces found under the type).
+   Each finding has a time and a fix. Fix the worst rule, re-run.
+   A score of 100 is the floor, not the goal: then look at frames and judge taste.
+
+## 2. SDK
+```html
+<style> #title { width: 900px; font: 900 180px/0.85 "Archivo"; color: #f3efe8; } </style>
+<div id="title">THE WOLF</div>
+<script src="/kinetix.js"></script>
+<script>
+  const K = Kinetix;
+  const k = K.edit({ size: [1920, 1080], fps: 60, frames: 600 });   // fps may be [24000, 1001]
+  const clip = k.video('clips/a.mp4');      // paths are relative to the edit's folder
+  k.audio('clips/a.mp4', { at: 0, gain: 1 });                        // mixed into the export
+  const title = k.html('#title');           // a live DOM element as a texture
+  const look = k.shader(`uniform float amt; vec4 pixel(vec2 uv) { return tex(uv) * amt; }`);
+  const grade = k.shader(`uniform float flash;
+    vec4 pixel(vec2 uv) { vec3 c = kx_grade(tex(uv).rgb, vec3(0.02), vec3(1.0), vec3(1.0), 0.9);
+                          return vec4(kx_invert(kx_grain(c, 0.04), flash), 1.0); }`);
+  k.scene('open', 0, 600, (s) => {          // [start, end) in edit frames
+    s.draw(clip, { scale: K.key(s.frame, [[0, 1], [599, 1.08, 'inOutCubic']]) });
+    s.draw(title, { x: 1300, y: 600, shader: look, uniforms: { amt: 1 }, blend: 'screen' });
+    s.post(grade, { flash: s.frame === 48 ? 1 : 0 });   // full-frame pass over everything so far
+  });
+</script>
+```
+- `k.video(src)`, `k.html(selectorOrElement)`, `k.canvas(anyCanvas)` (three.js, 2D, Pixi),
+  `k.shader(glsl)`, `k.audio(src, {at, gain, from, length})` (at: edit frame; from: seconds
+  into the file; length: edit frames; gain: a number or `[[editFrame, gain], ...]` joined
+  linearly: duck music under a voice, fade out; the export mixes the same curve; where
+  `from` cuts into a file or `length` cuts it off, and at the edit's last frame, the export
+  fades 10 ms so a cut never clicks: no fades needed for that, the attack of a file played
+  from its start is kept),
+  `k.scene(name, start, end, fn)`.
+- In a scene: `s.frame` (scene-local), `s.globalFrame`, `s.t` (seconds), `s.progress` 0..1,
+  `s.duration`, `s.width`, `s.height`, `s.planning`.
+  - `s.draw(resource, opts)` — opts: `x, y` (centre, px), `w, h`, `scale` (number or [x,y]),
+    `rotation` (deg), `opacity`, `fit` (`cover`|`contain`|`stretch`), `blend` (`normal`|`add`|
+    `screen`|`multiply`), `shader`, `uniforms`; video: `frame` (exact source frame) or `start`
+    (source offset), `flow` (`[flowVideo, start]`: slow motion warps, see Time); canvas: `key`
+    (see below). `motionBlur` (`true` = 180 degree shutter, or 0..1 of a frame): blur from the
+    layer's OWN move since the last frame (x, y, scale, rotation), any shader included; free
+    when the layer is still. Use it on every fast camera move, whip, punch-in and flying
+    title: sharp fast motion strobes. Not for motion INSIDE footage (that blur is in the
+    footage already).
+  - `s.fill(shader, uniforms, opts)` — procedural full-frame layer (no source).
+  - `s.post(shader, uniforms)` — full-frame pass; `tex(uv)` reads everything drawn so far.
+  - `s.clear(r, g, b)`. Draw order = z-order. Several scenes may overlap (layers/transitions).
+  - Extra textures on `draw`/`fill`: `textures: { name: resource }` (follows the scene's
+    frame) or `{ name: [video, sourceFrame] }`; declare `uniform sampler2D name;` and read it
+    with `texOf(name, uv)` (same fit as `tex`).
+- GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour. Available: `tex(uv)`
+  (the source, already fitted), `uv` (0..1 in the layer, origin top-left), `screen` (0..1 in
+  the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
+  Use `texc(p)` (clamped) when sampling around the pixel, or the frame edge goes dark.
+- Helpers: `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES at that
+  stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic)
+  or `'cubic-bezier(0.16, 1, 0.3, 1)'` (CSS; x1, x2 in 0..1; anything else is linear),
+  `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1),
+  `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
+  speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,
+  `K.beat(f, beats)` -> `{ index, phase 0..1, since, until, length }` (binary search).
+- Declare every `k.video` / `k.audio` / `k.data` at the top of the script, never inside a
+  scene (they load before frame 0; a late one fails with that fix). Phone clips held upright
+  come out portrait (their display rotation is applied); `fit: 'contain'` letterboxes them.
+- `k.data('file.json')` loads JSON from the edit folder before frame 0; read `.value` in
+  scenes. Anything too big to paste (captions of a long talk, a cut list) lives in a file.
+- **Captions:** `captions` writes phrases (pause- and sentence-aware, balanced lines that
+  break at punctuation, never ending on "and"/"the") to a file. Per frame:
+  `K.captionInto(el, K.caption(seconds, lines.value))` writes `<span class="w"
+  data-state="past|active|future" data-w="word" style="--p">` and `--in`/`--out` on `el`.
+  The design is your CSS: `[data-state=future] { opacity: 0 }` (words arrive with the
+  voice), motion from `calc(pow(1 - var(--p), 3) * 0.3em)`, exits from `var(--out)`.
+  Choose emphasis by meaning and style it by word: `.w[data-w="never"]`. Keep weight and
+  width equal across states, or the line shoves sideways as the voice moves on. Drive
+  motion with these variables, never CSS animations on the spans (they start when the
+  span is created, which differs between render orders).
+- **Time is a material.** `s.draw(clip, { time: seconds })` shows the source at any time,
+  and `frame` may be fractional: between two frames `tex()` blends them, so slow motion
+  and ramps never judder (exact for every shader, opacity and blend; free on whole frames).
+  Use it for retimed shots only: a 30 fps clip at 1x in a 60 fps edit lands between frames
+  every other frame, which blends into ghosting (and a source cut into a 1-frame dissolve);
+  at real time draw with `start`/`frame` (whole frames, repeated).
+  **Slow motion below ~0.5x: run `flow` on the source range once** (~20 frames/s, cached)
+  and pass it to the draw: `s.draw(clip, { frame: x, flow: [fl, START] })` with
+  `const fl = k.video('clip.flow.mp4')` and START = the result's `start`. In-betweens are
+  then WARPED along the motion instead of cross-faded: measured on real 50 fps footage,
+  +2.8 to +5.7 dB over blending and no double edges; where the flow is unsure (splashing
+  water, occlusion) it fades to the blend by itself. Whole frames and frames outside the
+  flow's range draw exactly as before; any shader that reads `tex()` gets the warp free.
+  `const t = k.ramp([[frame, speed, ease?], ...])` is a speed curve (1 = real time, 0.25 =
+  4x slow, 3 = fast; ease = how the speed arrives) integrated once: `t(f)` = source seconds
+  by edit frame f, O(1). `s.draw(clip, { time: from + t(s.frame) })`.
+- **Transitions in one draw** (`kx_whip`, `kx_zoomthrough`, `kx_lumawipe`): draw the
+  incoming clip with the shader, pass the outgoing one as `textures: { from: [clipA,
+  frameA] }` (the toolkit declares `from` and fits it by its own aspect). `p` 0..1 across
+  the transition, the cut at p = 0.5: put it on the beat. `kx_whip(uv, p, degrees, travel)`
+  (`degrees` = where the content travels: pass the outgoing window's `flow_dir_deg`
+  as is; a camera panning right moves content left, 180), `kx_zoomthrough(uv, p, center, depth)`,
+  `kx_lumawipe(uv, p, soft, invert)`, `kx_from(uv)` to read the outgoing shot yourself.
+  Any extra texture `name` gets its own cover fit as `uniform vec2 nameFit;` if declared.
+- **GLSL toolkit** — call any `kx_*` function in a shader; it is included automatically
+  (`runtime/glsl/*.glsl`, all measured at ~200 fps 1080p, i.e. free next to decode):
+  `kx_dirblur(uv, dirUv)`, `kx_dirblur_deg(uv, deg, px)` (motion blur; use analyze's
+  `flow_dir_deg`, or a layer's own velocity), `kx_zoomblur(uv, center, 0..1)`,
+  `kx_chroma(uv, center, amt)`, `kx_halation(uv, threshold, radiusPx, tint)` (returns light
+  to add), `kx_grade(c, lift, gamma, gain, sat)`, `kx_contrast(c, amt)`,
+  `kx_vignette(c, uv, amt, softness)`, `kx_grain(c, amt)`, `kx_invert(c, amt)`,
+  `kx_ink(c, threshold, softness, amt)` (manga impact), `kx_halftone(c, cellPx, amt)`,
+  `kx_speedlines(uv, center, density, amt)` (returns coverage), `kx_hash`, `kx_ign`, `kx_luma`.
+  Depth (sampler from `kinetix depth`): `kx_depth(depth, uv)` (1 = near),
+  `kx_focus(uv, depth, focus, band, maxPx)` (depth of field, no halos),
+  `kx_depthfog(c, d, near, far, fogColor, amt)`, `kx_coc(d, focus, band, maxPx)`,
+  `kx_focusfog(uv, depth, focus, band, maxPx, near, far, fogColor, amt)` (both at once:
+  fog each tap before the blur; fogging the blurred picture rings an out-of-focus subject).
+- DOM layers: any HTML/CSS/SVG (a full 1920x1080 composition is one layer); animate it with
+  CSS, WAAPI, GSAP or in the callback. Only layers whose markup or animation progress
+  changed re-upload.
+- three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
+  `renderer.render(scene, camera)` unless `s.planning`, then
+  `s.draw(k.canvas(renderer.domElement), { key: [anything that determines the image] })`.
+  Without `key` that layer is re-rendered on every export after any file change.
+
+**Write web motion the way you already do: the runtime owns time.** CSS `@keyframes` and
+transitions, `element.animate()`, GSAP timelines, `requestAnimationFrame` loops, Lottie,
+anime.js, `performance.now()`, `Date.now()` and `Math.random()` all run on a virtual clock
+that reads the frame being rendered, so they are frame-exact in preview and export.
+- Pinned libraries load offline, no CDN: `<script src="/lib/gsap.min.js">`,
+  `/lib/lottie.min.js`, `/lib/anime.min.js`, `import * as THREE from '/lib/three.module.min.js'`.
+  Put them AFTER `<script src="/kinetix.js">` (it installs the clock first).
+- Prefer seekable motion (scene callbacks, CSS, WAAPI, GSAP, shaders): any frame renders
+  alone and only changed 1 s segments re-render. Code that accumulates state in rAF (a
+  particle sim) is exact too, but its frames are tied to the project files: any file change
+  re-renders the whole edit. For particles, a shader of `time` is cached and faster.
+- `Kinetix.time.{frame, seconds, planning}` for code outside callbacks; skip heavy work
+  while `planning` (frames are only being hashed).
+- An HTML layer that contains a `<canvas>` or `<video>` re-snapshots every frame.
+
+**Type library — use it, by family name, no `<link>` needed.** `new_edit` lists it with the
+axes you can animate. All load before frame 0, so late or JS-set text is never a fallback.
+| Job | Family (axes) |
+|---|---|
+| Workhorse / kinetic width | `"Archivo"` (weight 100-900, width 62-125%, italic), `"Mona Sans"` (200-900, 75-125%) |
+| Character display | `"Bricolage Grotesque"` (200-800, 75-100%), `"Unbounded"`, `"Syne"`, `"Space Grotesk"` |
+| Condensed impact | `"Big Shoulders"` (100-900), `"Anton"`, `"Bebas Neue"` (caps) |
+| Serif | `"Instrument Serif"` (+italic, editorial), `"Fraunces"` (100-900, SOFT/WONK, +italic), `"Playfair Display"` |
+| Mono (credits, data) | `"JetBrains Mono"` (100-800, +italic) |
+- Pairings that work: tall condensed caps + a lowercase serif italic (`the WOLF`: Big
+  Shoulders 900 + Instrument Serif italic); wide black grotesk + tracked mono credit
+  (Archivo 900 at `font-stretch: 118%` + JetBrains Mono 500 at 0.4em); serif display +
+  grotesk labels. Two families, three weights, maximum.
+- Animate the axes — the motion a title designer keys: `gsap.from(el, { fontStretch: '62%' })`,
+  `fontWeight`, or `fontVariationSettings: '"SOFT" 100, "WONK" 1'` (Fraunces). Width/weight
+  moves read as the type breathing, not as a fade.
+
+**Speed: read the export, it tells you.** Every export returns `ms_per_frame` (record, video,
+dom, draw, capture, wait) and `notes` with measured advice. At 1080p on this machine the
+encode floor is ~3.5 ms/frame (~270-310 fps); everything above it is your edit's cost.
+- A `<canvas>`/`<video>` inside a `k.html()` layer re-snapshots the whole layer every frame
+  (10.5 ms/frame measured). Draw it as its own `k.canvas(el)` / `k.video(src)` layer
+  instead: 88 -> ~170 fps. Keep `k.html()` for markup.
+- `wait` high = GPU-bound: per-pixel cost of your shaders (`kx_focus` is 32 taps x 2 textures,
+  `kx_halation`, many full-frame passes). Spend it where it shows; drop passes nobody sees.
+- `dom` = HTML snapshots on frames where markup/animation changed (GSAP letters ~1-2.5 ms).
+- `video` stays < 1 ms when frames are read in order; random jumps cost a decoder reset.
+- A note "rendering on the CPU" means no usable GPU: every shader pass costs CPU time per
+  pixel (simple 1080p edits 17-42 fps, blur/halation-heavy ~1.4 fps): preview at 720p,
+  drop passes nobody sees. 4K exports work (encoder-bound: ~35 fps at 4K60 on NVENC).
+
+## 3. Taste rules — hard bans (each has a fix)
+Motion
+- BAN opacity 0→1 as the only entrance. Enter with position/scale/blur/mask *plus* opacity.
+- BAN one easing for everything, and symmetric ease-in-out on entrances. Entrances decelerate
+  hard (`outExpo`/`outQuint`, 6–12 frames at 60 fps); exits accelerate (`inCubic`, shorter
+  than the entrance). Springs only where an object has weight; never the same spring twice.
+- BAN motion without anticipation on hero moves: 2–4 frames of counter-movement first.
+- BAN uniform stagger. Stagger offsets shrink or grow (e.g. 5,4,3,2 frames), never 100 ms each.
+- BAN constant-speed Ken Burns on stills and constant-speed zoom on every shot.
+
+Cutting
+- BAN cuts off the beat grid by more than ±1 frame, unless it is a deliberate 2–3 frame
+  pre-lap (cutting *before* the beat so the hit lands on new footage).
+- BAN equal shot lengths in a row (>3). Vary: long, long, short-short-short, hold.
+- BAN wall-to-wall intensity. A drop only hits after a breath: go calmer (longer shots,
+  less motion, lower contrast) for 1–2 bars before it.
+- BAN transitions as decoration. A whip/zoom/flash transition needs motivating motion in
+  the outgoing shot (match its `flow_dir_deg`) and must land on a beat.
+
+Colour, type, layout
+- BAN the default palette: purple→cyan/indigo→pink gradients, neon-on-black glow, rainbow.
+  Sample the palette from the footage; one accent maximum.
+- BAN boxes over footage: glass cards, rounded rectangles, drop-shadowed lower thirds,
+  pill badges, progress bars, emoji. Type sits on the image or *in* it (behind the subject).
+- BAN centre-everything. Use thirds, edges, deliberate negative space; leave 30%+ of the
+  frame quiet in calm shots.
+- BAN more than 2 typefaces or 3 weights; BAN system fonts (Arial, Segoe, Inter, Roboto)
+  for display type: the type library is always there; BAN word-by-word yellow karaoke captions.
+- BAN effects stacked to hide a weak cut (shake + glow + RGB split + flash together).
+  One strong idea per moment.
+
+## 4. Craft toolkit — reach for these instead
+- **Whip-in, silky settle:** 70% of travel in the first 30% of frames, long soft tail. Give
+  the move real motion blur: `speed = |x(f) - x(f-1)|` -> `kx_dirblur(uv, vec2(speed/w, 0))`.
+- **Impact frame:** on the drop: 1–2 frames of `kx_ink`/`kx_invert`, then
+  `K.shake(f, 10 * K.pulse(f, hits, 14, 2))` and a `kx_zoomblur` punch on `K.pulse(f, hits,
+  22)`, then stillness. The stillness is the effect. Type lands *after* the ink frames.
+- **Directional blur from optical flow:** blur along the shot's real motion vector
+  (`flow_dir_deg`, `flow_mag` from `analyze`); never a generic radial blur.
+- **Depth-sandwiched typography (type behind the subject):** `rotoscope` the clip over the
+  title's span (clicks as 0..1 fractions on frame `start`, read off an inspect image; click
+  everything that should pass in front, e.g. the subject AND what it holds). Then: draw the
+  footage, draw the title, draw the footage again with `textures: { matte: [matte,
+  clip.frameAt(f) - start] }` and a shader returning `vec4(rgb * a, a)` where
+  `a = texOf(matte, uv).r`. End the title before the subject fills the frame, or it
+  vanishes. Known limit: objects entering later (a hand) can merge into the matte;
+  exclude clicks only act on the first frame. ~8 fps at 720p, cached; roto only the span.
+- **Long lens from a depth pass:** `kinetix depth` the clip once (~22 fps, cached), pass it
+  as `textures: { depth: [d, clip.frameAt(f) - start] }`, then `kx_focus` for a rack focus
+  (open on one depth, snap `focus` to the subject on a hit with `outExpo`) and
+  `kx_depthfog` so the background sinks into the atmosphere. Read real depth values off
+  the depth video first (inspect it); a ground plane is deep, so widen `band` to hold it.
+  Depth is per shot, normalised over +-15 frames: compare values within a shot only.
+  No per-pixel 2.5D warps: soft depth edges ghost silhouettes (measured). For parallax,
+  move matte-cut layers instead.
+- **Halation + grain:** warm bloom on highlights only, grain last, both subtle. Use
+  `kx_grain`: grain one pixel across is erased by the export's encoder (6 % survives at
+  12 Mbps); it draws smooth noise ~2.7 px across at 1080p (72 % survives), re-seeded by a
+  *hashed* frame offset — adding `frame * c` directly makes visible diagonal bands.
+- **Match cuts:** `match_cuts` lists where one clip's move continues in another (same
+  direction and speed, scored 0.5..1). Cut out at `out_s`, in at `in_s`, same speed on both
+  sides, no transition: the eye follows the motion through the cut. Best on camera moves;
+  subject moves (a dancer's sway) match too but read weaker. Use one or two per minute.
+- **Velocity (speed ramps on the beat):** on each hit snap to ~0.25x in 2 frames, hang,
+  then accelerate (`inCubic`) to ~2.5x into the next hit; average ~1x so footage lasts.
+  Let the LAST hit hang in slow motion: running fast past it uses up the clip and ends on
+  a held frame. Build the stops from the beat list (`examples/velocity`, `velocity()`).
+- **Captions as design (`examples/captions`):** the picture listens to the words: speed
+  the footage on "faster", punch in on "tighter". Contrast for type comes from grading
+  the plate under it (a soft falloff in the shader), never a box.
+- **Contrast is the tool:** fast/slow, loud/quiet, dense/empty, colour/mono. Plan the
+  contrast first, the effects second.
+- **Type behind a subject on a bright plate:** dark ink on fog/snow/sky reads; white with
+  `screen` washes out. Rotoscope from the title's FIRST frame, or the type crosses over the
+  subject before the matte starts. Keep the title inside the frame at its widest spacing.
+- Worked examples:
+  - `examples/opener/edit.html`: GSAP letter stagger, CSS SVG line draw and typewriter, ink
+    title behind a wolf rotoscoped from frame 0, rack focus, shader snow.
+  - `examples/wolf/edit.html`: one clip, hits on analysed drops, velocity motion blur, rack
+    focus + depth fog, title behind the rotoscoped wolf.
+  - `examples/montage/edit.html`: three clips + music, beat-cut list as data, monochrome
+    until the big drop, whip cuts, lower-third title, comedic punch-in.
+
+## 5. Self-check before showing an edit
+- `render-frames` every hit and every title landing; look at each image.
+- Type never sits over a face; check the frames where it is on screen.
+- Mute it: does the rhythm still read? Solo the audio: do cuts land on what you hear?
+- Pause on 5 random frames: is each one a composed image?
+- Remove one effect: if nothing is lost, it stays removed.

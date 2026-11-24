@@ -1,0 +1,44 @@
+[
+ {
+  "file": "song.mp3",
+  "bytes": 1262517,
+  "sha256": "49674f240bd447630ce0ae0ab02b4ff4d9d5b0eea831e2893a85a8bf74c7e14c",
+  "under_root": "(local)"
+ },
+ {
+  "file": "clip-A (15).mp4",
+  "bytes": 7204388,
+  "sha256": "f39ed714f9faaa6b05ca1849182e98db4b61e060273264a96c0a69fa1ea57a9e",
+  "under_root": "(local)"
+ },
+ {
+  "file": "clip-A (5).mp4",
+  "bytes": 13064481,
+  "sha256": "75278ae9e297fa21feab2d19cb3b6331bbcf133f42073c434d881fb046cfefd2",
+  "under_root": "(local)"
+ },
+ {
+  "file": "clip-B (100).mp4",
+  "bytes": 12538901,
+  "sha256": "a81c4d301bab7e4390145008edf4a9ec90627ac46b51b2bf0db4aed41305e82d",
+  "under_root": "(local)"
+ },
+ {
+  "file": "clip-B (120).mp4",
+  "bytes": 12478112,
+  "sha256": "971a553780e7669eca8896237904df746e6f8a8e8107e0691e7ee917ed7f6ea8",
+  "under_root": "(local)"
+ },
+ {
+  "file": "clip-B (32).mp4",
+  "bytes": 5714619,
+  "sha256": "eae13ebc8f662a6d31a8b12dd088c55d1138e73334915877973172f0addb4b6b",
+  "under_root": "(local)"
+ },
+ {
+  "file": "clip-C.mp4",
+  "bytes": 6551383,
+  "sha256": "cb66ed0468e93c150b48c906f7d61a765ef2a7e126f0ef7dcf22dab87f943888",
+  "under_root": "(local)"
+ }
+]

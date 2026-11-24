@@ -3,6 +3,38 @@
 
 These are floors, not ceilings. If you know a better move, make it. Every rule has a reason, so break it when the reason points the other way, and do it on purpose. The user's instructions and assets always win.
 
+## THE CARD (read this first; open a section when your plan touches it)
+1. **Story first** (§1, §15).
+   - Finish "the viewer should feel ___".
+   - Write the one-sentence story (who the song's "I" is and what happens to them) and a
+     lyric-to-shot table, before you pick footage.
+   - A shot that contradicts its line is cut.
+   - One source shot, one place.
+2. **Sync is measured, never assumed** (§4, §15).
+   - Build the grid from the audio's own attacks: strong accents anchor it, weak beats are
+     interpolated, and nothing snaps to the nearest transient.
+   - Cuts land within 1 frame of that grid.
+   - Big moments go on big hits. Let beats pass. Use the ladder into a drop.
+3. **Get the words right, then on time** (§15).
+   - Confirm the lyrics: strong ASR on the vocal stem vs the published lyrics. The user's ear
+     wins. Then force-align the corrected text.
+   - A word's first visible frame is its sung onset, ±1 frame, and its entrance starts there.
+   - More than ~3 words a second builds a stack.
+   - Never paint an unconfirmed word.
+4. **A small vocabulary, with signature moments** (§2, §9, §15).
+   - Use 3-5 treatments that come from the material, reused with logic, and one hero effect
+     per shot.
+   - The full hit stack only on the 2-4 real drops.
+   - No per-shot gimmicks: emboss, CRT, thermal, dither, VHS and the like.
+   - Bold is welcome when the lyric or story motivates it. When a line names an action, do it
+     to the picture.
+5. **Check anything tracked on every frame** (§15). Measure positions on full-size frames, then
+   check a sheet of every 2nd-3rd frame across the whole shot.
+6. **Ship test** (§14).
+   - Run the slop audit and rebuild the 3 weakest seconds.
+   - Watch it as a stranger, with sound and then muted.
+   - For every lyric moment, render the onset frame and the 2 after, and read the word.
+
 ---
 
 ## 1. HOW TO DECIDE

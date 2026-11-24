@@ -96,6 +96,8 @@ ignore = [
 "bench/**" = ["S311"]  # seeded random picks benchmark frames; nothing cryptographic
 # The rival compositions are JS/TSX/HTML templates: wrapping them would change the output.
 "bench/rivals/make.py" = ["E501"]
+# KX-COLD-20 reports print markdown table rows as single f-strings: splitting them hides the row.
+"bench/cold_edit/*.py" = ["E501"]
 
 [tool.ty.environment]
 python-version = "3.12"

@@ -54,11 +54,11 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `reframe` | where the subject is across a clip (faces at 4 Hz from one 640x360 decode, ONE subject followed; where no face, the thickest mass on a light plain background, else the motion centroid, both from the motion thumb; cached by content) and each shot's crop: still at the median, or one eased pan (ADR-068) |
 | `style` | a reference's look as draft defaults (ADR-070): stats (luma spread, chroma, palette) of small frames; the kx_contrast amount solved against the footage (None where its tones barely respond); saturation and pace as clamped ratios |
 | `serve`, `browser` | loopback server (routes, mounts, GET handlers, POST handlers, PUT sink, Range); Chrome launch/probe |
-| `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over `/__kinetix/studio/{model,key,thumb,select,edit,undo}`; split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057); notes go to `directives.json`, which `review` reads (ADR-059); E = the cut inspector: speed stops and cubic-bezier handles dragged on the edit's own K.key, effect stack toggles (`speed` / `fx` edits, ADR-060); the last `review` (`.kinetix/review.json`) as finding markers, R reviews (ADR-062); O = click roto on a shot's first source frame (resident SAM2, `roto.click_mask`), Enter bakes /cuts/i/matte (ADR-063); fields a bespoke engine shapes differently go under `own` and every load/runtime error is drawn on the picture (ADR-087); pins: click = point, drag = box, Shift-click timeline = range, the point tracked through its shot (`pin_track`), the look captured from the player canvas, copy-agent-prompt (ADR-088); pages: a bottom page bar (EDIT/PINS/ROTO/WORDS/BEATS/GUIDES) switches the left panel (`runtime/studio_panels.js`, only through `window.studio`), pin modes, lane names, 0.05 s ruler; `python -m kinetix.pins <folder>` streams new pins to an agent's monitor (ADR-090) |
+| `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over 15 `/__kinetix/studio/*` routes (the route table at the end of `studio.py`); split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057); notes go to `directives.json`, which `review` reads (ADR-059); E = the cut inspector: speed stops and cubic-bezier handles dragged on the edit's own K.key, effect stack toggles (`speed` / `fx` edits, ADR-060); the last `review` (`.kinetix/review.json`) as finding markers, R reviews (ADR-062); O = click roto on a shot's first source frame (resident SAM2, `roto.click_mask`), Enter bakes /cuts/i/matte (ADR-063); fields a bespoke engine shapes differently go under `own` and every load/runtime error is drawn on the picture (ADR-087); pins: click = point, drag = box, Shift-click timeline = range, the point tracked through its shot (`pin_track`), the look captured from the player canvas, copy-agent-prompt (ADR-088); pages: a bottom page bar (EDIT/PINS/ROTO/WORDS/BEATS/GUIDES) switches the left panel (`runtime/studio_panels.js`, only through `window.studio`), pin modes, lane names, 0.05 s ruler; `python -m kinetix.pins <folder>` streams new pins to an agent's monitor (ADR-090) |
 | `home` | Studio Home (ADR-080): `runtime/home.html` over `/__kinetix/home/{state,browse,poster,compare,open,draft,export,starter}`; lists edits (recent in `.kinetix-cache/home.json`, examples, drafts, code edits), browses folders server-side, calls `api.draft` (takes too) / `export` / `fetch`, and starts one Studio (or player) server per opened edit; every loopback POST refuses a foreign Origin |
 | `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |
 | `runtime/kinetix.js` | SDK + clock + renderer + live player + export hooks (runs in the page) |
-| `runtime/glsl/*.glsl` | effect toolkit, 20 `kx_*` functions, auto-included by name with `// needs:` deps |
+| `runtime/glsl/*.glsl` | effect toolkit, 26 `kx_*` functions, auto-included by name with `// needs:` deps |
 | `runtime/template.html` | what `new_edit` scaffolds |
 
 ## The runtime (`runtime/kinetix.js`)
@@ -156,6 +156,9 @@ segments/<key>.h264               export segments
 exports/<key>.json  audio/<key>.m4a   last plan per project; cached audio mix
 reframe/<key>.json                a clip's subject x per frame (for one window width)
 fetch/<key>.json  fetch/<key>.bin .json   stock searches (24 h) and hits by id; downloaded files + their credit
+stems/ captions/                  BS-RoFormer vocal stems; word-timed speech and lyrics
+thumbs/ poster/ palette/ sfx/     Studio/Home images; style stats; synthesised sound effects
+lint-plates/ type-samples/ variants/ studio-words/   lint inputs; variant sheets; WORDS page
 ```
 `models/` holds weights, `models/libs/` the web libraries, `models/fonts/` the typefaces
 and `models/cuda12/` native runtime DLLs (all pinned by sha256 in `vendor.toml`); `vendor/` holds pinned research repos. None of
@@ -166,7 +169,7 @@ them is committed.
 |---|---|---|
 | Capture: canvas -> HW WebCodecs vs CDP screenshot | 271 vs 17 (JPEG) fps | `bench_export.py` (ADR-002) |
 | Render 1080p, one tab, lookahead + one encoder | 177-181 fps | `bench_parallel.py` (ADR-026) |
-| One-change re-export, warm | 0.83 s | `bench_reedit.py` (ADR-023) |
+| One-change re-export, warm | 0.83 s (11-15); 0.92-1.36 s (11-22, OVER) | `bench_reedit.py` (ADR-023) |
 | 20-min 1080p30 export / ingest | 234 s / 68.6 s | via MCP (ADR-026, ADR-044) |
 | Proxy per 20 min of 1080p (720p + 1080p) / random seek, 20-min clip | 1.86 GB / 13.9 ms | `bench_proxy_size.py`, `bench_seek.py` (ADR-044) |
 | Rotoscope 720p / depth 720p | 10 / 22 fps | `roto_spike.py`, `depth_spike.py` |
@@ -189,40 +192,52 @@ them is committed.
 
 `kinetix doctor` reports which column a machine actually lands in.
 
-## Where it is going (Phases A-D in PLAN.md)
-The engine stays as it is: one render path, content-addressed cache, pure capability
-functions. What is added sits around it, and every piece is a capability first (CLI + MCP),
-a Studio panel second.
+## Today's edit data path (verified against the code 2026-11-24)
+- **Two doors, one data file.** The Studio and an agent edit the same `timeline.json` with the
+  same RFC 6902 patch ops.
+- **Undo** is `.kinetix/history/log.jsonl` (content-addressed snapshots).
+- **Sync between the doors.** The Studio polls every 300 ms (SSE was rejected) and keeps the
+  playhead, so an agent's patch shows within 0.3 s.
+- **Only `runtime/draft.html` reads `timeline.json`**, through `/__kinetix/json`. A bespoke
+  `edit.html` reads its own fields: the Studio keeps those under `own` and the runtime
+  interprets none of them. That gap is why showcase edits are ~100K chars of code (PLAN.md).
+- **Why timeline.json:** bidirectional GUI <-> agent sync on free-form code is unsolvable in
+  general, because parse/print round trips lose intent. Keeping the edit's *data* in one JSON
+  file that code reads makes both doors edit the same thing with the same ops.
+- **review** never exports just to look: it renders the chosen frames as small PNGs from one
+  warm page, the same path the player and the exporter use.
 
+## Target architecture (v1.1 -> v2.0: cards in PLAN.md, decisions ADR-093..097)
 ```
-            ┌──────────── agent (MCP) ────────────┐   ┌──── person (Studio, 127.0.0.1) ────┐
-            │ review · patch · variants · lint     │   │ timeline · markers · directives    │
-            └──────────────┬───────────────────────┘   └──────────────┬─────────────────────┘
-                           │      the same patch ops (JSON pointer)  │
-                           ▼                                         ▼
-          project/  timeline.json  (cuts, speeds, transitions, effect stacks, titles, captions,
-                    │               markers)            directives.json (intent + frame refs)
-                    │  patches.jsonl: the undo log (content-addressed snapshots)
-                    ▼
-          edit.html  reads timeline.json via k.data; free-form code stays first class
-                    ▼
-          runtime ─► render_frames (review PNGs, one page) / export (dirty segments)
-                    ▼
-          review: lint + sheet.png (auto-picked moments, finding overlays) + map.png
-                  (beats, cuts, drops, speed, motion, type spans) + changed segments
+ footage ─► INGEST (cached) ─► SIGNALS, each with confidence + method          V11-02/03, V12-01/02/06
+            proxies, thumbs     words: confirmed text, CTC + onset snap (onset, vowel, conf)
+                                beats / bars / drops / sections: attack-anchored grid
+                                shots: anime-grade cuts as ranges + embeddings for search
+                                tracks: per-frame points/boxes · mattes · depth · flow/RIFE
+                                       │  (one GPU worker: resident small nets, pinned swaps)
+                                       ▼
+ timeline.json ── every time is an ANCHOR {beat|bar|word|drop|section|shot|track} + offset   V11-04
+   cuts · transitions · camera · fx stacks · layers (type / 3D / overlays) · sections · sfx
+                                       │  anchors.py -> .kinetix/resolved.json (one resolver for
+                                       │  draft, patch, review, Studio); a fixed signal re-times
+                                       ▼  everything bound to it
+ engine.html (data -> draws) using BLOCKS: runtime/blocks/*.js                     V11-05/06/07
+   {id, JSON-Schema params, cost_ms, draw}: pure in the frame, fused post passes, seek-safe
+   camera · grade · glow (mip chain) · echo · transitions · type (slam/stack/ring3d/fire) · overlays
+   edit-local blocks/ = the scoped escape hatch; a block reused twice is promoted
+                                       ▼
+ kinetix.js runtime: unchanged contract (owns time; record -> prepare -> execute; dirty segments)
+                                       ▼
+ review: lint + SYNC (type-on-word frames, cut-on-grid ms, tracking drift px) + sheet + map   V11-01
 ```
-- **Why timeline.json**: bidirectional GUI <-> agent sync on free-form code is unsolvable
-  in general (parse/print round trips lose intent). Keeping edit *data* in one JSON file
-  that code reads makes both sides edit the same thing with the same ops; the server
-  pushes reloads (SSE) and the player keeps its playhead. Undo is the patch log.
-- **review** never exports to look: it renders only the chosen frames as small PNGs from
-  one warm page (the same path the player and the exporter use: parity is tested), and
-  runs lint on the cached export when one exists.
-- **Interactive roto** (Phase C): SAM2 image encoder runs once per frame clicked (cached
-  embedding); each click runs only the prompt decoder (fast); MatAnyone2 bakes the range
-  into the existing matte cache. One CUDA model resident at a time.
-- **sfx** is pure numpy synthesis (seeded, deterministic), cached like any derived asset.
-- **fetch** adapters (Pexels, Pixabay, Freesound, Openverse; see `resources.md`) download
-  into the edit's `assets/`, cache by URL + licence, and append `CREDITS.txt`. Keys come
-  from environment variables only.
-
+- **Doors.**
+  - Agents: MCP (native through `.mcp.json`, V11-08) and the CLI.
+  - People: the Studio. Its block browser and inspector are generated from block manifests
+    and JSON Schemas (V13-04).
+  - Out: MP4 / alpha / stems / SRT, plus OTIO so a person can finish in Resolve (V13-05).
+- **Passes** (V12-03..05): one GPU-owner process with a queue grouped by model. Small nets
+  stay resident, big ones swap from pinned RAM, and NVDEC -> inference -> NVENC/OFA overlap.
+  Speculative passes run for planned ranges. Slow motion becomes RIFE synthesis; OFA is used
+  only for motion energy.
+- **What does not change:** one render path, the content-addressed cache, pure capability
+  functions, the runtime owning time, frame-exact export with the frame count verified.
