@@ -173,7 +173,7 @@ truth. 8. **V11-18a/b** Studio that plays. 9. V11-01 -> V11-02 -> V11-03 leftove
 **V11-05..07 (blocks) move to v1.2, after V12-10**: a look tuned on gamma-space 8-bit, un-premultiplied
 pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 
-### V11-11 Pixel truth + instant start (CHUNK 1, P0) · M · DONE 2026-11-25 (branch `v1.1/V11-11`)
+### V11-11 Pixel truth + instant start (CHUNK 1, P0) · M · DONE 2026-11-25 (merged into local `main`)
 - **Result** (RTX 3060, Chrome 158, wall incl. Python; before -> after):
   - ae_showcase 2,700 frames: 79-80 s -> **66.5 s first ever (target 45: MISSED)**, **46.5-47.4 s from
     the second process on (target 35: MISSED)**. showcase45: 79 s -> 63.6 s / 33.2 s.
@@ -236,6 +236,17 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   cap, socket timeouts, thread cap. CSP on the Studio page; the edit iframe sandboxed on its own origin
   (second port) so an edit's code cannot call Studio routes.
 - **Known answer.** Every attack in the ledger as a test, with a real Chrome page on another host name.
+- **Push gate (the user's: `main` and the public README wait for this card).** F-13 is closed only when
+  all of these hold; a green unit test alone is not enough:
+  1. Every write AND read route refuses without the token, on every server we start (Studio, Home, export,
+     MCP HTTP): tests enumerate the real route table, so a new route cannot be forgotten.
+  2. Cross-origin no-cors POST (with keep-alive body smuggling), DNS rebinding, a foreign Host, and
+     absolute/UNC/ADS/8.3/dotfile/symlink-out paths all fail, driven from real Chrome and from raw
+     sockets with no browser protection (Local Network Access must not be what saves us).
+  3. Mutants of the token, Host and path checks die. Studio, Home, export and MCP still work end to end.
+  4. F-14 and F-15 FIXED too. F-13 rows say fixed-in so a reader of the pushed ledger has a safe version.
+  5. Scan every commit in `origin/main..main` for secrets, private paths, copyrighted media and lyrics.
+  Then, only on the user's OK: push `main`, update README.md's hero and numbers.
 
 ### V11-14 One writer · M (split if > 1 session: 14a log + undo, 14b robustness)
 - F-10, F-11, F-16, F-17, F-18, F-19, F-30, F-36, F-44, F-45, F-51 (cuts get stable ids; keys queue in order). `timeline.append(base_rev, ops, author)`
