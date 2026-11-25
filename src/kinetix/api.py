@@ -8,6 +8,7 @@ as tool descriptions. Write them for someone who has never seen the code.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import math
@@ -1794,7 +1795,10 @@ def variants(edit: str, path: str, values: str, frames: str, file: str = DATA_FI
             page.unlink(missing_ok=True)
     shown = [json.dumps(v) for v in chosen_values]
     labels = [f"{v[:24]}  {f}  {f / rate:.2f}s" for v in shown for f in chosen]
-    key = cache.key_of("variants", [p.name for p in pages], chosen, project.runtime_hash())
+    # Keyed by the pictures themselves: everything that can change one is in it (F-43: the same
+    # values in a changed edit.html came back as the old sheet).
+    shot = hashlib.sha256(tiles.tobytes()).hexdigest()
+    key = cache.key_of("variants", [p.name for p in pages], chosen, shot)
     grid = sheet.build(key, chosen * len(pages), labels, lambda: tiles, columns=len(chosen))
     return Variants(
         sheet=str(grid),

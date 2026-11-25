@@ -7,8 +7,10 @@ nothing is ever invalidated or edited in place, and a repeat call costs one stat
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
+import sys
 import threading
 import time
 import uuid
@@ -53,15 +55,52 @@ def _load_memo() -> dict[str, str]:
     return {str(k): str(v) for k, v in loaded.items()}
 
 
-def file_sha256(path: Path) -> str:
-    """Full content hash of ``path``, computed once per (path, size, mtime) state.
+def _change_time(path: Path) -> int:
+    """When the file system last saw the file change: unlike mtime, programs do not set it,
+    so a swap that keeps size and mtime (a copy "with times", a touch back) still shows.
+    POSIX calls it ctime; on Windows st_ctime is the creation time and NTFS's ChangeTime
+    (FILE_BASIC_INFO) is asked for directly (~19 us)."""
+    if sys.platform != "win32":
+        return path.stat().st_ctime_ns
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CreateFileW.argtypes = (
+        [ctypes.c_wchar_p] + [ctypes.c_uint32] * 2 + [ctypes.c_void_p]
+        + [ctypes.c_uint32] * 2 + [ctypes.c_void_p]
+    )  # fmt: skip
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.GetFileInformationByHandleEx.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+    ]  # fmt: skip
+    read_attributes, share_all, open_existing, backup = 0x80, 7, 3, 0x02000000
+    handle = kernel32.CreateFileW(
+        str(path), read_attributes, share_all, None, open_existing, backup, None
+    )
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        times = (ctypes.c_int64 * 5)()  # created, accessed, written, changed, attributes
+        if not kernel32.GetFileInformationByHandleEx(handle, 0, times, ctypes.sizeof(times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return times[3]
+    finally:
+        kernel32.CloseHandle(handle)
 
-    The memo is a shortcut to the real hash, never a substitute for it: any change in size
-    or mtime misses the memo and the file is read again (ADR-016).
+
+def file_state(path: Path) -> tuple[int, int, int]:
+    """(size, mtime, change time) of a file: equal means the same bytes."""
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns, _change_time(path)
+
+
+def file_sha256(path: Path) -> str:
+    """Full content hash of ``path``, computed once per `file_state`.
+
+    The memo is a shortcut to the real hash, never a substitute for it: any change in size,
+    mtime or change time misses the memo and the file is read again (ADR-016).
     """
     resolved = path.resolve()
-    stat = resolved.stat()
-    state = f"{resolved}|{stat.st_size}|{stat.st_mtime_ns}"
+    state = "|".join(map(str, (resolved, *file_state(resolved))))
     with lock("sha256-memo"):
         known = _load_memo().get(state)
     if known:

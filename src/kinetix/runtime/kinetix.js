@@ -38,13 +38,20 @@
     now: performance.now.bind(performance),
     raf: window.requestAnimationFrame.bind(window),
     timeout: window.setTimeout.bind(window),
+    interval: window.setInterval.bind(window),
     clear: window.clearTimeout.bind(window),
+    Date: window.Date,
   };
   const EPOCH_MS = Date.UTC(2026, 0, 1);
   const clock = { ms: 0, frame: 0, planning: false };
   let rafQueue = new Map(), rafId = 0, seed = 0x2545f491;
   performance.now = () => clock.ms;
-  Date.now = () => EPOCH_MS + Math.round(clock.ms);
+  const today = () => EPOCH_MS + Math.round(clock.ms);
+  window.Date = new Proxy(real.Date, { // new Date(), Date() and Date.now() read the frame's clock
+    construct: (D, args, as) => Reflect.construct(D, args.length ? args : [today()], as),
+    apply: () => new real.Date(today()).toString(),
+    get: (D, name) => (name === 'now' ? today : D[name]),
+  });
   let pumped = -1; // last frame whose rAF ticks have run
   window.requestAnimationFrame = (callback) => { rafQueue.set(++rafId, callback); return rafId; };
   window.cancelAnimationFrame = (id) => { rafQueue.delete(id); };
@@ -54,6 +61,91 @@
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  // ---- what a layer's pixels depend on besides its markup --------------------------------
+  // Style rules, shadow roots, scroll offsets can change without any markup changing (F-05).
+  // Reading them all on every frame would cost more than drawing: the calls that change them
+  // are noted instead, so an unchanged page pays a comparison.
+  const cssom = { version: 0, live: false }; // live: some code holds a rule's style object
+  const roots = new Set(); // every shadow root, open or closed
+  const scrolled = new Set(); // elements something has scrolled
+  function after(proto, names, note) {
+    for (const name of names) {
+      const call = proto && proto[name];
+      if (typeof call !== 'function') continue;
+      proto[name] = function (...args) { const out = call.apply(this, args); note(this, out); return out; };
+    }
+  }
+  function onSet(proto, name, note) {
+    const it = proto && Object.getOwnPropertyDescriptor(proto, name);
+    if (it && it.set) Object.defineProperty(proto, name, { ...it, set(value) { it.set.call(this, value); note(this); } });
+  }
+  function onGet(proto, name, note) {
+    const it = proto && Object.getOwnPropertyDescriptor(proto, name);
+    if (it && it.get) Object.defineProperty(proto, name, { ...it, get() { note(this); return it.get.call(this); } });
+  }
+  const restyled = (_, out) => {
+    cssom.version++;
+    if (out && out.then) out.then(() => { cssom.version++; }, () => {}); // sheet.replace()
+  };
+  const protoOf = (name) => window[name] && window[name].prototype;
+  after(protoOf('CSSStyleSheet'), ['insertRule', 'deleteRule', 'addRule', 'removeRule', 'replace', 'replaceSync'], restyled);
+  for (const name of ['CSSGroupingRule', 'CSSStyleRule']) after(protoOf(name), ['insertRule', 'deleteRule'], restyled);
+  after(protoOf('CSSKeyframesRule'), ['appendRule', 'deleteRule'], restyled);
+  onSet(protoOf('CSSStyleRule'), 'selectorText', restyled);
+  for (const name of ['CSSStyleRule', 'CSSKeyframeRule', 'CSSNestedDeclarations', 'CSSPageRule']) {
+    for (const part of ['style', 'styleMap']) onGet(protoOf(name), part, () => { cssom.live = true; });
+  }
+  after(Element.prototype, ['attachShadow'], (_, root) => { roots.add(root); });
+  const moved = (el) => { scrolled.add(el); };
+  after(Element.prototype, ['scroll', 'scrollTo', 'scrollBy'], moved);
+  after(Element.prototype, ['scrollIntoView'], (el) => { for (let e = el; e; e = e.parentElement) scrolled.add(e); });
+  for (const name of ['scrollTop', 'scrollLeft']) onSet(Element.prototype, name, moved);
+
+  // Timers fire by the frame's clock, like rAF ticks: never while planning, in due order on the
+  // way to a frame. While the page loads, waiting is real: a 0 ms timer ("next task"), a pinned
+  // library's own housekeeping (Lottie polls the load state) and any timer due before
+  // Kinetix.edit() is called fire in real time; the rest start counting at frame 0. Timers no
+  // script of the page asked for (a driving test, devtools) are the host's: always real.
+  const timers = new Map(); // id -> { due, every (0 = once), call, args, handle }
+  let timerId = 2 ** 30, editing = false, settled = false, timersRan = false;
+  const SHORTEST_MS = 1;
+  function addTimer(call, delay, every, args) {
+    const ms = Math.max(0, Number(delay) || 0);
+    const { stack } = new Error();
+    const hosted = !stack.split(`${location.origin}/`).slice(1).some((frame) => !frame.startsWith('kinetix.js'));
+    const housekeeping = hosted || (!settled && ((ms === 0 && !every) || /\/lib\/[^\n]*\.js/.test(stack)));
+    if (typeof call !== 'function' || housekeeping) return (every ? real.interval : real.timeout)(call, ms, ...args);
+    const id = ++timerId, wait = Math.max(ms, SHORTEST_MS);
+    const timer = { due: clock.ms + wait, every: every ? Math.max(wait, 4) : 0, call, args, handle: 0 };
+    const early = () => { // still loading, nothing to animate yet: an author's plain wait
+      if (editing || !timers.has(id)) return;
+      if (every) timer.handle = real.timeout(early, wait); else timers.delete(id);
+      call(...args);
+    };
+    if (!editing) timer.handle = real.timeout(early, wait);
+    timers.set(id, timer);
+    return id;
+  }
+  const dropTimer = (id) => {
+    const timer = timers.get(id);
+    real.clear(timer ? timer.handle : id);
+    timers.delete(id);
+  };
+  window.setTimeout = (call, delay, ...args) => addTimer(call, delay, false, args);
+  window.setInterval = (call, delay, ...args) => addTimer(call, delay, true, args);
+  window.clearTimeout = window.clearInterval = dropTimer;
+  function fireTimers(until) {
+    for (let fired = 0; ; fired++) {
+      let id = 0, next = null;
+      for (const [i, timer] of timers) if (timer.due <= until && (!next || timer.due < next.due)) { id = i; next = timer; }
+      if (!next) return;
+      if (fired > 10000) throw new Error(`more than 10000 timers are due by ${until.toFixed(0)} ms: a timer re-arms itself endlessly`);
+      clock.ms = Math.max(clock.ms, next.due);
+      if (next.every) next.due += next.every; else timers.delete(id);
+      timersRan = true;
+      next.call(...next.args);
+    }
+  }
   const born = new WeakMap(); // Animation -> clock.ms when the runtime first saw it
   let gsapTaken = false;
   // Move every time source to frame f (at fps rate) before the frame is recorded.
@@ -61,7 +153,9 @@
     clock.frame = f; clock.ms = (f * 1000) / rate; clock.planning = planning;
     // CSS animations/transitions and element.animate(): paused, then seeked. One created
     // later (a class added at frame 120) counts from the frame it appeared on.
-    for (const animation of document.getAnimations()) {
+    const animations = document.getAnimations();
+    for (const root of roots) animations.push(...root.getAnimations());
+    for (const animation of animations) {
       if (!born.has(animation)) { born.set(animation, clock.ms); animation.pause(); }
       animation.currentTime = clock.ms - born.get(animation);
     }
@@ -78,14 +172,19 @@
         gsapTaken = true;
       }
       gsap.updateRoot(clock.ms / 1000);
+      // A timeline made inside a scene wakes the ticker again: an export's second plan (and
+      // every scrub) then took the edit for rAF-driven code.
+      gsap.ticker.sleep();
     }
     // rAF callbacks are code that carries state from frame to frame (a particle system).
     // They never run while planning, and a render runs every tick since the last one, in
     // order, so frame f sees the same state as a straight run from frame 0.
     if (!planning) {
       for (let g = pumped + 1; g <= f; g++) {
-        clock.ms = (g * 1000) / rate;
         seed = (Math.imul(g + 1, 0x9e3779b1) ^ 0x2545f491) | 0;
+        clock.ms = (Math.max(g - 1, 0) * 1000) / rate;
+        fireTimers((g * 1000) / rate);
+        clock.ms = (g * 1000) / rate;
         const due = rafQueue; rafQueue = new Map();
         for (const callback of due.values()) callback(clock.ms);
       }
@@ -100,12 +199,12 @@
   // replays from frame 0, and the host API refuses (tests/test_preview.py measured the
   // player showing other frames than the export when it did neither).
   // (A live rAF loop always has its next tick queued; GSAP's ticker sleeps after takeover.)
-  const stateful = () => rafQueue.size > 0;
+  const stateful = () => rafQueue.size > 0 || timers.size > 0 || timersRan;
   // What an HTML layer looks like beyond its markup: the progress of every animation in it.
   // Progress (not time) so a finished animation stops changing the frame's identity.
-  function animationState(el) {
+  function animationState(animations) {
     let state = '';
-    for (const animation of el.getAnimations({ subtree: true })) {
+    for (const animation of animations) {
       const timing = animation.effect ? animation.effect.getComputedTiming() : null;
       state += timing ? `${timing.progress};${timing.currentIteration}|` : '?|';
     }
@@ -293,7 +392,7 @@
 
   function edit(config) {
     if (created) throw new Error('Kinetix.edit() may be called once per page');
-    created = true;
+    created = editing = true;
     const [WIDTH, HEIGHT] = config.size;
     const FPS = Array.isArray(config.fps) ? config.fps : [config.fps, 1];
     const RATE = FPS[0] / FPS[1];
@@ -583,6 +682,7 @@
     const resources = [];
     const pending = []; // promises that must settle before the edit is ready (asset lookups)
     const audioTracks = [];
+    const dataSources = []; // k.data files: what a canvas draws from them, its key must say
 
     // Video: the proxy (proxy.py) is a raw H.264 stream with a keyframe every few frames and
     // an index of frame offsets and keyframes. Frame k decodes from the keyframe at or before
@@ -695,7 +795,7 @@
           while (waiting.has(k)) {
             const stalled = await Promise.race([
               got.then(() => false, () => false),
-              new Promise((resolve) => setTimeout(() => resolve(true), STALL_MS)),
+              new Promise((resolve) => real.timeout(() => resolve(true), STALL_MS)),
             ]);
             if (stalled && waiting.has(k)) { await decoder.flush(); flushed = true; }
           }
@@ -807,8 +907,6 @@
       }
       scenes.push({ name, start, end, draw });
     }
-
-    let fingerprint = ''; // set by the host: identifies the edit's files, for opaque layers
 
     // { matte: matteVideo } or { matte: [matteVideo, sourceFrame] } -> bound samplers. A bare
     // video follows the scene's local frame; the array form picks the exact source frame
@@ -922,32 +1020,183 @@
       return commands;
     }
 
-    // Everything that decides an HTML layer's pixels: markup + inline styles (GSAP and style
-    // writes land there), animation progress, and, for a layer holding a <canvas> or <video>
-    // (whose pixels no markup describes), the frame itself, like k.canvas without a key.
-    const htmlState = (el, f) => {
-      const live = el.querySelector('canvas, video');
-      if (live) {
+    // ---- what an HTML layer looks like, and which files it can see (F-04, F-05) -----------
+    let sheetsDirty = true, sheets = null;
+    const isStyle = (node) => node.nodeType === 1 && (node.matches('style, link') || node.querySelector('style, link') !== null);
+    const noteMutations = (records) => {
+      for (const { type, target, addedNodes, removedNodes } of records) {
+        const el = target.nodeType === 1 ? target : target.parentElement;
+        if (el && el.closest('style, link')) sheetsDirty = true;
+        if (type !== 'childList') continue;
+        for (const node of addedNodes) {
+          if (isStyle(node)) sheetsDirty = true;
+          if (node.nodeType === 1 && node.shadowRoot) roots.add(node.shadowRoot);
+        }
+        for (const node of removedNodes) if (isStyle(node)) sheetsDirty = true;
+      }
+    };
+    const mutations = new MutationObserver(noteMutations);
+    mutations.observe(document, { subtree: true, childList: true, characterData: true,
+      attributes: true, attributeFilter: ['media', 'disabled', 'href', 'rel', 'type', 'title'] });
+
+    // Same-origin paths an attribute or a stylesheet names, as the server knows them.
+    const CSS_URL = /url\(\s*(?:&quot;|["'])?(.*?)(?:&quot;|["'])?\s*\)/g;
+    const ATTRIBUTE = /\b(src|href|poster|data|background|srcset)="([^"]+)"/g;
+    function pathOf(raw, base) {
+      const text = raw.replaceAll('&amp;', '&').trim();
+      if (!text || text[0] === '#' || /^(data|blob|javascript|mailto):/i.test(text)) return null;
+      try {
+        const url = new URL(text, base);
+        return url.origin === location.origin ? url.pathname : url.href;
+      } catch { return null; } // not a URL: it loads nothing
+    }
+    const cssUrls = (text, base) => [...text.matchAll(CSS_URL)].map((m) => pathOf(m[1], base)).filter(Boolean);
+    const unquoted = (family) => family.replace(/["']/g, '').trim();
+
+    // The document's stylesheets: one key for all of them, plus the rules that name files.
+    function readSheets() {
+      noteMutations(mutations.takeRecords());
+      const list = [...document.styleSheets, ...document.adoptedStyleSheets];
+      const length = (sheet) => { try { return sheet.cssRules.length; } catch { return sheet.href; } };
+      const seen = cssom.version + list.map((s) => `|${s.disabled ? 1 : 0}${length(s)}${s.media.mediaText}`).join('');
+      if (sheets && !sheetsDirty && !cssom.live && seen === sheets.seen && list.every((s, i) => s === sheets.list[i])) return sheets;
+      sheetsDirty = false;
+      const out = { seen, list, key: '', rules: [], faces: [], everywhere: [], siblings: false, has: false };
+      const texts = [];
+      const walk = (sheet) => {
+        let rules;
+        try { rules = sheet.cssRules; } catch { texts.push(sheet.href || ''); return; } // cross-origin
+        visit(rules, sheet.href || document.baseURI);
+      };
+      const visit = (rules, base) => {
+        for (const rule of rules) {
+          const text = rule.cssText;
+          if (rule instanceof CSSImportRule) {
+            texts.push(text);
+            if (rule.styleSheet) walk(rule.styleSheet);
+          } else if (rule.selectorText === undefined && rule.cssRules && !(rule instanceof CSSKeyframesRule)) {
+            texts.push(text.slice(0, text.indexOf('{'))); // @media, @layer, @supports, @container
+            visit(rule.cssRules, base);
+          } else {
+            texts.push(text);
+            if (rule instanceof CSSFontFaceRule) {
+              const family = /font-family:\s*([^;]+);/.exec(text);
+              if (family) out.faces.push({ family: unquoted(family[1]), urls: cssUrls(text, base) });
+            } else if (rule.selectorText !== undefined) {
+              if (/[~+]/.test(text.slice(0, text.lastIndexOf('{')))) out.siblings = true;
+              if (text.includes(':has(')) out.has = true;
+              const selector = rule.selectorText.replace(/::?(before|after|first-line|first-letter|marker|backdrop|selection|placeholder)\b/g, '');
+              out.rules.push({ selector, text, urls: cssUrls(text, base) });
+            } else out.everywhere.push(...cssUrls(text, base)); // @keyframes, @property...
+          }
+        }
+      };
+      for (const sheet of list) {
+        // The library typefaces: pinned by sha256, and their list is in the runtime's hash.
+        const owner = sheet.ownerNode;
+        if (sheet.disabled || (owner && owner.dataset && owner.dataset.kinetix === 'fonts')) continue;
+        texts.push(sheet.media.mediaText);
+        walk(sheet);
+      }
+      out.rules = out.rules.filter((r) => r.urls.length || out.faces.some((face) => r.text.includes(face.family)));
+      out.key = hash53(texts.join('\n')).toString(36);
+      sheets = out;
+      return sheets;
+    }
+
+    const attributes = (el, skip = '') => {
+      let text = el.tagName;
+      for (const { name, value } of el.attributes) if (!skip.includes(`|${name}|`)) text += `;${name}=${value}`;
+      return text;
+    };
+    // Does layer el hold node, through any number of shadow roots?
+    function holds(el, node) {
+      for (let n = node; n; n = n.getRootNode().host) if (el === n || el.contains(n)) return true;
+      return false;
+    }
+    const ours = (el) => el.tagName === 'SCRIPT' || el === fit || el === bar || el === errorBox;
+    const LIVE = 'canvas, video, iframe, object, embed';
+    // Everything that decides an HTML layer's pixels: its markup with its inline styles (GSAP
+    // and style writes land there), its shadow roots, form values and scroll offsets, animation
+    // progress, the stylesheets, and what its ancestors (and, when a selector asks, its
+    // siblings) hand down. A layer holding pixels no markup describes (a canvas, a video, a
+    // nested page) is tied to the frame and to every file the edit loaded, like k.canvas
+    // without a key. Returns the identity, that flag, and the paths of the files it can see.
+    function layerState(r, f) {
+      const { el } = r, parent = el.parentElement, css = readSheets(), root = document.documentElement;
+      let markup = el.outerHTML, opaque = el.querySelector(LIVE);
+      for (const shadow of roots) {
+        if (!holds(el, shadow.host)) continue;
+        markup += `#shadow ${shadow.innerHTML}`;
+        for (const sheet of shadow.adoptedStyleSheets) for (const rule of sheet.cssRules) markup += rule.cssText;
+        markup += animationState(shadow.getAnimations());
+        opaque ||= shadow.querySelector(LIVE);
+      }
+      for (const field of el.querySelectorAll('input, textarea, select')) {
+        markup += `#${field.value}${field.checked ? 1 : 0}${field.indeterminate ? 1 : 0}`;
+      }
+      for (const node of scrolled) if (holds(el, node)) markup += `#${node.scrollLeft},${node.scrollTop}`;
+      if (opaque) {
         // Measured: a 1080p layer holding a canvas snapshotted every frame cost 10.5 ms/frame;
         // the same canvas as its own k.canvas() layer, 3.6 (88 -> 170 fps).
         const name = el.id ? `#${el.id}` : el.tagName.toLowerCase();
-        hints.add(`html layer ${name} contains a <${live.tagName.toLowerCase()}>, so the whole layer is `
+        hints.add(`html layer ${name} contains a <${opaque.tagName.toLowerCase()}>, so the whole layer is `
           + 're-snapshotted every frame; draw that element as its own layer (k.canvas(el) / k.video(src)) '
           + 'and keep k.html() for markup: measured ~1.9x faster export at 1080p');
       }
-      return el.outerHTML + animationState(el) + (live ? `@${fingerprint}.${f}` : '');
-    };
+      let above = css.key + attributes(root) + attributes(document.body)
+        + attributes(fit, '|style|') + attributes(parent, '|style|width|height|');
+      if (css.siblings || css.has) {
+        for (const near of [...parent.children, ...document.body.children]) {
+          if (near !== el && !ours(near)) above += css.has ? near.outerHTML : attributes(near);
+        }
+      }
+      const same = markup + above;
+      if (r.seenIn !== same) {
+        r.seenIn = same;
+        const paths = new Set(css.everywhere);
+        for (const [, name, value] of markup.matchAll(ATTRIBUTE)) {
+          const list = name === 'srcset' ? value.split(',').map((part) => part.trim().split(/\s+/)[0]) : [value];
+          for (const one of list) { const path = pathOf(one, document.baseURI); if (path) paths.add(path); }
+        }
+        for (const path of cssUrls(same, document.baseURI)) paths.add(path);
+        const families = css.faces.filter((face) => same.includes(face.family));
+        for (const rule of css.rules) {
+          let sees = true; // a selector this browser cannot match: assume it applies
+          try { sees = el.closest(rule.selector) !== null || el.querySelector(rule.selector) !== null; } catch (error) { if (error.name !== 'SyntaxError') throw error; }
+          if (!sees) continue;
+          for (const path of rule.urls) paths.add(path);
+          families.push(...css.faces.filter((face) => rule.text.includes(face.family)));
+        }
+        for (const face of families) for (const path of face.urls) paths.add(path);
+        r.paths = [...paths];
+      }
+      const progress = animationState(el.getAnimations({ subtree: true }))
+        + animationState([...root.getAnimations(), ...document.body.getAnimations(), ...parent.getAnimations()]);
+      return { id: same + progress + (opaque ? `@${f}` : ''), opaque: Boolean(opaque), paths: r.paths };
+    }
     const hints = new Set(); // performance advice the exporter hands back to the author
 
-    const stylesKey = () => hash53([...document.styleSheets].map((sheet) => {
-      try { return [...sheet.cssRules].map((rule) => rule.cssText).join(''); } catch { return sheet.href || ''; }
-    }).join('')).toString(36);
-
     // The identity of a frame: every value that can change its pixels, as one string.
+    // `sees` collects what no command spells out: the files a layer can see (the host binds the
+    // segment to their bytes), whether a canvas was drawn (code), and whether something was
+    // that only the whole edit explains (all).
     // `still` is the same without the frame number every command carries: two frames with the
     // same `still` must look the same (a shader that reads frame/time keeps its number).
+    const layerId = (r, f, sees) => {
+      const { id, opaque, paths } = layerState(r, f);
+      for (const path of paths) sees.paths.add(path);
+      sees.html = true;
+      if (opaque) sees.all = true;
+      return `h${hash53(id).toString(36)}`;
+    };
+    const canvasKey = (key, f, sees) => {
+      if (key === undefined || key === null) { sees.all = true; return `opaque.${f}`; }
+      sees.code = true; // the key says which image; the code (and its textures) what it looks like
+      return `${key}`;
+    };
     const readsClock = (sh) => Boolean(sh) && (sh.clock ??= /\b(?:frame|time)\b/.test(sh.source));
-    function describe(commands, f, cssKey) {
+    function describe(commands, f, sees) {
       const parts = [], still = [];
       const put = (c, make) => { parts.push(make(c.local)); still.push(make(readsClock(c.shader) ? c.local : '')); };
       const num = (v, d) => (v === undefined ? d : typeof v === 'number' ? v : v.join(','));
@@ -958,8 +1207,7 @@
         // outerHTML carries text, attributes and inline styles (which is where GSAP and
         // direct style writes land); the stylesheet hash covers everything class-driven.
         const what = (r, sourceFrame, key) => (r.kind === 'video' ? `v${r.asset.key}@${sourceFrame}`
-          : r.kind === 'html' ? `h${hash53(htmlState(r.el, f)).toString(36)}.${cssKey}`
-            : `c${r.id}:${key !== undefined ? num(key) : `opaque.${fingerprint}.${f}`}`);
+          : r.kind === 'html' ? layerId(r, f, sees) : `c${r.id}:${canvasKey(key, f, sees)}`);
         const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
         if (c.op !== 'draw') { put(c, (local) => `${c.op}|${sh}|${un}|${local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
         const mixed = (c.next ? `~${c.mix}` : '') + (c.flow ? `~${what(c.flow.resource, c.flow.sourceFrame)}` : '')
@@ -1030,7 +1278,7 @@
           slot.used = real.now();
           u.texture = slot.texture;
         } else if (r.kind === 'html') {
-          const content = htmlState(r.el, clock.frame);
+          const content = layerState(r, clock.frame).id;
           if (content !== r.uploaded && !stale.includes(r)) { stale.push(r); r.next = content; }
         } else {
           r.texture ||= newTexture();
@@ -1492,7 +1740,6 @@
     const host = {
       info: { width: WIDTH, height: HEIGHT, fps: FPS, frames: FRAMES, htmlMode: HTML_IN_CANVAS ? 'html-in-canvas' : 'foreignObject' },
       ready: null,
-      setFingerprint(value) { fingerprint = value; },
       // Every media file the edit reads, so the host can notice one changing on disk.
       mediaSources: () => [...resources.filter((r) => r.kind === 'video').map((r) => r.src), ...audioTracks.map((t) => t.src)],
       // Resolves once frame f is fully drawn.
@@ -1500,7 +1747,6 @@
       // Cache keys for every segment WITHOUT rendering anything: run the callbacks, hash the
       // commands. Microseconds per frame, so a 20-minute edit plans in seconds.
       plan(segmentFrames) {
-        const cssKey = stylesKey();
         const segments = [];
         real.clear(firstShow);
         planned.length = 0;
@@ -1515,25 +1761,27 @@
           const end = Math.min(start + segmentFrames, FRAMES);
           let a = 0, b = 0;
           const needs = new Map();
+          const sees = { paths: new Set(), html: false, code: false, all: false };
           for (let f = start; f < end; f++) {
             const commands = record(f, true);
             programsOf(commands, needs);
-            let { text, still } = describe(commands, f, cssKey);
+            let { text, still } = describe(commands, f, sees);
             if (live === null) live = stateful();
             // No command describes what rAF code drew: such frames are tied to the files.
-            if (live) text += `
-R${fingerprint}.${f}`;
+            if (live) { text += `\nR${f}`; sees.all = true; }
             if (live || still !== before) extend(moved, f);
             if (!live && declaresBlack(commands)) extend(black, f);
             before = still;
             a = hash53(text, a); b = hash53(text, b ^ 0x9e3779b9);
           }
           planned.push({ start, end, needs });
-          segments.push({ start, end, hash: a.toString(36) + b.toString(36) });
+          segments.push({ start, end, hash: a.toString(36) + b.toString(36), ...sees, paths: [...sees.paths].sort() });
         }
         return {
           ...host.info, segments, audio: audioTracks, stateful: Boolean(live), black, moved,
           scenes: scenes.map(({ name, start, end }) => ({ name, start, end })),
+          faces: readSheets().faces.flatMap((face) => face.urls),
+          data: dataSources,
         };
       },
       // The encoder an export uses, resolved before anything renders: with the browser build
@@ -1674,7 +1922,7 @@ R${fingerprint}.${f}`;
 
     // The edit is ready one task after the author's script finishes declaring things.
     host.ready = new Promise((resolve, reject) => {
-      setTimeout(async () => {
+      real.timeout(async () => {
         try {
           await Promise.all([mounted, ...pending]);
           // Web fonts must be loaded before the first DOM snapshot, or frame 0 is drawn in a
@@ -1700,7 +1948,8 @@ R${fingerprint}.${f}`;
             element.volume = clamp(gainAt(track, track.at)); element.preload = 'auto';
             players.push({ element, track });
           }
-          loaded = true;
+          loaded = settled = true;
+          for (const el of document.querySelectorAll('*')) if (el.shadowRoot) roots.add(el.shadowRoot); // declarative
           resolve();
           const resume = JSON.parse(sessionStorage.getItem(RESUME) || 'null');
           sessionStorage.removeItem(RESUME);
@@ -1723,7 +1972,10 @@ R${fingerprint}.${f}`;
     function data(src) {
       declareFirst(`k.data('${src}')`);
       const holder = { value: undefined };
-      pending.push(fetch(src).then(async (response) => {
+      // 'a#b.json' is a file name, not a path with a fragment (F-37).
+      const url = new URL(src.split('/').map(encodeURIComponent).join('/'), document.baseURI);
+      dataSources.push(url.pathname);
+      pending.push(fetch(url).then(async (response) => {
         if (!response.ok) throw new Error(`k.data('${src}'): ${response.status} ${response.statusText} (paths are relative to edit.html)`);
         holder.value = await response.json();
       }));

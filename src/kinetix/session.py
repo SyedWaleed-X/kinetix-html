@@ -27,6 +27,8 @@ from kinetix.errors import page_start_error
 if TYPE_CHECKING:
     from playwright.sync_api import BrowserContext, Page, Playwright
 
+    from kinetix.serve import LocalServer
+
 _ensure_lock = threading.Lock()
 _ensure_users = 0  # commands sharing the session `ensured` installed
 
@@ -46,6 +48,7 @@ class _Tab:
     page: Page
     url: str
     stack: ExitStack  # owns the loopback server serving this edit
+    server: LocalServer
     errors: list[object] = field(default_factory=list)
 
 
@@ -119,7 +122,7 @@ class Session:
         # The viewport does not affect output (see export.opened).
         page = browser.new_page()
         page.set_viewport_size({"width": 1280, "height": 720})
-        tab = _Tab(page, project.page_url(server, edit), stack)
+        tab = _Tab(page, project.page_url(server, edit), stack, server)
 
         # A named function: Playwright cannot register a bare builtin like list.append.
         def record(error: object) -> None:
@@ -130,14 +133,16 @@ class Session:
         return tab
 
     @contextmanager
-    def page(self, edit: Path) -> Generator[Page]:
-        """A freshly loaded tab showing ``edit``. Must be used on the session thread."""
+    def page(self, edit: Path) -> Generator[tuple[Page, LocalServer]]:
+        """A freshly loaded tab showing ``edit``, and its server. Must be used on the session
+        thread."""
         if not self.on_thread():
             raise RuntimeError("Session.page() must run on the session thread: use run()")
         from playwright.sync_api import Error as PlaywrightError
 
         tab = self._tab(edit)
         tab.errors.clear()
+        tab.server.record.clear()
         try:
             # A full navigation, not a cached tab state: the edit's files may have changed
             # and a scene callback may have mutated the DOM during the previous use.
@@ -147,7 +152,7 @@ class Session:
             raise
         if tab.errors:
             raise page_start_error(tab.errors[0])
-        yield tab.page
+        yield tab.page, tab.server
 
     def _drop(self, edit: Path) -> None:
         tab = self._tabs.pop(edit, None)

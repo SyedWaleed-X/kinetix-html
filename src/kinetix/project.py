@@ -11,15 +11,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
+from urllib.parse import unquote
 
-from kinetix import cache, media, sfx, vendor
+from kinetix import cache, codeprint, media, sfx, vendor
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
-from kinetix.serve import Handler, LocalServer, PostHandler, Route, serve
+from kinetix.serve import Fetched, Handler, LocalServer, PostHandler, Route, serve
 from kinetix.timeline import HIDDEN
 
 RUNTIME_JS = Path(__file__).parent / "runtime" / "kinetix.js"
@@ -103,25 +105,117 @@ def runtime_hash() -> str:
     return hashlib.sha256(runtime_source()).hexdigest()[:16]
 
 
-def fingerprint(edit: Path, *, exclude: Path | None = None) -> str:
-    """Cheap identity of the project's files: (relative path, size, mtime) of everything.
-
-    Two uses: skipping the browser entirely when nothing changed since the last export, and
-    as the cache key for layers whose pixels the runtime cannot see into (other canvases).
-    """
+def _files(edit: Path, exclude: Path | None) -> list[Path]:
     root = edit.parent
-    digest = hashlib.sha256()
-    for file in sorted(p for p in root.rglob("*") if p.is_file()):
-        if exclude is not None and file.resolve() == exclude.resolve():
-            continue
+    skip = exclude.resolve() if exclude is not None else None
+    return [
+        file
+        for file in sorted(root.rglob("*"))
         # .kinetix* (edit history, variant pages) never changes what edit.html draws.
-        if file.relative_to(root).parts[0].startswith(HIDDEN):
-            continue
-        stat = file.stat()
-        digest.update(
-            f"{file.relative_to(root).as_posix()}|{stat.st_size}|{stat.st_mtime_ns}\n".encode()
-        )
+        if not file.relative_to(root).parts[0].startswith(HIDDEN)
+        and file.is_file()
+        and file.resolve() != skip
+    ]
+
+
+def _states(edit: Path, files: Iterable[Path]) -> str:
+    digest = hashlib.sha256()
+    for file in files:
+        state = "|".join(map(str, cache.file_state(file)))
+        digest.update(f"{file.relative_to(edit.parent).as_posix()}|{state}\n".encode())
     return digest.hexdigest()[:24]
+
+
+def fingerprint(edit: Path, *, exclude: Path | None = None) -> str:
+    """Cheap identity of the project's files: (relative path, `cache.file_state`) of everything.
+    Skips the browser entirely when nothing changed since the last export."""
+    return _states(edit, _files(edit, exclude))
+
+
+class Planned(TypedDict):
+    """One segment as the runtime plans it: what its commands do not spell out."""
+
+    start: int
+    end: int
+    hash: str
+    paths: list[str]  # URL paths of the files its DOM layers can see
+    html: bool  # draws a DOM layer
+    code: bool  # draws a keyed canvas
+    all: bool  # draws what only the whole edit explains (unkeyed canvas, rAF code)
+
+
+@dataclass(frozen=True, slots=True)
+class Closure:
+    """Every byte one page load could show, by content (V11-12). A segment is bound to the part
+    of it the segment can see: `bind`."""
+
+    files: dict[str, str]  # URL path -> sha256, as served
+    code: str  # the scripts and what they load (textures, models): what a keyed canvas can see
+    everything: str  # the whole edit: what an unkeyed canvas or rAF code can see
+    fonts: list[str]  # typefaces no @font-face rule names (made by code): any type can see them
+
+    def bind(self, segment: Planned, server: LocalServer) -> list[object]:
+        """What to add to a planned segment's identity (runtime `plan`)."""
+        seen = {*segment["paths"], *(self.fonts if segment["html"] else [])}
+        bound: list[object] = [[p, self._sha(p, server)] for p in sorted(seen)]
+        if segment["all"]:
+            return [*bound, self.everything]
+        return [*bound, self.code] if segment["code"] else bound
+
+    def _sha(self, path: str, server: LocalServer) -> str:
+        path = unquote(path)
+        if path in self.files:
+            return self.files[path]
+        file = server.find(path)  # named by the picture, not fetched yet
+        return cache.file_sha256(file) if file else "absent"
+
+
+def closure(
+    edit: Path, server: LocalServer, plan: Mapping[str, list[str]], late: list[str], out: Path
+) -> Closure:
+    """The closure of the page now loaded. ``plan``: the runtime's (its `data` files and @font-face
+    `faces`); ``late``: paths an earlier export saw fetched only while rendering."""
+    record = dict(server.record.files)
+    for path in late:
+        file = server.find(path)
+        if path not in record and file:
+            record[path] = Fetched("empty", cache.file_sha256(file), file, b"")
+    data = set(map(unquote, plan["data"]))
+    code: list[object] = []
+    rest: list[object] = []
+    for path, got in sorted(record.items()):
+        text = got.text.decode("utf-8", "replace")
+        # A pinned library is its bytes; only the author's own files are read for comments.
+        own = bool(text) and got.file is not None and edit.parent in got.file.parents
+        if got.dest == "document":
+            code.append(codeprint.page_scripts(text))
+            rest.append(codeprint.page(text))
+        elif got.file is None or path in data:
+            # Data the author hands to the page (timeline.json, k.data): a keyed canvas names
+            # what it takes from them in its key, or every patch would re-render it all.
+            rest.append([path, got.sha256])
+        elif got.dest == "style":
+            rest.append([path, codeprint.style(text) if own else got.sha256])
+        elif not _pinned(got.file):  # the typefaces (by sha256)
+            script = own and got.dest == "script"
+            code.append([path, codeprint.script(text) if script else got.sha256])
+    fetched = {got.file for got in record.values()}
+    unfetched = [f for f in _files(edit, out) if f.resolve() not in fetched]
+    named = set(map(unquote, plan["faces"]))
+    return Closure(
+        files={path: got.sha256 for path, got in record.items()},
+        code=cache.key_of(code),
+        everything=cache.key_of(code, rest, _states(edit, unfetched)),
+        fonts=sorted(
+            path
+            for path, got in record.items()
+            if got.dest == "font" and path not in named and not _pinned(got.file)
+        ),
+    )
+
+
+def _pinned(file: Path | None) -> bool:
+    return file is not None and vendor.fonts_dir().resolve() in file.parents
 
 
 def _source(edit: Path, query: dict[str, str]) -> Path:
@@ -247,7 +341,7 @@ def json_script(edit: Path, src: str, name: str) -> Route:
 
 
 def page_url(server: LocalServer, edit: Path) -> str:
-    return server.url(edit.name)
+    return server.page(edit.name)
 
 
 def create(folder: Path) -> Path:

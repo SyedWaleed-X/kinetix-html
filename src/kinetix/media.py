@@ -177,15 +177,14 @@ def _is_footage(stream: dict[str, Any]) -> bool:
 # (resolved path, size, mtime_ns) -> MediaInfo. Every capability probes its inputs, often
 # several times a call (a 10 s draft probed ~40 times: 2 s of ffprobe spawns, A9). Any
 # change in size or mtime misses the memo, the same rule as the sha256 memo (ADR-016).
-_probed: dict[tuple[str, int, int], MediaInfo] = {}
+_probed: dict[tuple[str, int, int, int], MediaInfo] = {}
 
 
 def probe(src: Path) -> MediaInfo:
     """Inspect a media file. Raises KinetixError if it is missing or undecodable."""
     if not src.is_file():
         raise KinetixError(f"no such file: {src}", fix="pass a path to an existing media file")
-    stat = src.stat()
-    state = (str(src.resolve()), stat.st_size, stat.st_mtime_ns)
+    state = (str(src.resolve()), *cache.file_state(src))
     known = _probed.get(state)
     if known is None:
         known = _probed[state] = _probe(src)

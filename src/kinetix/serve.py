@@ -11,6 +11,8 @@ as building a video proxy the moment an edit asks for it.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import mimetypes
 import re
 import socket
@@ -18,13 +20,14 @@ import sys
 import threading
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+from kinetix import cache
 from kinetix.errors import KinetixError
 
 LOOPBACK = "127.0.0.1"
@@ -59,6 +62,40 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
     return (start, end) if start <= end < size else None
 
 
+# A file up to this size is read once, and those very bytes are hashed, kept and sent: what the
+# page got is what is recorded, whatever happens to the file meanwhile.
+_WHOLE = 8 << 20
+# What a page loads to be looked at by nothing but the ear (a preview's audio): not identity.
+_UNSEEN = frozenset({"audio", "track"})
+
+
+@dataclass(frozen=True, slots=True)
+class Fetched:
+    """One file a page load fetched."""
+
+    dest: str  # Sec-Fetch-Dest: document, script, style, image, font, empty (fetch), ...
+    sha256: str  # of the bytes sent
+    file: Path | None  # None: made by a handler
+    text: bytes  # a document's, script's or stylesheet's bytes (b"" for anything else)
+
+
+@dataclass(slots=True)
+class Record:
+    """What the page now loaded fetched (`clear` it before a navigation)."""
+
+    files: dict[str, Fetched] = field(default_factory=dict)  # unquoted URL path -> what it was
+    changed: list[str] = field(default_factory=list)  # paths that came out two ways in one load
+
+    def clear(self) -> None:
+        self.files.clear()
+        self.changed.clear()
+
+    def add(self, path: str, what: Fetched) -> None:
+        before = self.files.setdefault(path, what)
+        if before.sha256 != what.sha256 and path not in self.changed:
+            self.changed.append(path)
+
+
 SHUTDOWN_POLL_S = 0.05  # how long closing a server may wait for its loop
 
 
@@ -81,6 +118,23 @@ class _Server(ThreadingHTTPServer):
         self.root = root.resolve() if root else None
         self.sink = sink.resolve() if sink else None
         self.mounts = {f"/{name.strip('/')}/": folder.resolve() for name, folder in mounts.items()}
+        self.record = Record()
+
+    def find(self, url_path: str) -> Path | None:
+        """The file an (unquoted) URL path names: the edit's own first, then a mount's. An
+        edit with its own `lib/` or `fonts/` folder was shadowed by ours (F-38)."""
+        places = [(self.root, url_path.lstrip("/"))]
+        for prefix, folder in self.mounts.items():
+            if url_path.startswith(prefix):
+                places.append((folder, url_path[len(prefix) :]))
+        for root, relative in places:
+            if root is None:
+                continue
+            target = (root / relative).resolve()
+            inside = target == root or root in target.parents  # blocks ../ traversal
+            if inside and target.is_file():
+                return target
+        return None
 
     def handle_error(
         self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
@@ -185,17 +239,6 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
 
-    def _file_for(self, url_path: str) -> Path | None:
-        root, relative = self._app.root, url_path.lstrip("/")
-        for prefix, folder in self._app.mounts.items():
-            if url_path.startswith(prefix):
-                root, relative = folder, url_path[len(prefix) :]
-        if root is None:
-            return None
-        target = (root / relative).resolve()
-        inside = target == root or root in target.parents  # blocks ../ traversal
-        return target if inside and target.is_file() else None
-
     def _respond(self, *, send_body: bool) -> None:
         url_path = unquote(urlsplit(self.path).path)
         route = self._app.routes.get(url_path)
@@ -223,15 +266,30 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_file(answer, send_body=send_body)
             else:
                 body, ctype = answer
+                if self.headers.get("Sec-Fetch-Dest") == "script":  # data made into a script
+                    sha = hashlib.sha256(body).hexdigest()
+                    self._app.record.add(unquote(self.path), Fetched("script", sha, None, b""))
                 self._head(HTTPStatus.OK, ctype, len(body), {})
                 if send_body:
                     self.wfile.write(body)
             return
-        file = self._file_for(url_path)
+        file = self._app.find(url_path)
         if file is None:
             self._send_text(HTTPStatus.NOT_FOUND, "not found", send_body=send_body)
             return
-        self._send_file(file, send_body=send_body)
+        self._send_file(file, send_body=send_body, data=self._note(url_path, file))
+
+    def _note(self, url_path: str, file: Path) -> bytes | None:
+        """Record the file this page load is about to get; its bytes if they were read whole."""
+        dest = self.headers.get("Sec-Fetch-Dest", "empty")
+        # A mount with a name of ours ("__assets") holds files named by their content.
+        if self.command != "GET" or url_path.startswith("/__") or dest in _UNSEEN:
+            return None
+        data = file.read_bytes() if file.stat().st_size <= _WHOLE else None
+        sha = cache.file_sha256(file) if data is None else hashlib.sha256(data).hexdigest()
+        text = data if data is not None and dest in ("document", "script", "style") else b""
+        self._app.record.add(url_path, Fetched(dest, sha, file, text))
+        return data
 
     def _send_text(self, status: HTTPStatus, text: str, *, send_body: bool) -> None:
         body = text.encode("utf-8")
@@ -239,8 +297,8 @@ class _Handler(BaseHTTPRequestHandler):
         if send_body:
             self.wfile.write(body)
 
-    def _send_file(self, file: Path, *, send_body: bool) -> None:
-        size = file.stat().st_size
+    def _send_file(self, file: Path, *, send_body: bool, data: bytes | None = None) -> None:
+        size = file.stat().st_size if data is None else len(data)
         ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         span = parse_range(self.headers.get("Range"), size)
         start, end = span if span else (0, size - 1)
@@ -252,7 +310,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._head(HTTPStatus.OK, ctype, length, {})
         if not send_body:
             return
-        with file.open("rb") as handle:
+        with file.open("rb") if data is None else io.BytesIO(data) as handle:
             handle.seek(start)
             remaining = length
             while remaining > 0:
@@ -271,6 +329,8 @@ class _Handler(BaseHTTPRequestHandler):
 @dataclass(frozen=True, slots=True)
 class LocalServer:
     port: int
+    record: Record  # what the page it serves fetched
+    find: Callable[[str], Path | None]  # the file an unquoted URL path names
 
     @property
     def origin(self) -> str:
@@ -278,6 +338,10 @@ class LocalServer:
 
     def url(self, path: str = "/") -> str:
         return f"{self.origin}/{path.lstrip('/')}"
+
+    def page(self, name: str) -> str:
+        """The URL of a file by its name: `take #2.html` is not a path and a fragment (F-37)."""
+        return self.url(quote(name))
 
 
 @contextmanager
@@ -308,7 +372,7 @@ def serve(
     )  # fmt: skip
     thread.start()
     try:
-        yield LocalServer(port=server.server_address[1])
+        yield LocalServer(server.server_address[1], server.record, server.find)
     finally:
         server.shutdown()
         server.server_close()

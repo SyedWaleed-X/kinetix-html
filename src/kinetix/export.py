@@ -33,6 +33,8 @@ if TYPE_CHECKING:  # playwright costs ~0.3 s to import: only pay for it when a p
     import numpy as np
     from playwright.sync_api import Page
 
+    from kinetix.serve import LocalServer
+
 # Measured (bench/bench_reedit.py, wolf edit, one keyframe changed): 1 s segments re-export
 # in 0.83 s warm vs 2.0 s for 2 s segments, for +6% file size (one more IDR per second);
 # 0.5 s is slower again (more encoder start-ups). An edit dirties whole segments, so this
@@ -101,17 +103,12 @@ def _page_call(page: Page, script: str, argument: object = None) -> Any:  # noqa
 
 
 @contextmanager
-def opened(edit: Path) -> Generator[tuple[Page, str, dict[str, Any]]]:
-    """Open an edit headless and wait until it is ready, in the warm session if one is
-    active (and we are on its thread), else in a one-shot browser.
-
-    Yields (page, browser name, info) where info is {width, height, fps, frames, htmlMode}.
-    The page may upload to `/__sink/<folder>/<file>` for any folder of the cache.
-    """
+def served(edit: Path) -> Generator[tuple[Page, str, dict[str, Any], LocalServer]]:
+    """`opened`, plus the server: its record is what this page load fetched."""
     active = session.ACTIVE
     if active is not None and active.on_thread():
-        with active.page(edit) as page:
-            yield page, active.browser_name, _page_call(page, _READY)
+        with active.page(edit) as (page, server):
+            yield page, active.browser_name, _page_call(page, _READY), server
         return
     from kinetix.browser import chromium_page
 
@@ -121,7 +118,19 @@ def opened(edit: Path) -> Generator[tuple[Page, str, dict[str, Any]]]:
         project.hosted(edit, sink=paths.cache_dir()) as server,
         chromium_page(project.page_url(server, edit), width=1280, height=720) as (page, name),
     ):
-        yield page, name, _page_call(page, _READY)
+        yield page, name, _page_call(page, _READY), server
+
+
+@contextmanager
+def opened(edit: Path) -> Generator[tuple[Page, str, dict[str, Any]]]:
+    """Open an edit headless and wait until it is ready, in the warm session if one is
+    active (and we are on its thread), else in a one-shot browser.
+
+    Yields (page, browser name, info) where info is {width, height, fps, frames, htmlMode}.
+    The page may upload to `/__sink/<folder>/<file>` for any folder of the cache.
+    """
+    with served(edit) as (page, name, info, _server):
+        yield page, name, info
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,11 +149,10 @@ class Plan:
     full_range: bool
 
 
-def _memo(edit: Path, out: Path, bitrate: int) -> Path:
-    stamp = project.fingerprint(edit, exclude=out)
-    # 3: out.mp4 states recorded before the timing check (ADR-098) and before the artefact
-    # check (V11-11) are never trusted again.
-    key = cache.key_of("export", 3, stamp, project.runtime_hash(), bitrate)
+def _memo(stamp: str, bitrate: int) -> Path:
+    # 4: memos from before the closure (V11-12), the artefact check (V11-11) or the timing
+    # check (ADR-098) are never trusted again.
+    key = cache.key_of("export", 4, stamp, project.runtime_hash(), bitrate)
     return cache.entry("exports", key, ".json")
 
 
@@ -159,7 +167,8 @@ class Rendered:
     plan: Plan
     edit: Path
     out: Path
-    bitrate: int
+    memo: Path  # where the plan is remembered: named by the files as they were BEFORE the page
+    # loaded (F-09: stamped again after the mux, the old picture was filed under new files)
     saved: str  # the plan as the export memo holds it (JSON): what `finish` splices
     rendered: int  # segments rendered by this call
     encoder: str
@@ -178,7 +187,7 @@ def render(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Rendered:
     if active is not None and not active.on_thread():
         return active.run(render, edit, out, bitrate=bitrate)
     started = time.perf_counter()
-    plan, rendered, ran = _plan(edit, out, bitrate)
+    plan, rendered, ran, memo = _plan(edit, out, bitrate)
     info = plan["info"]
     # Mixed here, not in finish: a reader running alongside the splice needs the file too.
     audio = str(_audio_track(edit, plan["audio"], info)) if plan["audio"] else ""
@@ -195,7 +204,7 @@ def render(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Rendered:
         ),
         edit=edit,
         out=out,
-        bitrate=bitrate,
+        memo=memo,
         saved=json.dumps(plan),
         rendered=rendered,
         encoder=ran.encoder,
@@ -209,38 +218,35 @@ def render(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Rendered:
 
 
 def _out_state(out: Path) -> list[object]:
-    stat = out.stat() if out.is_file() else None
-    return [str(out.resolve()), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1]
+    return [str(out.resolve()), *(cache.file_state(out) if out.is_file() else ())]
 
 
 def _file_states(edit: Path, sources: list[str]) -> list[list[object]]:
-    """(path, size, mtime) of media an edit uses. Media may live outside the project
+    """(path, `cache.file_state`) of media an edit uses. Media may live outside the project
     folder, where the project fingerprint cannot see it change."""
     states: list[list[object]] = []
     for name in sorted(set(sources)):
         file = (edit.parent / name).resolve()
-        stat = file.stat() if file.is_file() else None
-        states.append([str(file), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1])
+        states.append([str(file), *(cache.file_state(file) if file.is_file() else ())])
     return states
 
 
-def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pass]:
+def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pass, Path]:
     """Decide which segment files make up the export, rendering the missing ones.
 
-    Returns (what the export memo holds, segments rendered, the pass that finished). Reuses the
-    previous plan untouched when no file of the project changed.
+    Returns (what the export memo holds, segments rendered, the pass that finished, the memo).
+    Reuses the previous plan untouched when no file of the project changed.
     """
     runtime = project.runtime_hash()
-    stamp = project.fingerprint(edit, exclude=out)
-    memo = _memo(edit, out, bitrate)
+    memo = _memo(project.fingerprint(edit, exclude=out), bitrate)
     earlier_notes: list[str] = []
     if memo.is_file():
         saved: dict[str, Any] = json.loads(memo.read_text(encoding="utf-8"))
         earlier_notes = list(saved.get("notes", []))
         unchanged = saved["media"] == _file_states(edit, saved["sources"])
         if unchanged and all(Path(p).is_file() for p in saved["segments"]):
-            return saved, 0, _Pass(saved, 0, "", "none")
-    made = _render_missing(edit, stamp, runtime, bitrate)
+            return saved, 0, _Pass(saved, 0, "", "none"), memo
+    made = _render_missing(edit, out, runtime, bitrate)
     resumed: list[str] = []
     rendered = made.jobs
     if made.lost:
@@ -249,7 +255,7 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pa
         resumed = [f"{made.lost}; resumed from the last finished segment in a fresh browser"]
         if session.ACTIVE is not None:
             session.ACTIVE.restart()
-        made = _render_missing(edit, stamp, runtime, bitrate)
+        made = _render_missing(edit, out, runtime, bitrate)
         if made.lost:
             if session.ACTIVE is not None:
                 session.ACTIVE.restart()
@@ -261,7 +267,7 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pa
     }
     with cache.atomic_output(memo) as tmp:
         tmp.write_text(json.dumps(plan), encoding="utf-8")
-    return plan, rendered, made
+    return plan, rendered, made, memo
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,11 +286,18 @@ class _Pass:
     watching: Future[None] | None = None  # `artefact.follow`, finishing in the background
 
 
-def _render_missing(edit: Path, stamp: str, runtime: str, bitrate: int) -> _Pass:
+def _late(edit: Path) -> Path:
+    return cache.entry("exports", cache.key_of("late", str(edit)), ".json")
+
+
+def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
     cache.folder("segments")  # the page uploads into it by name
-    with opened(edit) as (page, browser, info):
-        page.evaluate("stamp => window.__kinetix.setFingerprint(stamp)", stamp)
+    late_memo = _late(edit)
+    late = json.loads(late_memo.read_text(encoding="utf-8")) if late_memo.is_file() else []
+    with served(edit) as (page, browser, info, server):
         described = _page_call(page, "n => window.__kinetix.plan(n)", _segment_frames(info))
+        closure = project.closure(edit, server, described, late, out)
+        planned = set(server.record.files)
         config = _page_call(page, "b => window.__kinetix.encoderConfig(b)", bitrate)
         # Segments are keyed by the encoder that made them (browser build + its resolved
         # config): Chrome 158's output differs in SPS and colour range, and a warm re-export
@@ -295,6 +308,7 @@ def _render_missing(edit: Path, stamp: str, runtime: str, bitrate: int) -> _Pass
         jobs, paths = [], []
         for segment in described["segments"]:
             parts = (runtime, bitrate, size, info["fps"], identity, segment["hash"])
+            parts = (*parts, *closure.bind(segment, server))
             path = cache.entry("segments", cache.key_of("segment", *parts), ".h264")
             paths.append(str(path))
             # Without the encoder's colour report a segment cannot be tagged: render it again.
@@ -344,6 +358,17 @@ def _render_missing(edit: Path, stamp: str, runtime: str, bitrate: int) -> _Pass
                 "hints": tuple(str(hint) for hint in report["hints"]),
             }
         assets = _page_call(page, "() => window.__kinetix.mediaSources()")
+        # Fetched only once frames were drawn: no segment above could be bound to it, the next
+        # plan is (it knows the path from here).
+        after = [p for p in server.record.files if p not in planned and not p.startswith("/__")]
+        if set(after) - set(late):
+            with cache.atomic_output(late_memo) as tmp:
+                tmp.write_text(json.dumps(sorted({*late, *after})), encoding="utf-8")
+        changed = list(server.record.changed)
+    if changed:  # frames drawn before and after it hold different bytes
+        for job in jobs:
+            cache.folder("segments").parent.joinpath(job["name"]).unlink(missing_ok=True)
+        raise KinetixError(f"{changed[0]} changed while the edit was rendering", fix="export again")
     absent = [Path(p).name for p in paths if not Path(p).is_file()]
     if absent:
         raise KinetixError(f"browser reported success but segments are missing: {absent[:3]}")
@@ -402,7 +427,7 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
         raise KinetixError(
             f"audio file not found: {missing[0]}", fix="path is relative to the edit"
         )
-    states = [[str(s), s.stat().st_size, s.stat().st_mtime_ns] for s in sources]
+    states = [[str(s), *cache.file_state(s)] for s in sources]
     key = cache.key_of("audio", MIX_VERSION, tracks, states, info["frames"], info["fps"])
     out = cache.entry("audio", key, ".m4a")
     if out.is_file():
@@ -573,8 +598,7 @@ def finish(done: Rendered) -> Export:
             mp4.check_grid(done.out, info["frames"], fps, fix="uv run kinetix doctor")
             flaws = _flaws(done, plan, watching.result())
         plan |= {"out": _out_state(done.out), "flaws": [asdict(flaw) for flaw in flaws]}
-        memo = _memo(done.edit, done.out, done.bitrate)
-        with cache.atomic_output(memo) as tmp:
+        with cache.atomic_output(done.memo) as tmp:
             tmp.write_text(json.dumps(plan), encoding="utf-8")
         # inspect_frames holds this file to the same check later (by its path).
         with cache.atomic_output(written(done.out)) as tmp:
@@ -706,7 +730,6 @@ def canary() -> Canary:
         seed = time.time_ns() % 1_000_003 / 1_000_003
         edit.write_text(_CANARY.format(frames=CANARY_FRAMES, seed=seed), encoding="utf-8")
         out = Path(tmp) / "canary.mp4"
-        memo = _memo(edit, out, bitrate)
         done = render(edit, out, bitrate=bitrate)
         segments = [Path(segment) for segment in done.plan.segments]
         try:
@@ -715,7 +738,7 @@ def canary() -> Canary:
             timing = mp4.video_timing(out)
         finally:
             looks = [artefact.look_path(segment) for segment in segments]
-            for leftover in [*segments, *looks, memo, written(out)]:
+            for leftover in [*segments, *looks, done.memo, written(out)]:
                 leftover.unlink(missing_ok=True)
     return Canary(
         frames=made.frames,
@@ -796,8 +819,11 @@ def render_sheet(edit: Path, spec: str, columns: int) -> tuple[Path, list[int]]:
         return active.run(render_sheet, edit, spec, columns)
     from kinetix import sheet
 
-    key = cache.key_of("render-sheet", project.fingerprint(edit), project.runtime_hash())
-    with opened(edit) as (page, _, info):
+    stamp = project.fingerprint(edit)
+    with served(edit) as (page, _, info, server):
+        fetched = {path: got.sha256 for path, got in server.record.files.items()}
+        media = _file_states(edit, _page_call(page, "() => window.__kinetix.mediaSources()"))
+        key = cache.key_of("render-sheet", stamp, fetched, media, project.runtime_hash())
         chosen = sheet.parse_frames(spec, info["frames"])
         rate = info["fps"][0] / info["fps"][1]
         labels = [f"{f}  {f / rate:.2f}s" for f in chosen]
