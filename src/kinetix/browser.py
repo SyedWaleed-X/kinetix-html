@@ -7,16 +7,21 @@ builds ship the proprietary H.264 encoder that WebCodecs export needs.
 from __future__ import annotations
 
 import os
+import shutil
+import sys
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kinetix import cache
 from kinetix.errors import KinetixError, page_start_error
 from kinetix.serve import serve
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, Page, Playwright
+    from playwright.sync_api import BrowserContext, Page, Playwright
 
 # None = Playwright's bundled Chromium (last resort: no H.264 WebCodecs encoder).
 CHANNELS: tuple[str | None, ...] = ("chrome", "msedge", None)
@@ -140,21 +145,121 @@ def probe_browser(timeout_ms: int = 30_000) -> BrowserProbe:
     return BrowserProbe(None, errors)
 
 
-def launch(pw: Playwright) -> tuple[Browser, str]:
-    """Launch the first available Chromium (system Chrome/Edge first), headless, tuned for
-    rendering. Returns (browser, "channel version"): the build is part of every segment's
-    cache key and of every export reply, because Chrome updates silently and its encoder
-    changed under us (158: no VUI timing, full-range colour; ADR-098)."""
+# A profile admits one Chrome at a time, so each concurrent browser takes the first free slot
+# under .kinetix-cache/browser/<n>/<channel>. Bounded: ~10 MB of shader caches per slot.
+MAX_SLOTS = 16
+# What survives from one browser to the next: compiled GPU programs, nothing else. No cookie,
+# storage, HTTP cache or setting of an earlier edit can reach a render (purity), and it costs
+# nothing: ae_showcase, 2,700 frames, 44.4 s on a kept profile and 44.8 s pruned to these
+# (throwaway: 74.8 s; bench/v11_11_spike.py).
+GPU_CACHES = frozenset(
+    {
+        *("GPUCache", "ShaderCache", "GrShaderCache", "GraphiteDawnCache"),
+        *("DawnGraphiteCache", "DawnWebGPUCache"),
+    }
+)
+# A Chrome that has just exited holds its files for a moment (Windows): wait, then look elsewhere.
+_PRUNE_WAIT_S = 2.0
+
+
+def _try_lock(handle: int) -> bool:
+    """An OS lock on an open file: released by the OS when its process dies, however it dies."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+@contextmanager
+def profile_slot(*, skip: frozenset[int] = frozenset()) -> Generator[Path]:
+    """The first profile folder no other process (or browser of this one) is using."""
+    root = cache.folder("browser")
+    for number in range(MAX_SLOTS):
+        if number in skip:
+            continue
+        with (root / f"{number}.lock").open("a+b") as held:
+            if not _try_lock(held.fileno()):
+                continue
+            yield root / str(number)
+            return  # closing the file releases the lock
+    raise KinetixError(
+        f"all {MAX_SLOTS} browser profiles are in use", fix="close some running kinetix commands"
+    )
+
+
+def _prune(profile: Path) -> bool:
+    """Delete everything in ``profile`` but its GPU caches. False: a process has it open (an
+    orphaned Chrome still running on it)."""
+    deadline = time.monotonic() + _PRUNE_WAIT_S
+    while True:
+        try:
+            for top in [*profile.glob("*"), *(profile / "Default").glob("*")]:
+                if top.name in GPU_CACHES or top.name == "Default":
+                    continue
+                if top.is_dir() and not top.is_symlink():
+                    shutil.rmtree(top)
+                else:
+                    top.unlink()
+        except FileNotFoundError:
+            continue  # its owner, exiting, deleted it first
+        except PermissionError:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.05)
+            continue
+        return True
+
+
+@contextmanager
+def launched(pw: Playwright) -> Generator[tuple[BrowserContext, str]]:
+    """The first available Chromium (system Chrome/Edge first), headless, tuned for rendering,
+    on a kept profile (ADR-103). Yields (context, "channel version"): the build is part of
+    every segment's cache key and of every export reply, because Chrome updates silently and
+    its encoder changed under us (158: no VUI timing, full-range colour; ADR-098)."""
     from playwright.sync_api import Error as PlaywrightError
 
     failures: list[str] = []
     for channel in CHANNELS:
         label = channel or "chromium"
-        try:
-            browser = pw.chromium.launch(channel=channel, headless=True, args=render_args())
-            return browser, f"{label} {browser.version}"
-        except PlaywrightError as exc:
-            failures.append(f"{label}: {str(exc).splitlines()[0]}")
+        busy: frozenset[int] = frozenset()
+        while True:
+            with profile_slot(skip=busy) as slot:
+                profile = slot / label
+                context: BrowserContext | None = None
+                if not _prune(profile):
+                    failures.append(f"{label}: profile {slot.name} is held by an orphaned browser")
+                else:
+                    try:
+                        # Program caches only persist for a profile's own context, not for the
+                        # incognito ones browser.new_context() makes.
+                        context = pw.chromium.launch_persistent_context(
+                            str(profile), channel=channel, headless=True, args=render_args()
+                        )
+                    except PlaywrightError as exc:
+                        failures.append(f"{label}: {str(exc).splitlines()[0]}")
+                if context is not None:
+                    running = context.browser
+                    if running is None:  # only connect_over_cdp contexts have none
+                        raise KinetixError(f"{label} did not say which build it is")
+                    try:
+                        yield context, f"{label} {running.version}"
+                    finally:
+                        context.close()
+                    return
+                busy |= {int(slot.name)}
+            # A missing browser fails on any profile; a locked profile only on that one.
+            if not failures[-1].endswith(("orphaned browser", "has been closed")):
+                break
+            if len(busy) >= 3:
+                break
     raise KinetixError(
         f"no Chromium could be launched ({'; '.join(failures)})",
         fix="install Google Chrome, or run: uv run playwright install chromium",
@@ -175,14 +280,11 @@ def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page,
     def record_error(error: object) -> None:  # Playwright cannot wrap a bare list.append
         page_errors.append(error)
 
-    with sync_playwright() as pw:
-        browser, label = launch(pw)
-        try:
-            page = browser.new_page(viewport={"width": width, "height": height})
-            page.on("pageerror", record_error)
-            page.goto(url)
-            if page_errors:
-                raise page_start_error(page_errors[0])
-            yield page, label
-        finally:
-            browser.close()
+    with sync_playwright() as pw, launched(pw) as (context, label):
+        page = context.new_page()
+        page.set_viewport_size({"width": width, "height": height})
+        page.on("pageerror", record_error)
+        page.goto(url)
+        if page_errors:
+            raise page_start_error(page_errors[0])
+        yield page, label

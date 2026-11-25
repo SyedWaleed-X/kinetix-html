@@ -360,6 +360,22 @@
     })();
     const SOFTWARE_GL = /swiftshader|llvmpipe|software|basic render/i.test(RENDERER);
     if (!gl) throw new Error('WebGL2 is not available');
+    // A GPU reset (driver crash, TDR, sleep) turns every later GL call into a silent no-op: an
+    // export went black from there on and succeeded (F-02). Nothing may deliver a frame drawn
+    // on a lost context: renderFrame, every segment's end and every read-back check this.
+    canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      errorBox.textContent = 'the GPU was reset (WebGL context lost): reload the page';
+    });
+    function gpuAlive(f) {
+      if (!gl.isContextLost()) return;
+      const error = new Error(`the GPU was reset (WebGL context lost) at frame ${f}`);
+      error.gpuReset = f;
+      throw error;
+    }
+    // isContextLost() only knows what the GPU process has already reported; getError() is a
+    // round trip, so a loss at any earlier draw or capture is known once it returns.
+    function gpuConfirmed(f) { gl.getError(); gpuAlive(f); }
     const HTML_IN_CANVAS = typeof gl.texElementSubImage2D === 'function' && typeof canvas.requestPaint === 'function';
     // Without HTML-in-Canvas a canvas's children are fallback content and get no layout:
     // every layer measured 0x0 and its frame failed (any browser but the export's Chrome,
@@ -458,27 +474,44 @@
       }`;
     const PASS_THROUGH = 'vec4 pixel(vec2 uv) { return tex(uv); }';
 
-    const programs = new Map(); // tail + shader source -> { program, locations }
-    function programFor(source, tail = TAIL) {
-      const id = (tail === TAIL ? '' : 'blur:') + source;
+    // Linking a program blocks the page for as long as the driver compiles (one ANGLE link of
+    // a showcase shader took 20-30 s), but only when its status is read. So programs are
+    // STARTED without reading anything (the driver compiles them all at once, on its own
+    // threads) and read when first needed (ADR-103). Never polled: a program whose
+    // COMPLETION_STATUS_KHR is polled until it is done is not written to Chrome's disk cache
+    // (measured on 158: 24 s again in every process, 0.1 s when LINK_STATUS alone waits;
+    // bench/v11_11_spike.py).
+    const programs = new Map(); // tail + shader source -> { program, shaders, source, linked, locations }
+    const programId = (source, tail) => (tail === TAIL ? '' : 'blur:') + source;
+    function startProgram(source, tail = TAIL) {
+      const id = programId(source, tail);
       let entry = programs.get(id);
       if (entry) return entry;
       const program = gl.createProgram();
-      for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, HEAD + source + tail]]) {
+      const shaders = [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, HEAD + source + tail]].map(([type, text]) => {
         const shader = gl.createShader(type);
         gl.shaderSource(shader, text); gl.compileShader(shader);
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-          throw new Error(`GLSL error: ${gl.getShaderInfoLog(shader)}\n--- your shader ---\n${source}`);
-        }
         gl.attachShader(program, shader);
-      }
+        return shader;
+      });
       gl.bindAttribLocation(program, 0, 'corner');
       gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
-      entry = { program, locations: new Map() };
+      entry = { program, shaders, source, linked: false, locations: new Map() };
       programs.set(id, entry);
       return entry;
     }
+    function finishProgram(entry) { // blocks until the driver is done
+      if (entry.linked) return entry;
+      if (!gl.getProgramParameter(entry.program, gl.LINK_STATUS)) {
+        const bad = entry.shaders.find((shader) => !gl.getShaderParameter(shader, gl.COMPILE_STATUS));
+        throw new Error(bad ? `GLSL error: ${gl.getShaderInfoLog(bad)}\n--- your shader ---\n${entry.source}`
+          : `GLSL link error: ${gl.getProgramInfoLog(entry.program)}\n--- your shader ---\n${entry.source}`);
+      }
+      for (const shader of entry.shaders) gl.deleteShader(shader);
+      entry.linked = true;
+      return entry;
+    }
+    const programFor = (source, tail = TAIL) => finishProgram(startProgram(source, tail));
     const locate = (entry, name) => {
       if (!entry.locations.has(name)) entry.locations.set(name, gl.getUniformLocation(entry.program, name));
       return entry.locations.get(name);
@@ -497,6 +530,14 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       return texture;
+    }
+    // Everything composited is premultiplied (BLENDS, HEAD), but an upload is converted to
+    // STRAIGHT alpha unless told otherwise: every translucent DOM or canvas pixel was drawn at
+    // full colour (rgba(255,90,20,.25) on black gave (255,92,20), truth (64,23,5); F-01).
+    // Never for video: it is opaque, and the flag would take it off the GPU-copy path.
+    function uploading(texture, premultiply) {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
     }
     // Two full-frame targets. Draws accumulate in one; a post pass reads it and writes the
     // other, then they swap. The canvas itself is only written once, at the end.
@@ -903,11 +944,15 @@
     }).join('')).toString(36);
 
     // The identity of a frame: every value that can change its pixels, as one string.
+    // `still` is the same without the frame number every command carries: two frames with the
+    // same `still` must look the same (a shader that reads frame/time keeps its number).
+    const readsClock = (sh) => Boolean(sh) && (sh.clock ??= /\b(?:frame|time)\b/.test(sh.source));
     function describe(commands, f, cssKey) {
-      const parts = [];
+      const parts = [], still = [];
+      const put = (c, make) => { parts.push(make(c.local)); still.push(make(readsClock(c.shader) ? c.local : '')); };
       const num = (v, d) => (v === undefined ? d : typeof v === 'number' ? v : v.join(','));
       for (const c of commands) {
-        if (c.op === 'clear') { parts.push(`C${c.color}`); continue; }
+        if (c.op === 'clear') { put(c, () => `C${c.color}`); continue; }
         const sh = c.shader ? c.shader.key : '-';
         const un = c.uniforms ? Object.entries(c.uniforms).map(([k, v]) => `${k}=${num(v)}`).join(';') : '';
         // outerHTML carries text, attributes and inline styles (which is where GSAP and
@@ -916,15 +961,22 @@
           : r.kind === 'html' ? `h${hash53(htmlState(r.el, f)).toString(36)}.${cssKey}`
             : `c${r.id}:${key !== undefined ? num(key) : `opaque.${fingerprint}.${f}`}`);
         const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
-        if (c.op !== 'draw') { parts.push(`${c.op}|${sh}|${un}|${c.local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
+        if (c.op !== 'draw') { put(c, (local) => `${c.op}|${sh}|${un}|${local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
         const mixed = (c.next ? `~${c.mix}` : '') + (c.flow ? `~${what(c.flow.resource, c.flow.sourceFrame)}` : '')
           + (c.prev ? `~mb${shutterOf(c)}:${['x', 'y', 'w', 'h', 'scale', 'rotation'].map((k) => num(c.prev[k], k)).join(',')}` : '');
-        parts.push(`D|${what(c.resource, c.sourceFrame, c.key)}${mixed}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
+        const id = what(c.resource, c.sourceFrame, c.key); // once: an html layer's is its whole markup
+        put(c, (local) => `D|${id}${mixed}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
           + `${num(c.h, 'h')}|${num(c.scale, 1)}|${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|`
-          + `${c.blend || ''}|${sh}|${un}|${c.local}|${ex}`);
+          + `${c.blend || ''}|${sh}|${un}|${local}|${ex}`);
       }
-      return parts.join('\n');
+      return { text: parts.join('\n'), still: still.join('\n') };
     }
+    // Nothing but (near) black can come out of these commands: the edit asked for black.
+    const declaresBlack = (commands) => {
+      const last = commands.findLast((c) => c.op === 'clear');
+      return (!last || Math.max(...last.color) <= 0.06)
+        && commands.every((c) => c.op === 'clear' || (c.op !== 'post' && c.opacity === 0));
+    };
 
     // ---- execute: resolve async inputs, then draw ----------------------------------------
     // One browser rendering update: drawable children are re-snapshotted, then `paint` fires.
@@ -946,7 +998,7 @@
 
     // Where export time goes, per phase (ms), so a slow export says why. A few real.now()
     // calls per frame: negligible next to any phase measured.
-    const PHASES = ['record', 'video', 'dom', 'draw', 'capture', 'wait'];
+    const PHASES = ['compile', 'record', 'video', 'dom', 'draw', 'capture', 'wait'];
     let prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
     async function prepare(commands) {
       const stale = [];
@@ -969,7 +1021,7 @@
             if (!r.pool.includes(slot)) r.pool.push(slot);
             const t0 = real.now();
             const frame = await r.decode(u.sourceFrame);
-            gl.bindTexture(gl.TEXTURE_2D, slot.texture);
+            uploading(slot.texture, false);
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
             frame.close();
             prof.video += real.now() - t0;
@@ -982,7 +1034,7 @@
           if (content !== r.uploaded && !stale.includes(r)) { stale.push(r); r.next = content; }
         } else {
           r.texture ||= newTexture();
-          gl.bindTexture(gl.TEXTURE_2D, r.texture);
+          uploading(r.texture, true);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, r.source);
           u.texture = r.texture;
         }
@@ -999,7 +1051,7 @@
           const w = Math.ceil(box.width), h = Math.ceil(box.height);
           if (!w || !h) throw new Error('an html layer has zero size: give the element a width/height or content');
           r.texture ||= newTexture();
-          gl.bindTexture(gl.TEXTURE_2D, r.texture);
+          uploading(r.texture, true);
           if (r.naturalSize[0] !== w || r.naturalSize[1] !== h) {
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
             r.naturalSize = [w, h];
@@ -1104,6 +1156,27 @@
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
+    function poseOf(resource, p) { // a draw's layer->clip matrix and its box, in px
+      const natural = resource.naturalSize, full = resource.kind !== 'html';
+      const w = p.w ?? (full ? WIDTH : natural[0]), h = p.h ?? (full ? HEIGHT : natural[1]);
+      return [toClip(p.x ?? WIDTH / 2, p.y ?? HEIGHT / 2, w, h, p.scale ?? 1, p.rotation ?? 0), w, h];
+    }
+
+    // The programs a frame's commands run, as programs-map ids (known from planning alone).
+    function programsOf(commands, into) {
+      into.set(programId(PASS_THROUGH, TAIL), [PASS_THROUGH, TAIL]);
+      for (const c of commands) {
+        if (c.op === 'clear') continue;
+        const source = c.shader ? c.shader.source : PASS_THROUGH;
+        // An html layer's size is unknown until its first snapshot: then either may run.
+        const html = c.op === 'draw' && c.resource.kind === 'html';
+        const blur = c.prev && (html
+          || blurOf(poseOf(c.resource, c)[0], poseOf(c.resource, c.prev)[0], shutterOf(c)));
+        if (blur) into.set(programId(source, BLUR_TAIL), [source, BLUR_TAIL]);
+        if (!blur || html) into.set(programId(source, TAIL), [source, TAIL]);
+      }
+    }
+
     function execute(commands, f) {
       let current = 0;
       gl.viewport(0, 0, WIDTH, HEIGHT);
@@ -1124,16 +1197,11 @@
           current = 1 - current;
         } else {
           const natural = c.resource.naturalSize;
-          const full = c.resource.kind !== 'html';
-          const pose = (p) => {
-            const w = p.w ?? (full ? WIDTH : natural[0]), h = p.h ?? (full ? HEIGHT : natural[1]);
-            return [toClip(p.x ?? WIDTH / 2, p.y ?? HEIGHT / 2, w, h, p.scale ?? 1, p.rotation ?? 0), w, h];
-          };
-          const [matrix, w, h] = pose(c);
+          const [matrix, w, h] = poseOf(c.resource, c);
           c.box = [w, h];
           const scaleUv = c.resource.kind === 'html' ? [1, 1] : fitScale(c.fit, [w, h], natural);
           const source = c.shader ? c.shader.source : PASS_THROUGH;
-          const blur = c.prev && blurOf(matrix, pose(c.prev)[0], shutterOf(c));
+          const blur = c.prev && blurOf(matrix, poseOf(c.resource, c.prev)[0], shutterOf(c));
           if (blur) run(programFor(source, BLUR_TAIL), c, f, blur.box, c.texture, false, scaleUv, blur);
           else run(programFor(source), c, f, matrix, c.texture, false, scaleUv);
         }
@@ -1145,13 +1213,19 @@
     }
 
     async function renderFrame(f) {
-      let t = real.now();
-      const commands = record(f);
-      prof.record += real.now() - t;
-      await prepare(commands);
-      t = real.now();
-      execute(commands, f);
-      prof.draw += real.now() - t;
+      try {
+        let t = real.now();
+        const commands = record(f);
+        prof.record += real.now() - t;
+        await prepare(commands);
+        t = real.now();
+        execute(commands, f);
+        prof.draw += real.now() - t;
+      } catch (error) {
+        gpuAlive(f); // a lost context fails as "upload failed" or "GLSL error: null": name the cause
+        throw error;
+      }
+      gpuAlive(f);
     }
 
     // H.264 level (hex, for the avc1 codec string) that fits a size and rate: the smallest
@@ -1168,125 +1242,120 @@
 
     // ---- host interface (export, planning, inspection) ------------------------------------
     let currentFrame = -1;
-    const host = {
-      info: { width: WIDTH, height: HEIGHT, fps: FPS, frames: FRAMES, htmlMode: HTML_IN_CANVAS ? 'html-in-canvas' : 'foreignObject' },
-      ready: null,
-      setFingerprint(value) { fingerprint = value; },
-      // Every media file the edit reads, so the host can notice one changing on disk.
-      mediaSources: () => [...resources.filter((r) => r.kind === 'video').map((r) => r.src), ...audioTracks.map((t) => t.src)],
-      // Resolves once frame f is fully drawn. Calls must not overlap: await each one.
-      async seekFrame(f) {
-        const target = clamp(Math.round(f), 0, FRAMES - 1);
-        if (target < pumped && stateful()) {
-          throw new Error(`frame ${target} is behind frame ${pumped}, and this edit runs requestAnimationFrame code `
-            + 'that carries state, which cannot run backwards: render it from a freshly loaded page (export and '
-            + 'render_frames do), or keep its state a function of the frame');
-        }
-        await renderFrame(target);
-        currentFrame = target;
-      },
-      // Cache keys for every segment WITHOUT rendering anything: run the callbacks, hash the
-      // commands. Microseconds per frame, so a 20-minute edit plans in seconds.
-      plan(segmentFrames) {
-        const cssKey = stylesKey();
-        const segments = [];
-        let live = null; // rAF-driven code: known once frame 0 has run (after GSAP's takeover)
-        for (let start = 0; start < FRAMES; start += segmentFrames) {
-          const end = Math.min(start + segmentFrames, FRAMES);
-          let a = 0, b = 0;
-          for (let f = start; f < end; f++) {
-            let text = describe(record(f, true), f, cssKey);
-            if (live === null) live = stateful();
-            // No command describes what rAF code drew: such frames are tied to the files.
-            if (live) text += `
-R${fingerprint}.${f}`;
-            a = hash53(text, a); b = hash53(text, b ^ 0x9e3779b9);
+    const planned = []; // what plan() learned: { start, end, needs: id -> [source, tail] } per segment
+    // The page's own preview draw and the host's draws share textures, the clock and the canvas:
+    // overlapped, one recycles a texture the other is about to draw (an export's frame 0 showed
+    // the wrong clip frames, intermittently). Every draw runs alone, in the order asked, and
+    // a host's call cancels the page's first preview draw if it has not started (nobody looks
+    // at an export's page, and on rAF code it would rewind).
+    let lane = Promise.resolve(); // settles when the last draw queued is done; never rejects
+    const alone = (work) => {
+      const done = lane.then(work);
+      lane = done.then(() => {}, () => {}); // the failure is the caller's, not the next one's
+      return done;
+    };
+    const hosted = (work) => { real.clear(firstShow); return alone(work); };
+    let firstShow = 0; // timer of the page's first preview draw
+    async function seek(f) {
+      const target = clamp(Math.round(f), 0, FRAMES - 1);
+      if (target < pumped && stateful()) {
+        throw new Error(`frame ${target} is behind frame ${pumped}, and this edit runs requestAnimationFrame code `
+          + 'that carries state, which cannot run backwards: render it from a freshly loaded page (export and '
+          + 'render_frames do), or keep its state a function of the frame');
+      }
+      await renderFrame(target);
+      currentFrame = target;
+    }
+    async function exportRun(jobs, options) {
+      // No wait in an export may be open-ended. A GPU-side failure left a decode or the
+      // encoder's 'dequeue' pending forever (a draft hung > 10 minutes; an ae_showcase export
+      // sat 200 minutes). One watchdog covers every await: nothing moving for STALL_MS fails
+      // the export, naming the stage it stalled in (V11-00).
+      const STALL_MS = options.stallMs || 30000;
+      let stage = 'checking the encoder', beat = real.now(), settled = false, stalled = null;
+      const step = (what) => { stage = what; beat = real.now(); };
+      const watchdog = new Promise((_, reject) => { stalled = reject; });
+      watchdog.catch(() => {});
+      let due = 0;
+      const arm = (ms) => { due = real.now() + ms; real.timeout(tick, ms); };
+      const tick = () => {
+        if (settled) return;
+        // A timer this late means the page itself was busy, in practice linking a program
+        // (one took 29.98 s; F-07): that is work, not a wait nobody answers.
+        const late = real.now() - due;
+        if (late > 100) beat += late;
+        const idle = real.now() - beat;
+        if (idle < STALL_MS) { arm(Math.min(1000, STALL_MS - idle + 1)); return; }
+        stalled(new Error(`export stalled: nothing moved for ${(idle / 1000).toFixed(0)} s while ${stage} `
+          + '(a video decode or the GPU stopped answering); render that frame alone with '
+          + 'kinetix render-frames <edit> <frame> to see its error'));
+      };
+      arm(Math.min(1000, STALL_MS));
+      const guard = (promise) => Promise.race([promise, watchdog]);
+      try {
+        const config = options.config || await guard(host.encoderConfig(options.bitrate, options.latencyMode));
+        const started = real.now();
+        prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
+        // One encoder for the whole run, an IDR forced at each segment's first frame. A fresh
+        // encoder per segment (configure + flush + close) cost ~120 ms per 1 s segment: 88 fps
+        // vs 138 at 3 s segments (bench/bench_parallel.py). An IDR resets every reference, so
+        // all of a segment's bytes come out before the next segment's IDR: a segment is
+        // complete, and uploads while the next renders, as soon as a later chunk arrives.
+        // Each IDR carries its own SPS/PPS (checked in tests), so segments still splice by
+        // byte concat and any cached segment can start a file.
+        const stamp = (f) => Math.round((f * 1e6) / RATE);
+        let wake = null; // resolves a pending wait when the encoder fails
+        const ordered = [...jobs].sort((a, b) => a.start - b.start);
+        // Every program of every job is started now, none is waited for until the segment
+        // that needs it: the driver compiles the slow ones while earlier segments render.
+        const needs = ordered.map(({ start, end }) => planned.filter((p) => p.start < end && start < p.end)
+          .flatMap((p) => [...p.needs.values()]));
+        for (const list of needs) for (const [source, tail] of list) startProgram(source, tail);
+        const compile = async (list) => {
+          const t = real.now();
+          for (const [source, tail] of list) {
+            const entry = startProgram(source, tail);
+            if (entry.linked) continue;
+            step('compiling shaders');
+            finishProgram(entry);
+            await new Promise((resolve) => { real.timeout(resolve, 0); });
           }
-          segments.push({ start, end, hash: a.toString(36) + b.toString(36) });
-        }
-        return {
-          ...host.info, segments, audio: audioTracks, stateful: Boolean(live),
-          scenes: scenes.map(({ name, start, end }) => ({ name, start, end })),
+          prof.compile += real.now() - t;
         };
-      },
-      // The encoder an export uses, resolved before anything renders: with the browser build
-      // it is part of every segment's cache key, so two encoders' output never splices into
-      // one stream (Chrome 158 changed its SPS and its colour range, ADR-098).
-      async encoderConfig(bitrate, latencyMode) {
-        const config = { codec: `avc1.6400${avcLevel(WIDTH, HEIGHT, RATE)}`, width: WIDTH, height: HEIGHT, framerate: RATE, bitrate };
-        for (const hardwareAcceleration of ['prefer-hardware', 'prefer-software']) {
-          if ((await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
-            return { ...config, hardwareAcceleration, latencyMode: latencyMode || 'quality', avc: { format: 'annexb' } };
-          }
-        }
-        throw new Error(`no H.264 encoder for ${WIDTH}x${HEIGHT} at ${RATE.toFixed(2)} fps (${config.codec}) in this browser: `
-          + 'check with uv run kinetix doctor; a smaller size or frame rate may fit');
-      },
-      async exportSegments(jobs, options) {
-        // No wait in an export may be open-ended. A GPU-side failure left a decode or the
-        // encoder's 'dequeue' pending forever (a draft hung > 10 minutes; an ae_showcase export
-        // sat 200 minutes). One watchdog covers every await: nothing moving for STALL_MS fails
-        // the export, naming the stage it stalled in (V11-00).
-        const STALL_MS = options.stallMs || 30000;
-        let stage = 'checking the encoder', beat = real.now(), settled = false, stalled = null;
-        const step = (what) => { stage = what; beat = real.now(); };
-        const watchdog = new Promise((_, reject) => { stalled = reject; });
-        watchdog.catch(() => {});
-        const tick = () => {
-          if (settled) return;
-          const idle = real.now() - beat;
-          if (idle < STALL_MS) { real.timeout(tick, Math.min(1000, STALL_MS - idle + 1)); return; }
-          stalled(new Error(`export stalled: nothing moved for ${(idle / 1000).toFixed(0)} s while ${stage} `
-            + '(a video decode or the GPU stopped answering); render that frame alone with '
-            + 'kinetix render-frames <edit> <frame> to see its error'));
+        const owner = (timestamp) => {
+          for (let i = ordered.length - 1; i >= 0; i--) if (timestamp >= stamp(ordered[i].start)) return i;
+          return 0;
         };
-        real.timeout(tick, Math.min(1000, STALL_MS));
-        const guard = (promise) => Promise.race([promise, watchdog]);
+        const parts = ordered.map(() => []);
+        const uploads = [];
+        let open = 0, failure = null, colorSpace = null;
+        const upload = (i) => {
+          const { name } = ordered[i];
+          uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts[i]) }).then((response) => {
+            if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
+          }));
+          parts[i] = null;
+        };
+        const encoder = new VideoEncoder({
+          output: (chunk, metadata) => {
+            // What the encoder wrote, which its stream no longer says: Chrome 158's hardware
+            // encoder writes full-range BT.709 and no colour VUI at all (measured).
+            if (!colorSpace && metadata && metadata.decoderConfig && metadata.decoderConfig.colorSpace) {
+              colorSpace = metadata.decoderConfig.colorSpace;
+            }
+            const i = owner(chunk.timestamp);
+            while (open < i) upload(open++);
+            const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); parts[i].push(bytes);
+          },
+          error: (e) => { failure = e; if (wake) wake(); },
+        });
+        encoder.configure(config);
+        const segmentMs = [];
+        let lost = null; // the GPU reset that ended this run early
         try {
-          const config = options.config || await guard(this.encoderConfig(options.bitrate, options.latencyMode));
-          const started = real.now();
-          prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
-          // One encoder for the whole run, an IDR forced at each segment's first frame. A fresh
-          // encoder per segment (configure + flush + close) cost ~120 ms per 1 s segment: 88 fps
-          // vs 138 at 3 s segments (bench/bench_parallel.py). An IDR resets every reference, so
-          // all of a segment's bytes come out before the next segment's IDR: a segment is
-          // complete, and uploads while the next renders, as soon as a later chunk arrives.
-          // Each IDR carries its own SPS/PPS (checked in tests), so segments still splice by
-          // byte concat and any cached segment can start a file.
-          const stamp = (f) => Math.round((f * 1e6) / RATE);
-          let wake = null; // resolves a pending wait when the encoder fails
-          const ordered = [...jobs].sort((a, b) => a.start - b.start);
-          const owner = (timestamp) => {
-            for (let i = ordered.length - 1; i >= 0; i--) if (timestamp >= stamp(ordered[i].start)) return i;
-            return 0;
-          };
-          const parts = ordered.map(() => []);
-          const uploads = [];
-          let open = 0, failure = null, colorSpace = null;
-          const upload = (i) => {
-            const { name } = ordered[i];
-            uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts[i]) }).then((response) => {
-              if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
-            }));
-            parts[i] = null;
-          };
-          const encoder = new VideoEncoder({
-            output: (chunk, metadata) => {
-              // What the encoder wrote, which its stream no longer says: Chrome 158's hardware
-              // encoder writes full-range BT.709 and no colour VUI at all (measured).
-              if (!colorSpace && metadata && metadata.decoderConfig && metadata.decoderConfig.colorSpace) {
-                colorSpace = metadata.decoderConfig.colorSpace;
-              }
-              const i = owner(chunk.timestamp);
-              while (open < i) upload(open++);
-              const bytes = new Uint8Array(chunk.byteLength); chunk.copyTo(bytes); parts[i].push(bytes);
-            },
-            error: (e) => { failure = e; if (wake) wake(); },
-          });
-          encoder.configure(config);
-          const segmentMs = [];
-          for (const { start, end } of ordered) {
+          for (const [i, { start, end }] of ordered.entries()) {
             const segmentStarted = real.now();
+            await compile(needs[i]);
             for (let f = start; f < end; f++) {
               if (failure) throw failure;
               step(`rendering frame ${f}`);
@@ -1308,28 +1377,183 @@ R${fingerprint}.${f}`;
                 prof.wait += real.now() - t;
               }
             }
+            // Before any later segment opens (which uploads this one): no frame of it was
+            // captured from a lost context.
+            gpuConfirmed(end - 1);
             segmentMs.push(Math.round(real.now() - segmentStarted));
           }
-          step('flushing the encoder');
-          await guard(encoder.flush()); encoder.close();
-          if (failure) throw failure;
-          while (open < ordered.length) upload(open++);
-          step('uploading the segments');
-          await guard(Promise.all(uploads));
-          if (SOFTWARE_GL) {
-            hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
-              + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
-              + 'export at 720p, drop passes nobody sees, or fix the GPU driver (uv run kinetix doctor)');
+        } catch (error) {
+          let cause = error; // the encoder may be the first to notice a dead GPU process
+          if (cause.gpuReset === undefined) {
+            try { gpuConfirmed(ordered[segmentMs.length].start); } catch (reset) { cause = reset; }
           }
-          const { hardwareAcceleration } = config;
-          return { hardwareAcceleration, colorSpace, ms: real.now() - started, phases: prof, segmentMs, hints: [...hints] };
-        } finally {
-          settled = true;
+          if (cause.gpuReset === undefined) throw error;
+          lost = { frame: cause.gpuReset, message: cause.message };
         }
+        step('flushing the encoder');
+        if (lost) {
+          // Keep what finished before the reset: the host resumes after it. The encoder may
+          // have died with the GPU; then only what already came out is kept.
+          if (encoder.state === 'configured') {
+            const flushed = encoder.flush().catch((e) => { lost.message += ` (the encoder too: ${e.message})`; });
+            await Promise.race([flushed, new Promise((resolve) => { real.timeout(resolve, 5000); })]);
+          }
+          if (encoder.state !== 'closed') encoder.close();
+          const whole = failure ? open : segmentMs.length;
+          while (open < whole) upload(open++);
+          const refused = (await guard(Promise.allSettled(uploads))).find((r) => r.status === 'rejected');
+          if (refused) throw refused.reason;
+          return { lost, colorSpace };
+        }
+        await guard(encoder.flush()); encoder.close();
+        if (failure) throw failure;
+        while (open < ordered.length) upload(open++);
+        step('uploading the segments');
+        await guard(Promise.all(uploads));
+        if (SOFTWARE_GL) {
+          hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
+            + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
+            + 'export at 720p, drop passes nobody sees, or fix the GPU driver (uv run kinetix doctor)');
+        }
+        const { hardwareAcceleration } = config;
+        return { hardwareAcceleration, colorSpace, ms: real.now() - started, phases: prof, segmentMs, hints: [...hints] };
+      } finally {
+        settled = true;
+      }
+    }
+    async function measure(frames, plates) {
+      const W = WIDTH, H = HEIGHT, STRIDE = 3, BINS = 1024, GRID_X = 32, GRID_Y = 18;
+      const full = new Uint8Array(W * H * 4), plate = new Uint8Array(W * H * 4);
+      const linear = Float32Array.from({ length: 256 }, (_, i) => {
+        const c = i / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      const isHtml = (c) => c.op === 'draw' && c.resource.kind === 'html';
+      const lum = (px, i) => 0.2126 * linear[px[i]] + 0.7152 * linear[px[i + 1]] + 0.0722 * linear[px[i + 2]];
+      const median = (hist, count) => {
+        let seen = 0;
+        for (let i = 0; i < BINS; i++) { seen += hist[i]; if (seen * 2 >= count) return (i + 0.5) / BINS; }
+        return 1;
+      };
+      const results = [];
+      for (const [f, wantPlate] of frames) {
+        const commands = record(f);
+        if (!commands.some(isHtml)) continue;
+        await prepare(commands);
+        execute(commands, f);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, full);
+        execute(commands.filter((c) => !isHtml(c)), f);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, plate);
+        gpuConfirmed(f);
+        const textHist = new Uint32Array(BINS), plateHist = new Uint32Array(BINS);
+        const grid = new Uint32Array(GRID_X * GRID_Y);
+        let count = 0, samples = 0;
+        for (let y = 0; y < H; y += STRIDE) {
+          for (let x = 0; x < W; x += STRIDE) {
+            const i = (y * W + x) * 4;
+            samples++;
+            // ~20 levels per channel: type cores, not a halo of glow or anti-aliasing.
+            if (Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1])
+              + Math.abs(full[i + 2] - plate[i + 2]) < 60) continue;
+            textHist[Math.min(BINS - 1, Math.floor(lum(full, i) * BINS))]++;
+            plateHist[Math.min(BINS - 1, Math.floor(lum(plate, i) * BINS))]++;
+            // readPixels rows run bottom-up: flip to the picture's top-down rows.
+            const row = Math.min(GRID_Y - 1, Math.floor(((H - 1 - y) / H) * GRID_Y));
+            grid[row * GRID_X + Math.min(GRID_X - 1, Math.floor((x / W) * GRID_X))]++;
+            count++;
+          }
+        }
+        if (!count) continue;
+        const text = median(textHist, count), under = median(plateHist, count);
+        // A cell is type when a tenth of its samples are: anti-aliased edges do not count.
+        const perCell = (W / STRIDE / GRID_X) * (H / STRIDE / GRID_Y);
+        const cells = [];
+        grid.forEach((n, cell) => { if (n >= perCell * 0.1) cells.push(cell); });
+        let plateFile = '';
+        if (plates && wantPlate) {
+          plateFile = `${plates}-f${f}.jpg`; // the sink takes one folder level
+          const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(plate.buffer), W, H),
+            { imageOrientation: 'flipY', resizeWidth: 640, resizeHeight: Math.round(640 * H / W) });
+          const small = new OffscreenCanvas(bitmap.width, bitmap.height);
+          small.getContext('2d').drawImage(bitmap, 0, 0);
+          const blob = await small.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+          const response = await fetch(`/__sink/${plateFile}`, { method: 'PUT', body: blob });
+          if (!response.ok) throw new Error(`sink rejected ${plateFile}: HTTP ${response.status}`);
+        }
+        results.push({
+          frame: f, coverage: count / samples, text, plate: under,
+          ratio: (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05),
+          cells, plateFile,
+        });
+      }
+      currentFrame = -1; // the canvas holds a measurement, not a seeked frame
+      return results;
+    }
+    const host = {
+      info: { width: WIDTH, height: HEIGHT, fps: FPS, frames: FRAMES, htmlMode: HTML_IN_CANVAS ? 'html-in-canvas' : 'foreignObject' },
+      ready: null,
+      setFingerprint(value) { fingerprint = value; },
+      // Every media file the edit reads, so the host can notice one changing on disk.
+      mediaSources: () => [...resources.filter((r) => r.kind === 'video').map((r) => r.src), ...audioTracks.map((t) => t.src)],
+      // Resolves once frame f is fully drawn.
+      seekFrame: (f) => hosted(() => seek(f)),
+      // Cache keys for every segment WITHOUT rendering anything: run the callbacks, hash the
+      // commands. Microseconds per frame, so a 20-minute edit plans in seconds.
+      plan(segmentFrames) {
+        const cssKey = stylesKey();
+        const segments = [];
+        real.clear(firstShow);
+        planned.length = 0;
+        const black = [], moved = []; // runs [start, end): asked-for black; frames unlike the one before
+        const extend = (runs, f) => {
+          const run = runs[runs.length - 1];
+          if (run && run[1] === f) run[1]++; else runs.push([f, f + 1]);
+        };
+        let before = null;
+        let live = null; // rAF-driven code: known once frame 0 has run (after GSAP's takeover)
+        for (let start = 0; start < FRAMES; start += segmentFrames) {
+          const end = Math.min(start + segmentFrames, FRAMES);
+          let a = 0, b = 0;
+          const needs = new Map();
+          for (let f = start; f < end; f++) {
+            const commands = record(f, true);
+            programsOf(commands, needs);
+            let { text, still } = describe(commands, f, cssKey);
+            if (live === null) live = stateful();
+            // No command describes what rAF code drew: such frames are tied to the files.
+            if (live) text += `
+R${fingerprint}.${f}`;
+            if (live || still !== before) extend(moved, f);
+            if (!live && declaresBlack(commands)) extend(black, f);
+            before = still;
+            a = hash53(text, a); b = hash53(text, b ^ 0x9e3779b9);
+          }
+          planned.push({ start, end, needs });
+          segments.push({ start, end, hash: a.toString(36) + b.toString(36) });
+        }
+        return {
+          ...host.info, segments, audio: audioTracks, stateful: Boolean(live), black, moved,
+          scenes: scenes.map(({ name, start, end }) => ({ name, start, end })),
+        };
       },
+      // The encoder an export uses, resolved before anything renders: with the browser build
+      // it is part of every segment's cache key, so two encoders' output never splices into
+      // one stream (Chrome 158 changed its SPS and its colour range, ADR-098).
+      async encoderConfig(bitrate, latencyMode) {
+        const config = { codec: `avc1.6400${avcLevel(WIDTH, HEIGHT, RATE)}`, width: WIDTH, height: HEIGHT, framerate: RATE, bitrate };
+        for (const hardwareAcceleration of ['prefer-hardware', 'prefer-software']) {
+          if ((await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration })).supported) {
+            return { ...config, hardwareAcceleration, latencyMode: latencyMode || 'quality', avc: { format: 'annexb' } };
+          }
+        }
+        throw new Error(`no H.264 encoder for ${WIDTH}x${HEIGHT} at ${RATE.toFixed(2)} fps (${config.codec}) in this browser: `
+          + 'check with uv run kinetix doctor; a smaller size or frame rate may fit');
+      },
+      exportSegments: (jobs, options) => hosted(() => exportRun(jobs, options)),
       async frameHash() {
         const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
         gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        gpuConfirmed(currentFrame);
         const digest = await crypto.subtle.digest('SHA-256', pixels);
         return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
       },
@@ -1341,99 +1565,35 @@ R${fingerprint}.${f}`;
       // from the top-left, of cells the type covers) and, for frames with wantPlate, the
       // plate as a small JPEG in the sink folder `plates`, for a face check. The host picks
       // the frames, so it can re-measure only the segments that changed.
-      async measureType(frames, plates = '') {
-        const W = WIDTH, H = HEIGHT, STRIDE = 3, BINS = 1024, GRID_X = 32, GRID_Y = 18;
-        const full = new Uint8Array(W * H * 4), plate = new Uint8Array(W * H * 4);
-        const linear = Float32Array.from({ length: 256 }, (_, i) => {
-          const c = i / 255;
-          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-        });
-        const isHtml = (c) => c.op === 'draw' && c.resource.kind === 'html';
-        const lum = (px, i) => 0.2126 * linear[px[i]] + 0.7152 * linear[px[i + 1]] + 0.0722 * linear[px[i + 2]];
-        const median = (hist, count) => {
-          let seen = 0;
-          for (let i = 0; i < BINS; i++) { seen += hist[i]; if (seen * 2 >= count) return (i + 0.5) / BINS; }
-          return 1;
-        };
-        const results = [];
-        for (const [f, wantPlate] of frames) {
-          const commands = record(f);
-          if (!commands.some(isHtml)) continue;
-          await prepare(commands);
-          execute(commands, f);
-          gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, full);
-          execute(commands.filter((c) => !isHtml(c)), f);
-          gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, plate);
-          const textHist = new Uint32Array(BINS), plateHist = new Uint32Array(BINS);
-          const grid = new Uint32Array(GRID_X * GRID_Y);
-          let count = 0, samples = 0;
-          for (let y = 0; y < H; y += STRIDE) {
-            for (let x = 0; x < W; x += STRIDE) {
-              const i = (y * W + x) * 4;
-              samples++;
-              // ~20 levels per channel: type cores, not a halo of glow or anti-aliasing.
-              if (Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1])
-                + Math.abs(full[i + 2] - plate[i + 2]) < 60) continue;
-              textHist[Math.min(BINS - 1, Math.floor(lum(full, i) * BINS))]++;
-              plateHist[Math.min(BINS - 1, Math.floor(lum(plate, i) * BINS))]++;
-              // readPixels rows run bottom-up: flip to the picture's top-down rows.
-              const row = Math.min(GRID_Y - 1, Math.floor(((H - 1 - y) / H) * GRID_Y));
-              grid[row * GRID_X + Math.min(GRID_X - 1, Math.floor((x / W) * GRID_X))]++;
-              count++;
-            }
-          }
-          if (!count) continue;
-          const text = median(textHist, count), under = median(plateHist, count);
-          // A cell is type when a tenth of its samples are: anti-aliased edges do not count.
-          const perCell = (W / STRIDE / GRID_X) * (H / STRIDE / GRID_Y);
-          const cells = [];
-          grid.forEach((n, cell) => { if (n >= perCell * 0.1) cells.push(cell); });
-          let plateFile = '';
-          if (plates && wantPlate) {
-            plateFile = `${plates}-f${f}.jpg`; // the sink takes one folder level
-            const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(plate.buffer), W, H),
-              { imageOrientation: 'flipY', resizeWidth: 640, resizeHeight: Math.round(640 * H / W) });
-            const small = new OffscreenCanvas(bitmap.width, bitmap.height);
-            small.getContext('2d').drawImage(bitmap, 0, 0);
-            const blob = await small.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
-            const response = await fetch(`/__sink/${plateFile}`, { method: 'PUT', body: blob });
-            if (!response.ok) throw new Error(`sink rejected ${plateFile}: HTTP ${response.status}`);
-          }
-          results.push({
-            frame: f, coverage: count / samples, text, plate: under,
-            ratio: (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05),
-            cells, plateFile,
-          });
-        }
-        currentFrame = -1; // the canvas holds a measurement, not a seeked frame
-        return results;
-      },
+      measureType: (frames, plates = '') => hosted(() => measure(frames, plates)),
       // Many frames from one loaded page, scaled to `width`, as base64 JPEGs in the order
       // given (ascending: rAF state only runs forward). One page load for the batch: a page
       // load per frame (savePng, one page per frame) measured 550 ms a frame, this ~70 ms.
-      async snapshots(frames, width) {
+      snapshots: (frames, width) => hosted(async () => {
         const w = Math.max(16, Math.round(width)), h = Math.max(16, Math.round((w * HEIGHT) / WIDTH / 2) * 2);
         const small = new OffscreenCanvas(w, h);
         const ctx = small.getContext('2d');
         const out = [];
         for (const f of frames) {
-          await host.seekFrame(f);
+          await seek(f);
           // Same task as the draw: a WebGL drawing buffer is cleared once it is composited.
           ctx.drawImage(canvas, 0, 0, w, h);
+          gpuConfirmed(f);
           const bytes = new Uint8Array(await (await small.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
           let text = '';
           for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
           out.push(btoa(text));
         }
         return out;
-      },
+      }),
       // Render one frame and hand it to the host as a PNG, so an agent can look at its work.
-      async savePng(f, name) {
-        await host.seekFrame(f);
+      savePng: (f, name) => hosted(async () => {
+        await seek(f);
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        gpuConfirmed(f);
         const response = await fetch(`/__sink/${name}`, { method: 'PUT', body: blob });
         if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
-      },
+      }),
     };
     window.__kinetix = host;
 
@@ -1446,6 +1606,7 @@ R${fingerprint}.${f}`;
     // only the newest request is kept, so the picture never trails a queue of stale frames.
     let wanted = 0, drawn = -1, seeking = false;
     async function show(f) {
+      real.clear(firstShow); // whoever asks first decides what is shown
       wanted = clamp(Math.round(f), 0, FRAMES - 1);
       if (wanted < pumped && stateful()) {
         // rAF state cannot run backwards: reload and replay up to the frame, so what is on
@@ -1458,7 +1619,7 @@ R${fingerprint}.${f}`;
       seeking = true;
       try {
         while (drawn !== wanted) {
-          await host.seekFrame(wanted);
+          await alone(() => seek(wanted));
           drawn = currentFrame;
           scrub.value = drawn;
           readout.textContent = `${String(drawn).padStart(5, '0')} / ${FRAMES - 1}   ${(drawn / RATE).toFixed(2)}s`;
@@ -1543,8 +1704,11 @@ R${fingerprint}.${f}`;
           resolve();
           const resume = JSON.parse(sessionStorage.getItem(RESUME) || 'null');
           sessionStorage.removeItem(RESUME);
-          await show(resume ? resume.frame : 0);
-          if (resume && resume.playing) setPlaying(true);
+          // Long enough for a host's plan() to arrive first, too short to see.
+          firstShow = real.timeout(async () => {
+            await show(resume ? resume.frame : 0);
+            if (resume && resume.playing) setPlaying(true);
+          }, 50);
         } catch (error) {
           errorBox.textContent = error.message;
           reject(error);

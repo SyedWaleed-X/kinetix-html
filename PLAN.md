@@ -54,8 +54,8 @@ Why this plan looks the way it does: ADR-093..097, ADR-102..107, and the 2026-11
 | Cut to measured grid, median / p90 | 10 / 158 ms (1 of 2 drops hit) | <= 8 / <= 17 ms, all drops | same |
 | Agent output tokens · tool calls · active wall | 149K · 91 · 27.7 min | <= 50K · <= 45 · <= 14 min | wall <= 9 min |
 | Agent input tokens (context x turns) | 16.0M | <= 5M | <= 3M |
-| Showcase 2,700 frames, fresh browser | 75-82 s (38 fps) | <= 35 s | <= 20 s |
-| Mutants killed (`bench/mutants.py`) | see F-46 | >= 80 % | >= 90 % |
+| Showcase 2,700 frames, fresh browser | 33-47 s (first ever 64-67 s) since V11-11 | <= 35 s | <= 20 s |
+| Mutants killed (`bench/mutants.py`) | 19 of 19 (V11-11) | >= 80 % | >= 90 % |
 | Code the agent writes for standard looks | 10K-char edit.html + GLSL by hand | 0 lines of GLSL; plan <= 150 lines of data | same |
 | GPU busy during the run | 29 % | - | >= 70 % in pass stages |
 
@@ -87,13 +87,13 @@ other paths are under `src/kinetix/`.
 
 | ID | Sev | Flaw | Where | Minimal repro -> measured | Card |
 |---|---|---|---|---|---|
-| F-01 | P0 | Translucent pixels of DOM and canvas layers draw at full colour: uploaded un-premultiplied, blended as premultiplied | K:986, K:1007, K:512 (no `pixelStorei` anywhere) | `k.html` div `rgba(255,90,20,.25)` on black -> (255,92,20), truth (64,23,5). Same for `k.canvas` 2D and premultiplied WebGL (three.js), and in the fallback. Visible in shipped showcase45 (slab behind BURN, 8.93-9.2 s). `UNPACK_PREMULTIPLY_ALPHA_WEBGL=true`, tried on the DOM path only, gave exactly (64,23,5) | V11-11 |
-| F-02 | P0 | GPU context loss mid-export: the rest is black and the export succeeds | K:354 (no `webglcontextlost` handler) | `WEBGL_lose_context` at frame 20 of 60 -> export OK, f30 and f59 = (0,0,0) | V11-11 |
-| F-03 | P0 speed | Every fresh browser recompiles every shader, synchronously, one by one | `browser.py` launch (throwaway profile), K:477 | ae_showcase 150 frames: 41.2 s fresh -> 3.2 s on a persistent profile's second run; one link 25-30 s; `KHR_parallel_shader_compile` available and unused | V11-11 |
+| F-01 | P0 | Translucent pixels of DOM and canvas layers draw at full colour: uploaded un-premultiplied, blended as premultiplied | K:986, K:1007, K:512 (no `pixelStorei` anywhere) | `k.html` div `rgba(255,90,20,.25)` on black -> (255,92,20), truth (64,23,5). Same for `k.canvas` 2D and premultiplied WebGL (three.js), and in the fallback. Visible in shipped showcase45 (slab behind BURN, 8.93-9.2 s). `UNPACK_PREMULTIPLY_ALPHA_WEBGL=true`, tried on the DOM path only, gave exactly (64,23,5) | **FIXED** V11-11 (branch `v1.1/V11-11`): premultiplied uploads for DOM and canvas, never video; `test_pixel_truth.py` pins (64,23,5) on all four paths, the fallback, a PNG in `<img>` and the delivered MP4 |
+| F-02 | P0 | GPU context loss mid-export: the rest is black and the export succeeds | K:354 (no `webglcontextlost` handler) | `WEBGL_lose_context` at frame 20 of 60 -> export OK, f30 and f59 = (0,0,0) | **FIXED** V11-11 (branch `v1.1/V11-11`): loss raises naming the frame; one retry in a fresh browser from the last finished segment; checked by really killing the GPU process mid-export; `test_artefact.py` |
+| F-03 | P0 speed | Every fresh browser recompiles every shader, synchronously, one by one | `browser.py` launch (throwaway profile), K:477 | ae_showcase 150 frames: 41.2 s fresh -> 3.2 s on a persistent profile's second run; one link 25-30 s; `KHR_parallel_shader_compile` available and unused | **FIXED** V11-11 (branch `v1.1/V11-11`): kept profile per slot, programs started together; compile 20-30 s -> 0.03 s from the second process on. **Polling `COMPLETION_STATUS_KHR` stops Chrome caching the program, so it is not used** |
 | F-04 | P0 | Segment identity misses bytes the page used: stale pixels export as new | K:887 htmlState, K:901 stylesKey | Replace `a.png` behind `<img>` / CSS `background` / SVG `<use href>`: 0 segments rendered, old colour. Change code behind a keyed `k.canvas` (`key: ['mid', f]`, as both showcases do): 0 rendered, old colour. Also shadow DOM, `adoptedStyleSheets`, same-size+mtime swap; `@font-face` file (R) | V11-12 |
 | F-05 | P0 | A layer driven from an ancestor freezes, even cold | K:887, the re-upload test in `prepare` | Per frame `:root` custom property, `body.className`, `<style>` text, shadow DOM content, `scrollTop`: frames 0/15/29 all equal. The inline-style control moves | V11-12 |
-| F-06 | P0 | `review` scores broken pictures 100: no black, frozen or silent check | `taste.py`, `exported.py` | `review` of F-02's file -> score 100, findings [] | V11-11 |
-| F-07 | P1 | The 30 s watchdog can kill a healthy export: a synchronous shader link counts as a stall | K:1230 | One link took 29,979 ms on this PC; a slower GPU or CPU passes 30,000 | V11-11 |
+| F-06 | P0 | `review` scores broken pictures 100: no black, frozen or silent check | `taste.py`, `exported.py` | `review` of F-02's file -> score 100, findings [] | **FIXED** V11-11 (branch `v1.1/V11-11`): `artefact.py` after every mux; `black_frames`, `frozen_frames`, `dead_audio`; F-02's file reviews 0 |
+| F-07 | P1 | The 30 s watchdog can kill a healthy export: a synchronous shader link counts as a stall | K:1230 | One link took 29,979 ms on this PC; a slower GPU or CPU passes 30,000 | **FIXED** V11-11 (branch `v1.1/V11-11`): time the page itself was blocked no longer counts as a stall. Correction: a blocking link alone never tripped it; it did when the page blocked WHILE the export was waiting on something (`test_a_slow_compile...` is red on the old code) |
 | F-08 | P0 | Impure scenes export something else than `render_frames` shows, undetected | K `plan()` runs every scene first, then render re-runs them | `let n=0; scene: n++; clear(n/240)`: export f30 = 98, `render_frame` f30 = 2, notes []. ae_showcase also plans segments 0-1 differently in a warm page than a cold one | V11-12 |
 | F-09 | P0 | `finish()` files the OLD render under the NEW files' key | `export.py:466` (`_memo` re-fingerprints after the mux) | A patch landing during the mux: next export "rendered 0", old picture; `review` says nothing changed | V11-12 |
 | F-10 | P0 | Two processes patching one edit lose confirmed edits; torn files | `timeline.py:349` (fixed temp name, no inter-process lock) | 2 processes x 50 `api.patch`: 62-70 report ok, **file holds 50 of 100** (4 of 4 trials) plus raw PermissionError; one 4-thread run left timeline.json corrupt | V11-14 |
@@ -132,12 +132,15 @@ other paths are under `src/kinetix/`.
 | F-43 | P2 | `variants` can return a stale sheet | `api.py:1782` | edit.html changed, same values -> the same PNG | V11-12 |
 | F-44 | P2 | Raw exceptions drop Studio sockets | `studio.py` handlers | `{}`, `[]`, `i="x"`, NUL path: "failed to fetch" | V11-14 |
 | F-45 | P2 | Truncated downloads cached as good; `feed` leaks ffmpeg on error; pins watcher keys by index; leading `-` paths; pipe + emoji UnicodeEncodeError | `fetch.py:165`, `proc.py:143`, `pins.py`, `media.py:196`, `cli.py` | each reproduced | V11-14 |
-| F-46 | P1 test | The render tests do not notice broken rendering formulas | `tests/` | 11 mutants of a COPY against 9 render/audio test files (green baseline): **6 survive**: `screen` -> add, `multiply` broken, opacity squared, rotation sign, `contain` = cover, `outCubic` wrong. 4 killed (video frame, LRU, DOM re-upload, shake); the 11th (edge fade) died for a wrong reason. The other 27 test files were not run; `screen`/`multiply` appear in no test at all | V11-11 |
+| F-46 | P1 test | The render tests do not notice broken rendering formulas | `tests/` | 11 mutants of a COPY against 9 render/audio test files (green baseline): **6 survive**: `screen` -> add, `multiply` broken, opacity squared, rotation sign, `contain` = cover, `outCubic` wrong. 4 killed (video frame, LRU, DOM re-upload, shake); the 11th (edge fade) died for a wrong reason. The other 27 test files were not run; `screen`/`multiply` appear in no test at all | **FIXED** V11-11 (branch `v1.1/V11-11`): `bench/mutants.py`: 19 of 19 killed for the right reason, the 6 survivors included (each on its own assertion, control test green) |
 | F-47 | P2 AX | Docs contradicted each other (punch on every bar vs 2-4 moments; 5+ transitions vs small vocabulary; show vs hide unresolvable lyrics; boxes) and named one house style | EDIT_PLAYBOOK, SKILL | FIXED in docs 2026-11-25 except SKILL.md:292 examples | V11-08 |
 | F-48 | P2 AX | Mandated edit-path docs 42.7K chars (rule: 30K); review sheets up to 1940x2856 px | AGENTS, SKILL, `sheet.py:31` | measured | V11-08 |
 | F-49 | P2 | The draft uses burned-in credit bars and logos, and stretches four 3-9 s clips to 166 s (47 cuts from one clip) | `director.py` | starter-clips-draft frames 0, 200, 650, 750: white credit strip at the bottom edge, logo at the top | V12-18 |
 | F-50 | P3 | Dead code and shape: `captions._s`, `director.WHIP_HALF_FRAMES`; api.py 1,982 lines; `director.plan` CC 45; 42 `dict[str, Any]` | - | - | as touched |
 | F-51 | P1 UX | Rapid keys lose edits: each press posts at once with an index from the old model | `studio.html:292`, `:329-339` | 10 X presses on a 162-cut draft -> **1** cut deleted after 20 s, no message; a split mash behaves the same way (R). An index against a stale model can also hit the wrong cut | V11-14 |
+| F-52 | P1 | The page's own preview draw overlapped the host's: they share the texture pool, so an exported frame could show the wrong clip frames (intermittent) | K `show()` vs `exportSegments` | 4-frame echo test: frame 0 came out (19,13,19,19), truth rising; `test_a_preview_draw_never_overlaps_an_export` is red on the old code | **FIXED** V11-11: draws run one at a time |
+| F-53 | P1 | Type has no anti-aliasing at all on a PC whose Windows font smoothing is off, in Chrome and so in exports: an export depends on a desktop setting | system setting `FontSmoothing=0` on this PC | 64 px text: 0 grey edge pixels, in exports and in Chrome's own screenshot; glyphs >= 300 px are fine. No Chrome flag of the 4 tried changes it | open |
+| F-54 | P2 | A shader link that never returns has no deadline (the page is blocked inside the driver; polling would break the shader cache, F-03) | K `finishProgram` | A 51.6 s link finished normally; a longer one was still running at 280 s | open |
 
 **Held up (do not retest):** path traversal (`../`, `%2f`, `%5c`, drive), plain foreign-Origin POST
 (403), MCP HTTP Origin/Host checks, ffmpeg SSRF (HLS, concat, DASH, SDP), 3 processes exporting one
@@ -170,7 +173,19 @@ truth. 8. **V11-18a/b** Studio that plays. 9. V11-01 -> V11-02 -> V11-03 leftove
 **V11-05..07 (blocks) move to v1.2, after V12-10**: a look tuned on gamma-space 8-bit, un-premultiplied
 pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 
-### V11-11 Pixel truth + instant start (CHUNK 1, P0) · M
+### V11-11 Pixel truth + instant start (CHUNK 1, P0) · M · DONE 2026-11-25 (branch `v1.1/V11-11`)
+- **Result** (RTX 3060, Chrome 158, wall incl. Python; before -> after):
+  - ae_showcase 2,700 frames: 79-80 s -> **66.5 s first ever (target 45: MISSED)**, **46.5-47.4 s from
+    the second process on (target 35: MISSED)**. showcase45: 79 s -> 63.6 s / 33.2 s.
+  - Why missed: 44 of 45 segments need ONE author uber-shader (a `mode` switch) that takes 20-28 s to
+    link, so neither parallel compile nor reordering helps; compiled, the edit is shader-bound at 64 fps.
+    The card's estimate was wrong. What is left belongs to V12-20.
+  - wolf one-change, warm: 0.73 -> **0.80 s** (same work, 15 trials x 6; target < 1 s). Two dirty
+    segments: 1.01-1.14 -> 1.08-1.17 s.
+  - Artefact check: adds 0.3 s wall = **0.7 %** (ae_showcase), 1.0 % (showcase45); target < 3 %.
+  - Gate: 357 green in 2.05 min. Mutants: 19 of 19.
+- **Looks that relied on F-01** (no compatibility flag added): showcase45 and ae_showcase lose bright
+  light streaks, dense embers and hot type blooms; blobs, slabs and filled entrance blurs are gone.
 - **Why.** F-01, F-02, F-03, F-06, F-07, F-46: three of these ship wrong pictures with a score of 100,
   and the fourth makes every fresh export 2x slower than it is.
 - **Do.**

@@ -11,7 +11,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from kinetix import cache, export, paths, project
-from kinetix.browser import launch
+from kinetix.browser import launched
 
 
 def main() -> None:
@@ -19,9 +19,12 @@ def main() -> None:
     seconds = float(sys.argv[2])
     modes = sys.argv[3:] or ["quality", "quality", "quality"]  # repeats: GPU boost clocks are noisy
     cache.folder("segments")
-    with project.hosted(edit, sink=paths.cache_dir()) as server, sync_playwright() as pw:
-        browser, _ = launch(pw)
-        page = browser.new_page(viewport={"width": 1280, "height": 720})
+    with (
+        project.hosted(edit, sink=paths.cache_dir()) as server,
+        sync_playwright() as pw,
+        launched(pw) as (browser, _),
+    ):
+        page = browser.new_page()
         page.goto(project.page_url(server, edit))
         info = page.evaluate(export._READY)
         rate = info["fps"][0] / info["fps"][1]
@@ -46,7 +49,6 @@ def main() -> None:
             phases = " ".join(f"{k}={v / frames:.2f}" for k, v in report["phases"].items())
             fps = frames / (report["ms"] / 1000)
             print(f"{mode:9s} {fps:6.1f} fps  {size / 1e6:6.1f} MB  ms/frame: {phases}")
-        browser.close()
 
 
 if __name__ == "__main__":

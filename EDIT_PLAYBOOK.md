@@ -477,9 +477,10 @@ Give the downbeat a lighter bump. Scale both by section (soft in grief and breat
 
 ## 16. ONE FILM, ONE LIGHT, ONE PEAK (measured on our own five finished edits, 2026-11-25)
 
-Engine facts first: until PLAN V11-11 lands, **translucent DOM pixels draw at full strength** (a
-soft glow becomes a hard slab, anti-aliased serif edges turn crunchy). Look at glows and thin type
-at full size, and trust your eye over lint 100.
+Engine facts first: since V11-11 **translucent pixels draw at their own alpha**. Edits made before it
+were tuned on glows that drew at full strength, so their streaks, embers and blooms come out fainter:
+raise those layers' alpha on purpose. Look at glows and thin type at full size, and trust your eye
+over lint 100.
 
 1. **One peak.** Plan motion, brightness, saturation and loudness per section and make the last
    drop the maximum of all four. SHOWCASE45's final drop had 45 % less motion than drop 2, and

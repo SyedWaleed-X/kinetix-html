@@ -29,6 +29,10 @@ WEIGHTS: dict[str, tuple[int, int]] = {
     "type_over_face": (8, 16),
     # Not taste: a file whose frames are off their grid plays wrong everywhere. Scores 0.
     "broken_timing": (100, 100),
+    # Nor are these: the delivered file does not hold the picture or the sound (artefact.py).
+    "black_frames": (100, 100),
+    "frozen_frames": (50, 100),
+    "dead_audio": (50, 50),
 }
 
 # Families that read as "default UI", never as a design choice (SKILL.md taste bans).

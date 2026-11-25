@@ -16,7 +16,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from kinetix import cache, export, paths, project
-from kinetix.browser import launch
+from kinetix.browser import launched
 
 
 def main() -> None:
@@ -25,12 +25,15 @@ def main() -> None:
     export.SEGMENT_SECONDS = float(os.environ.get("SEGMENT_SECONDS", export.SEGMENT_SECONDS))
     counts = [int(n) for n in sys.argv[3:]] or [1, 2, 3, 4]
     cache.folder("segments")
-    with project.hosted(edit, sink=paths.cache_dir()) as server, sync_playwright() as pw:
-        browser, _ = launch(pw)
+    with (
+        project.hosted(edit, sink=paths.cache_dir()) as server,
+        sync_playwright() as pw,
+        launched(pw) as (browser, _),
+    ):
         url = project.page_url(server, edit)
         pages = []
         for _ in range(max(counts)):
-            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            page = browser.new_page()
             page.goto(url)
             info = page.evaluate(export._READY)
             pages.append(page)
@@ -60,7 +63,6 @@ def main() -> None:
                 (paths.cache_dir() / job["name"]).unlink(missing_ok=True)
             rate = frames / elapsed
             print(f"{count} page(s): {rate:6.1f} fps  ({frames} frames, {elapsed:.1f} s)")
-        browser.close()
 
 
 if __name__ == "__main__":

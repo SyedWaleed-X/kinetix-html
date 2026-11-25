@@ -198,7 +198,7 @@ them is committed.
 ## Where the milliseconds really go (2026-11-25, RTX 3060, Chrome 158)
 | Measured | Number |
 |---|---|
-| ae_showcase / showcase45, 2,700 frames, fresh browser | 75.4 s / 82.3 s wall, **38 fps** (the 84.5 fps on record came from a warm browser) |
+| ae_showcase / showcase45, 2,700 frames, fresh browser | 75.4 s / 82.3 s wall, **38 fps** (the 84.5 fps on record came from a warm browser). Since V11-11: 46.5 s / 33.2 s, first ever 66.5 s / 63.6 s |
 | Of that, `draw` (which is where `linkProgram` blocks) | 10.4 / 14.8 ms per frame = 28 / 40 s |
 | One ANGLE/D3D link of the 290-line shot shader | **25-30 s**. 14 links together: 30-37 s |
 | The same 150 frames: fresh profile -> second run on a persistent profile | **41.2 s -> 3.2 s** (9.8 MB Chrome shader cache on disk) |

@@ -193,7 +193,8 @@ exists before `K.edit`, so it can size the edit).
   - Extra textures on `draw`/`fill`: `textures: { name: resource }` (follows the scene's
     frame) or `{ name: [video, sourceFrame] }`; declare `uniform sampler2D name;` and read it
     with `texOf(name, uv)` (same fit as `tex`).
-- GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour. Available: `tex(uv)`
+- GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour (`tex()` of a DOM or
+  canvas layer is premultiplied too). Available: `tex(uv)`
   (the source, already fitted), `uv` (0..1 in the layer, origin top-left), `screen` (0..1 in
   the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
   Use `texc(p)` (clamped) when sampling around the pixel, or the frame edge goes dark.

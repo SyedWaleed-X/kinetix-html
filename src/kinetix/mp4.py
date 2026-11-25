@@ -117,6 +117,40 @@ def _edit(data: bytes, at: int) -> tuple[int, int]:
     return 0, lead
 
 
+def samples(path: Path, handler: bytes) -> Iterator[bytes]:
+    """The coded samples of the first ``handler`` track (b"vide", b"soun"), in file order."""
+    moov = _moov(path)
+    for kind, payload, stop in _boxes(moov, 0, len(moov)):
+        found: dict[bytes, int] = {}
+        if kind == b"trak":
+            _tables(moov, payload, stop, found)
+        hdlr = found.get(b"hdlr")
+        if hdlr is None or moov[hdlr + 8 : hdlr + 12] != handler:
+            continue
+        at = found[b"stsz"]
+        fixed, count = struct.unpack_from(">II", moov, at + 4)
+        sizes = [fixed] * count if fixed else struct.unpack_from(f">{count}I", moov, at + 12)
+        wide = b"co64" in found
+        at = found[b"co64" if wide else b"stco"]
+        (chunks,) = struct.unpack_from(">I", moov, at + 4)
+        offsets = struct.unpack_from(f">{chunks}{'Q' if wide else 'I'}", moov, at + 8)
+        at = found[b"stsc"]
+        (runs,) = struct.unpack_from(">I", moov, at + 4)
+        # (first chunk, 1-based; samples per chunk; description), each until the next one's first
+        firsts = [struct.unpack_from(">III", moov, at + 8 + 12 * i) for i in range(runs)]
+        ends = [first - 1 for first, _, _ in firsts[1:]] + [chunks]
+        with path.open("rb") as file:
+            n = 0
+            for (first, per, _), end in zip(firsts, ends, strict=True):
+                for offset in offsets[first - 1 : end]:
+                    file.seek(offset)
+                    for size in sizes[n : n + per]:
+                        yield file.read(size)
+                    n += per
+        return
+    raise KinetixError(f"{path.name} has no {handler.decode()} track", fix="export it again")
+
+
 def video_timing(path: Path) -> VideoTiming:
     """The first video track's frame times, as a player reads them."""
     moov = _moov(path)

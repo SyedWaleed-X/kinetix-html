@@ -159,8 +159,10 @@ def test_a_stalled_export_fails_naming_its_stage(tmp_path: Path) -> None:
 @pytest.mark.slow
 def test_the_canary_exports_two_seconds_and_leaves_nothing(tmp_path: Path) -> None:
     before = set((paths.cache_dir() / "segments").glob("*.h264"))
+    looks = set((paths.cache_dir() / "segment-looks").glob("*"))
     found = export.canary()
     assert (found.frames, found.seconds) == (export.CANARY_FRAMES, 2.0)
     assert found.browser.split()[0] in ("chrome", "msedge", "chromium")
     assert set((paths.cache_dir() / "segments").glob("*.h264")) == before
+    assert set((paths.cache_dir() / "segment-looks").glob("*")) == looks
     assert cache.folder("segments").is_dir()

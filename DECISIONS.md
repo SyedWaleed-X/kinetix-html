@@ -101,11 +101,12 @@
 - ADR-098 Export integrity: explicit timestamps, an index-checked grid, encoder-keyed segments, a canary
 - (ADR-099..101 are on branch `v1.1/V11-hear`)
 - ADR-102 A green light must come from the delivered file (audit of 2026-11-25; the twelve laws)
-- ADR-103 Chrome keeps its shaders: persistent browser profile + parallel compile
+- ADR-103 Chrome keeps its shaders: persistent browser profile, programs started together
 - ADR-104 Linear light before blocks; looks are versioned
 - ADR-105 Two encoders: WebCodecs for drafts, a mezzanine + NVENC for masters
 - ADR-106 One writer: a locked, revisioned patch log; SSE; a token on every loopback server
 - ADR-107 The export's segments are the Studio's render cache
+- ADR-108 The artefact check: background watch, byte-proof after the mux, second look on suspicion
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -773,9 +774,14 @@ Why (measured 2026-11-25): a context loss gave black video and lint 100; stale a
 88/100; 6 of 11 broken-formula mutants passed the render tests.
 Revisit: never relaxed; a probe that costs more than 3 % of an export gets a cheaper probe.
 
-**ADR-103 — Chrome keeps its shaders (planned, V11-11)**
+**ADR-103 — Chrome keeps its shaders (V11-11)**
 Decision: the export browser runs on a persistent profile per slot under `.kinetix-cache/browser/<n>`
-(a profile admits one process at a time), and programs compile in parallel before frame 0.
+(a profile admits one process at a time; the slot is an OS file lock, so a crash frees it). Before each
+launch everything but the GPU caches is deleted: no cookie, storage or HTTP cache reaches a render.
+After `plan()` every program a dirty segment needs is started without reading a status, then read
+before the segment that needs it. `compile_ms` is its own phase.
+Never poll `COMPLETION_STATUS_KHR`: Chrome 158 does not write a program polled until done to its disk
+cache (24 s again in every process; 0.1 s when LINK_STATUS alone waits; bench/v11_11_spike.py).
 Why: 150 ae_showcase frames took 41.2 s fresh and 3.2 s on a kept profile (9.8 MB); one ANGLE link took
 25-30 s, so the 30 s watchdog was one slow PC away from failing healthy exports.
 Revisit: a Chrome or driver update invalidates the cache (expected: one slow run).
@@ -809,3 +815,14 @@ dirty ones near the playhead. Live rendering stays for scrubbing. No preview pro
 Why: live playback showed 17 (showcase45) and 115 (ae_showcase) of 240 frames in 4 s; the segments
 already hold exactly the pixels that ship.
 Revisit: if decode + seek of 1 s H.264 segments cannot hold 60 fps beside the timeline.
+
+**ADR-108 — The artefact check (V11-11)**
+Decision: each segment's coded frames are decoded at 160x90 in the background while the GPU renders,
+and the verdict is kept with the segment. After the mux the MP4 must carry exactly those coded slices
+(digest of both); if not, the whole file is decoded. Black or frozen stretches the plan does not ask
+for are proven by drawing a few of their frames again: what the edit itself draws is never a flaw.
+Verified black/frozen raises `BrokenPicture` and reviews 0; dead or one-sided audio is reported.
+Why: decoding the MP4 costs 1.3-2.0 s (NVDEC 3.4-4.2 s), 3 % of a showcase but ~12 % of a fast edit;
+this costs 0.3 s. Fades to black and held frames are normal editing, so a pixel rule alone would lie.
+Also: all draws of a page run one at a time (F-52), and uploads are premultiplied except video (F-01).
+Revisit: if a splice ever re-encodes, the byte proof always fails and the check costs a full decode.

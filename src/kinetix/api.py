@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 
 from kinetix import (
+    artefact,
     cache,
     depth,
     director,
@@ -1276,7 +1277,11 @@ class _Judged:
 def _judge(source: Path) -> _Judged:
     """Export (dirty segments only), analyse the export piecewise (only changed segments
     are decoded) and run every taste rule."""
-    done = export_pass.render(source, source.parent / "out.mp4")
+    with session.ensured():
+        return _judged(source, export_pass.render(source, source.parent / "out.mp4"))
+
+
+def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
     plan = done.plan
     # Three independent jobs overlap: the MP4 splice (ffmpeg; nothing here reads the file:
     # it was 1.5 s of a 5-minute edit's one-change review), the picture analysis (ffmpeg +
@@ -1287,13 +1292,23 @@ def _judge(source: Path) -> _Judged:
         samples = _type_samples(source, plan)
         seen = seeing.result()
         broken: list[taste.Finding] = []
+        flaws: list[artefact.Flaw] = []
         try:
-            exported_to = muxing.result().path
+            made = muxing.result()
+            exported_to, flaws = made.path, made.flaws
+        except artefact.BrokenPicture as exc:
+            exported_to, flaws = str(done.out), exc.flaws
         except mp4.BrokenTiming as exc:
             # A mistimed file must never score: it is what review once gave 100 (V11-00).
             exported_to = str(done.out)
             at = exc.frame / float(plan.fps)
             broken = [taste.Finding("broken_timing", at, str(exc), exc.fix)]
+        broken += [
+            taste.Finding(
+                flaw.rule, flaw.frame / float(plan.fps), flaw.message, artefact.FIXES[flaw.rule]
+            )
+            for flaw in flaws
+        ]
     heard = seen.ears
     fps = float(plan.fps)
     beats: list[int] = list(heard.beat_frames) if heard else []

@@ -21,11 +21,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from kinetix import paths, project
-from kinetix.browser import launch
+from kinetix.browser import launched
 from kinetix.errors import page_start_error
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, Page, Playwright
+    from playwright.sync_api import BrowserContext, Page, Playwright
+
+_ensure_lock = threading.Lock()
+_ensure_users = 0  # commands sharing the session `ensured` installed
 
 T = TypeVar("T")
 
@@ -54,7 +57,8 @@ class Session:
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kinetix-browser")
         self._thread: int | None = None
         self._playwright: Playwright | None = None
-        self._browser: Browser | None = None
+        self._browser: BrowserContext | None = None
+        self._running = ExitStack()  # owns the browser and its profile slot
         self._tabs: dict[Path, _Tab] = {}
         self.browser_name = ""
 
@@ -80,16 +84,27 @@ class Session:
         self._thread = threading.get_ident()
         return fn(*args, **kwargs)
 
-    def _ensure_browser(self) -> Browser:
-        if self._browser is not None and self._browser.is_connected():
+    def _ensure_browser(self) -> BrowserContext:
+        running = self._browser.browser if self._browser is not None else None
+        if self._browser is not None and running is not None and running.is_connected():
             return self._browser
         from playwright.sync_api import sync_playwright
 
-        self._tabs.clear()  # tabs of a dead browser are dead too
+        self.restart()  # tabs of a dead browser are dead too, and its profile slot is free again
         if self._playwright is None:
             self._playwright = sync_playwright().start()
-        self._browser, self.browser_name = launch(self._playwright)
-        return self._browser
+        browser, self.browser_name = self._running.enter_context(launched(self._playwright))
+        self._browser = browser
+        return browser
+
+    def restart(self) -> None:
+        """Drop the browser and its tabs; the next use starts a fresh one. After a GPU reset a
+        page may never get a working context again in the same browser."""
+        for edit in list(self._tabs):
+            self._drop(edit)
+        self._browser = None
+        running, self._running = self._running, ExitStack()
+        running.close()
 
     def _tab(self, edit: Path) -> _Tab:
         tab = self._tabs.pop(edit, None)
@@ -102,7 +117,8 @@ class Session:
         stack = ExitStack()
         server = stack.enter_context(project.hosted(edit, sink=paths.cache_dir()))
         # The viewport does not affect output (see export.opened).
-        page = browser.new_page(viewport={"width": 1280, "height": 720})
+        page = browser.new_page()
+        page.set_viewport_size({"width": 1280, "height": 720})
         tab = _Tab(page, project.page_url(server, edit), stack)
 
         # A named function: Playwright cannot register a bare builtin like list.append.
@@ -142,10 +158,7 @@ class Session:
 
     def close(self) -> None:
         def shutdown() -> None:
-            for edit in list(self._tabs):
-                self._drop(edit)
-            if self._browser is not None:
-                self._browser.close()
+            self.restart()
             if self._playwright is not None:
                 self._playwright.stop()
 
@@ -165,3 +178,27 @@ def activated(*, ahead: bool = False) -> Generator[Session]:
     finally:
         ACTIVE = outer
         session.close()
+
+
+@contextmanager
+def ensured() -> Generator[Session]:
+    """The active session, or one for this command alone (a one-shot CLI export): its browser
+    starts only when a page is opened, and then serves every step of the command (render, type
+    samples, the artefact check's second look) instead of one Chrome each."""
+    global ACTIVE, _ensure_users
+    with _ensure_lock:
+        # Ours if there is none, or if the one there is another thread's `ensured`.
+        mine = ACTIVE is None or _ensure_users > 0
+        active = ACTIVE = ACTIVE or Session()
+        _ensure_users += mine
+    try:
+        yield active
+    finally:
+        if mine:
+            with _ensure_lock:
+                _ensure_users -= 1
+                last = _ensure_users == 0
+                if last:
+                    ACTIVE = None
+            if last:
+                active.close()

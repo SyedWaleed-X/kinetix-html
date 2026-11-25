@@ -59,7 +59,7 @@ always**: never trade one away silently; say what you skipped and why.
 | 4 | **Plan the edit as data** | the stage-3 files | story sentence, lyric-to-shot table, grid, sections, type moments, sfx, transitions, written down before building | 0 GPU |
 | 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
 | 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames` | lint + frames that pass the taste bar | review 3-13 s |
-| 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit: ~85 fps in a warm browser, 38 fps in a fresh one (F-03) |
+| 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit: 64-85 fps; the first export ever with new shaders adds their compile (20-30 s) |
 
 ## Lyrics you can trust
 - Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: [lyric redacted].
