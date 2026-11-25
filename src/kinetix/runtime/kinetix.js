@@ -135,7 +135,7 @@
     }
   }
   const born = new WeakMap(); // Animation -> clock.ms when the runtime first saw it
-  let gsapTaken = false;
+  let gsapTaken = false, gsapMs = 0; // gsapMs: the time its timelines stand at
   // Move every time source to frame f (at fps rate) before the frame is recorded.
   function setClock(f, rate, planning) {
     clock.frame = f; clock.ms = (f * 1000) / rate; clock.planning = planning;
@@ -159,6 +159,11 @@
         gsap.ticker.remove(gsap.updateRoot); gsap.ticker.lagSmoothing(0); gsap.ticker.sleep();
         gsapTaken = true;
       }
+      // Backwards goes through 0. Rewound straight to t, a second fromTo() on a property leaves
+      // ITS start there instead of the first one's end: after planning, a re-exported segment
+      // showed type the full export hides (F-56). From 0, frame t is what playing to it shows.
+      if (clock.ms < gsapMs) gsap.updateRoot(0);
+      gsapMs = clock.ms;
       gsap.updateRoot(clock.ms / 1000);
       // A timeline made inside a scene wakes the ticker again: an export's second plan (and
       // every scrub) then took the edit for rAF-driven code.
@@ -1020,12 +1025,19 @@
     // Draws with motionBlur need the same draw's pose one frame earlier. The edit is code, so
     // the only source of truth is running it: frame f - 1 is recorded (as planning: no rAF
     // ticks, which only ever run forward), then frame f again so GSAP, CSS and the DOM end
-    // on f. Only frames that use motionBlur pay; a record costs ~0.03 ms.
+    // on f. Frames in order reuse the one before; only a jump to one with motionBlur pays.
+    let recorded = { f: -1, commands: [] }; // the last frame recorded: the next one's previous
     function record(f, planning = false) {
-      let commands = recordOnce(f, planning);
+      let { commands: earlier } = recorded, commands = recordOnce(f, planning);
+      const known = recorded.f === f - 1;
+      recorded = { f, commands };
       if (f === 0 || !commands.some((c) => c.motionBlur)) return commands;
-      const before = new Map(recordOnce(f - 1, true).filter((c) => c.op === 'draw').map((c) => [c.slot, c]));
-      commands = recordOnce(f, planning);
+      if (!known) {
+        earlier = recordOnce(f - 1, true);
+        commands = recordOnce(f, planning);
+        recorded = { f, commands };
+      }
+      const before = new Map(earlier.filter((c) => c.op === 'draw').map((c) => [c.slot, c]));
       for (const c of commands) {
         const p = c.motionBlur && before.get(c.slot);
         if (p && p.resource === c.resource) c.prev = { x: p.x, y: p.y, w: p.w, h: p.h, scale: p.scale, rotation: p.rotation };

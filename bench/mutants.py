@@ -163,6 +163,8 @@ MUTANTS = [
            f"{PURITY}::test_a_pure_edit_is_never_flagged[random and uniforms left out]", "not a function of its frame"),
     Mutant("the GSAP ticker stays awake", "gsap.ticker.sleep();\n    }\n    // rAF", "}\n    // rAF",
            f"{PURITY}::test_a_pure_edit_is_never_flagged[gsap made in a scene]", "taken for rAF"),
+    Mutant("GSAP rewinds straight", "if (clock.ms < gsapMs) gsap.updateRoot(0);", "",
+           f"{PURITY}::test_a_dirty_segment_shows_what_the_full_export_shows"),
     Mutant("impure segments kept", "                    _forget(jobs)\n                raise", "                    pass\n                raise",
            f"{PURITY}::test_an_impure_scene_is_an_error_naming_it[counter]", "must not stay in the cache",
            "kinetix/export.py"),

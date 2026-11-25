@@ -60,6 +60,26 @@ def test_an_impure_scene_is_an_error_naming_it(
     assert not left, "a wrong segment must not stay in the cache"
 
 
+def test_a_dirty_segment_shows_what_the_full_export_shows(tmp_path: Path) -> None:
+    """F-56: planning runs GSAP to the end; a segment rendered alone after it rewound past a
+    second fromTo() and showed that tween's start (found by the probe in ae_showcase)."""
+    head = f'<script src="{_lib("gsap.min.js")}"></script>'
+    body = (
+        "const a = k.html('#a'); gsap.timeline()"
+        ".fromTo('#a', { x: 0, '--o': 1 }, { '--o': 0, duration: 0.2 }, 0.1)"
+        ".fromTo('#a', { '--o': 1 }, { '--o': 0, duration: 0.2 }, 2.5);"
+        "k.scene('a', 0, 90, (s) => { s.clear(0, 0, s.frame < 60 ? 0 : V); s.draw(a); });"
+    )
+    css = "#a { background: #fff; opacity: var(--o) }"
+    edit = make(tmp_path / "e", body.replace("V", "0.2"), markup=LAYER, css=css, head=head,
+                frames=90)  # fmt: skip
+    _, full = ship(edit)
+    make(tmp_path / "e", body.replace("V", "0.21"), markup=LAYER, css=css, head=head, frames=90)
+    rendered, again = ship(edit)
+    assert rendered == 1 and full[65][0] < 20, full[65]
+    assert abs(again[65][0] - full[65][0]) <= 8, (full[65], again[65])
+
+
 def test_a_second_scene_is_not_blamed(tmp_path: Path) -> None:
     body = (
         "let n = 0; k.scene('pure', 0, 60, (s) => s.clear(0.1, 0.1, 0.1));"
@@ -80,7 +100,7 @@ def test_the_same_type_a_pixel_over_is_the_same_picture(
     body = (
         "const el = document.querySelector('#a'), a = k.html('#a'); let n = 0;"
         "k.scene('a', 0, 60, (s) => { if (!s.planning) n++;"
-        " el.style.paddingLeft = (n > 60 ? SLIDE : 0) + 'px'; s.draw(a); });"
+        " el.style.paddingLeft = 20 + (n > 60 ? SLIDE : 0) + 'px'; s.draw(a); });"
     )
     css = "#a { background: #fff; background-clip: content-box; box-sizing: border-box }"
     edit = make(tmp_path / "e", body.replace("SLIDE", "1"), markup=LAYER, css=css)
