@@ -117,6 +117,7 @@
   <button id="pin-btn" class="pins" title="N, or double-click the timeline: a note for the agent. Click the picture to pin a point (it follows the object through the shot), drag for a box, Shift-click the timeline for a range">📍 pin a note</button>
   <button id="prompt-btn" title="Copy a prompt that tells an agent (Claude Code / MCP) to do the pending pins">copy agent prompt</button>
   <button id="snap" class="on" title="B: snap drags and markers to beats">snap</button>
+  <button id="strict" class="on" title="Draws the frame you stop on twice, with another frame in between. If the two differ, the scene keeps state between frames: it is named on the picture, because an export would refuse it">check frames</button>
   <button id="undo" title="Ctrl+Z">undo</button>
   <button id="redo" title="Ctrl+Y">redo</button>
 </header>
@@ -216,9 +217,16 @@
   // While a reloaded player loads, its scrub bar reads 0: following it then threw the
   // playhead back to 0 (a note written right after an edit landed on frame 0). The
   // Studio's frame is the truth across a reload: the player is sent there once it is ready.
-  let reloading = false;
+  let reloading = false, strictOn = true;
+  const strictButton = document.querySelector('#strict');
+  strictButton.addEventListener('click', () => {
+    strictOn = !strictOn;
+    strictButton.classList.toggle('on', strictOn);
+    if (player.contentWindow.Kinetix) player.contentWindow.Kinetix.strict = strictOn;
+    seek(frame); // checks this frame now, or takes the notice down
+  });
   function reloadPlayer() {
-    const page = `/${model.page}`;
+    const page = `/${encodeURIComponent(model.page)}`;
     reloading = true;
     if (player.contentWindow && player.contentWindow.location.pathname === page) {
       // The edit page resumes at this frame after a reload (kinetix.js RESUME).
@@ -239,6 +247,7 @@
       reloading = false;
       return;
     }
+    page.Kinetix.strict = strictOn;
     page.__kinetix.ready.then(() => { reloading = false; seek(frame); },
       (error) => { reloading = false; fault(model.page, error); }); // keep following
     // Keys inside the player are the Studio's (captured before the page's own handler):
@@ -1355,7 +1364,7 @@
         if (kx) kx.ready.then(resolve, reject);
         else reject(new Error(`${model.page} did not start: ${(player.contentWindow.__kinetixErrors || [])[0] || 'no kinetix.js runtime'}`));
       }, { once: true });
-      player.src = `/${model.page}`;
+      player.src = `/${encodeURIComponent(model.page)}`;
     })).then(() => { stage = ''; poll(); follow(); seek(frame); say('ready'); },
       (error) => { stage = ''; poll(); fault('load', error); throw error; }),
   };

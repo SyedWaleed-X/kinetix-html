@@ -102,12 +102,11 @@
   for (const name of ['scrollTop', 'scrollLeft']) onSet(Element.prototype, name, moved);
 
   // Timers fire by the frame's clock, like rAF ticks: never while planning, in due order on the
-  // way to a frame. While the page loads, waiting is real: a 0 ms timer ("next task"), a pinned
-  // library's own housekeeping (Lottie polls the load state) and any timer due before
-  // Kinetix.edit() is called fire in real time; the rest start counting at frame 0. Timers no
-  // script of the page asked for (a driving test, devtools) are the host's: always real.
-  const timers = new Map(); // id -> { due, every (0 = once), call, args, handle }
-  let timerId = 2 ** 30, editing = false, settled = false, timersRan = false;
+  // way to a frame. Real time is left to a 0 ms timer ("next task") and a pinned library's
+  // housekeeping (Lottie polls the load state) while the page loads, and to timers no script of
+  // the page asked for (a driving test, devtools).
+  const timers = new Map(); // id -> { due, every (0 = once), call, args }
+  let timerId = 2 ** 30, settled = false, timersRan = false;
   const SHORTEST_MS = 1;
   function addTimer(call, delay, every, args) {
     const ms = Math.max(0, Number(delay) || 0);
@@ -116,21 +115,10 @@
     const housekeeping = hosted || (!settled && ((ms === 0 && !every) || /\/lib\/[^\n]*\.js/.test(stack)));
     if (typeof call !== 'function' || housekeeping) return (every ? real.interval : real.timeout)(call, ms, ...args);
     const id = ++timerId, wait = Math.max(ms, SHORTEST_MS);
-    const timer = { due: clock.ms + wait, every: every ? Math.max(wait, 4) : 0, call, args, handle: 0 };
-    const early = () => { // still loading, nothing to animate yet: an author's plain wait
-      if (editing || !timers.has(id)) return;
-      if (every) timer.handle = real.timeout(early, wait); else timers.delete(id);
-      call(...args);
-    };
-    if (!editing) timer.handle = real.timeout(early, wait);
-    timers.set(id, timer);
+    timers.set(id, { due: clock.ms + wait, every: every ? Math.max(wait, 4) : 0, call, args });
     return id;
   }
-  const dropTimer = (id) => {
-    const timer = timers.get(id);
-    real.clear(timer ? timer.handle : id);
-    timers.delete(id);
-  };
+  const dropTimer = (id) => { if (!timers.delete(id)) real.clear(id); };
   window.setTimeout = (call, delay, ...args) => addTimer(call, delay, false, args);
   window.setInterval = (call, delay, ...args) => addTimer(call, delay, true, args);
   window.clearTimeout = window.clearInterval = dropTimer;
@@ -388,11 +376,34 @@
     return 4294967296 * (2097151 & h2) + (h1 >>> 0);
   }
 
+  // ---- a wrong word is an error (F-12): nothing an author passes is ignored or guessed ------
+  const shown = (v) => (typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(shown).join(', ')}]`
+    : v && typeof v === 'object' ? `{${Object.keys(v).join(', ')}}` : String(v));
+  const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+  const NUMBER = [finite, 'a finite number'];
+  const OBJECT = [(v) => typeof v === 'object' && !Array.isArray(v), 'an object'];
+  const oneOf = (...names) => [(v) => names.includes(v), names.map((n) => `'${n}'`).join(', ')];
+  const isKey = (v) => (Array.isArray(v) ? v.every(isKey) : typeof v === 'number' ? !Number.isNaN(v) : typeof v === 'string' || typeof v === 'boolean');
+  // Every name in `given` is one of `known` and holds what it says; undefined and null are "not given".
+  function check(call, given, known) {
+    for (const name in given) {
+      const rule = known[name];
+      if (!rule) throw new Error(`${call}: unknown option "${name}" (known: ${Object.keys(known).join(', ')})`);
+      const v = given[name];
+      if (v !== undefined && v !== null && !rule[0](v)) throw new Error(`${call}: ${name} is ${shown(v)}, expected ${rule[1]}`);
+    }
+  }
+
   let created = false;
 
   function edit(config) {
     if (created) throw new Error('Kinetix.edit() may be called once per page');
-    created = editing = true;
+    check('Kinetix.edit', config, {
+      size: [(v) => Array.isArray(v) && v.length === 2 && v.every((n) => Number.isInteger(n) && n > 0), '[width, height] in whole pixels'],
+      fps: [(v) => (Array.isArray(v) ? v.length === 2 && v.every((n) => Number.isInteger(n) && n > 0) : finite(v) && v > 0), 'frames per second, or [numerator, denominator]'],
+      frames: [(v) => Number.isInteger(v) && v > 0, 'a positive integer'],
+    });
+    created = true;
     const [WIDTH, HEIGHT] = config.size;
     const FPS = Array.isArray(config.fps) ? config.fps : [config.fps, 1];
     const RATE = FPS[0] / FPS[1];
@@ -418,7 +429,9 @@
       #k-toggle { all: unset; cursor: pointer; width: 5ch; }
       #k-readout { white-space: pre; font-variant-numeric: tabular-nums; }
       #k-error { position: fixed; left: 14px; top: 14px; right: 14px; color: #ff8a6b; white-space: pre-wrap;
-        font: 13px/1.4 ui-monospace, monospace; pointer-events: none; }`;
+        font: 13px/1.4 ui-monospace, monospace; pointer-events: none; }
+      #k-strict { position: fixed; left: 14px; right: 14px; bottom: 58px; padding: 10px 14px; color: #1a0d00;
+        background: #ffb454; font: 13px/1.4 ui-monospace, monospace; pointer-events: none; }`;
     document.head.append(style);
     const fit = document.createElement('div'); fit.id = 'k-fit';
     const canvas = document.createElement('canvas');
@@ -430,6 +443,7 @@
     const bar = document.createElement('div'); bar.id = 'k-bar';
     bar.innerHTML = '<button id="k-toggle">play</button><input id="k-scrub" type="range" min="0" value="0" step="1"><span id="k-readout"></span>';
     const errorBox = document.createElement('div'); errorBox.id = 'k-error';
+    const strictBox = document.createElement('div'); strictBox.id = 'k-strict'; strictBox.hidden = true;
     // The canvas keeps its true pixel size in layout (DOM snapshots depend on it) and is
     // only visually scaled to fit the window.
     const refit = () => {
@@ -442,7 +456,7 @@
     // stage is mounted once the document is parsed. DOM layers wait for this (see ready).
     const mounted = new Promise((resolve) => {
       const mount = () => {
-        document.body.append(fit, bar, errorBox);
+        document.body.append(fit, bar, errorBox, strictBox);
         new ResizeObserver(refit).observe(fit); refit();
         resolve();
       };
@@ -595,7 +609,7 @@
       });
       gl.bindAttribLocation(program, 0, 'corner');
       gl.linkProgram(program);
-      entry = { program, shaders, source, linked: false, locations: new Map() };
+      entry = { program, shaders, source, linked: false, locations: new Map(), given: new Set(), bound: new Set() };
       programs.set(id, entry);
       return entry;
     }
@@ -665,16 +679,59 @@
     }
     const FULL = toClip(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 1, 0);
 
-    function setUniforms(entry, uniforms) {
-      for (const [name, value] of Object.entries(uniforms || {})) {
-        const at = locate(entry, name);
-        if (at === null) continue; // declared but unused uniforms are optimised away by GLSL
-        if (typeof value === 'number') gl.uniform1f(at, value);
-        else if (value.length === 2) gl.uniform2fv(at, value);
-        else if (value.length === 3) gl.uniform3fv(at, value);
-        else if (value.length === 4) gl.uniform4fv(at, value);
-        else throw new Error(`uniform ${name}: expected a number or 2-4 numbers`);
+    // GLSL type -> [numbers each, the gl.uniform call]. A sampler is bound by { textures }.
+    const UNIFORMS = { float: [1, '1fv'], int: [1, '1iv'], bool: [1, '1iv'], uint: [1, '1uiv'] };
+    for (const n of [2, 3, 4]) {
+      Object.assign(UNIFORMS, { [`vec${n}`]: [n, `${n}fv`], [`ivec${n}`]: [n, `${n}iv`], [`bvec${n}`]: [n, `${n}iv`],
+        [`uvec${n}`]: [n, `${n}uiv`], [`mat${n}`]: [n * n, `Matrix${n}fv`] });
+    }
+    // name -> { type, size, count } of the uniforms a shader declares (count: array length, 1 for
+    // a plain one, 0 when it is an expression).
+    function declarations(source) {
+      const found = new Map();
+      const code = source.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ' ');
+      for (const [, type, names] of code.matchAll(/\buniform\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+([^;]+);/g)) {
+        for (const part of names.split(',')) {
+          const m = /^\s*(\w+)\s*(?:\[\s*(\w+)\s*\])?\s*$/.exec(part);
+          if (m) found.set(m[1], { type, size: (UNIFORMS[type] || [1])[0], count: m[2] === undefined ? 1 : Number(m[2]) || 0 });
+        }
       }
+      return found;
+    }
+    const flatten = (v) => (typeof v === 'number' || typeof v === 'boolean' ? [Number(v)]
+      : Array.isArray(v) || ArrayBuffer.isView(v) ? Array.from(v).flatMap(flatten) : [NaN]);
+    function checkUniforms(call, sh, uniforms) {
+      if (!uniforms) return;
+      if (!sh) throw new Error(`${call}: uniforms need a shader to go to: pass { shader }`);
+      for (const name in uniforms) {
+        const it = sh.declared.get(name), value = uniforms[name];
+        if (!it || it.type.includes('sampler')) {
+          const known = [...sh.declared].filter(([, d]) => !d.type.includes('sampler')).map(([n]) => n);
+          throw new Error(`${call}: the shader has no uniform "${name}"${it ? ' (a sampler: pass it in textures)' : ''} (it declares: ${known.join(', ') || 'none'})`);
+        }
+        if (it.size === 1 && it.type === 'float' && it.count === 1 && finite(value)) continue; // the common case
+        const list = flatten(value), whole = /^(u?int|[iu]vec)/.test(it.type);
+        const fits = it.count ? list.length === it.size * it.count : list.length > 0 && list.length % it.size === 0;
+        if (!fits || !list.every(whole ? Number.isInteger : Number.isFinite)) {
+          throw new Error(`${call}: uniform ${name} is ${shown(value)}, expected ${it.type}${it.count === 1 ? '' : `[${it.count || ''}]`}`);
+        }
+      }
+    }
+    // A program keeps its uniforms between draws: one left out would hold whatever the last draw
+    // (the last FRAME drawn) gave it. Left out means 0, as in a fresh program.
+    function setUniforms(entry, sh, uniforms) {
+      for (const name of entry.given) if (!uniforms || !(name in uniforms)) setUniform(entry, sh, name, null);
+      for (const name in uniforms) setUniform(entry, sh, name, uniforms[name]);
+    }
+    function setUniform(entry, sh, name, value) {
+      const at = locate(entry, name);
+      if (at === null) return; // declared but unused uniforms are optimised away by GLSL
+      const it = sh.declared.get(name);
+      entry.given.add(name);
+      if (it.type === 'float' && typeof value === 'number') { gl.uniform1f(at, value); return; }
+      const list = value === null ? new Array(it.size * (it.count || 1)).fill(0) : flatten(value);
+      const call = `uniform${UNIFORMS[it.type][1]}`;
+      if (it.type.startsWith('mat')) gl[call](at, false, list); else gl[call](at, list);
     }
 
     // ---- resources -----------------------------------------------------------------------
@@ -867,20 +924,22 @@
 
     function shader(source) {
       const full = withLibrary(source);
-      return { kind: 'shader', source: full, key: hash53(full).toString(36) };
+      return { kind: 'shader', source: full, key: hash53(full).toString(36), declared: declarations(full) };
     }
 
     // Audio is mixed into the export by ffmpeg and played in preview. at: the edit frame it
     // starts on; from: seconds into the file to start from; length: edit frames it plays
     // (default: to its end); gain: a number, or [[editFrame, gain], ...] joined linearly
     // (hold before the first and after the last): ducking music under speech, fades.
-    function audio(src, { at = 0, gain = 1, from = 0, length } = {}) {
+    function audio(src, options = {}) {
+      const { at = 0, gain = 1, from = 0, length } = options;
       declareFirst(`k.audio('${src}')`);
       const bad = (what) => { throw new Error(`k.audio('${src}'): ${what}`); };
+      for (const name in options) if (!['at', 'gain', 'from', 'length'].includes(name)) bad(`unknown option "${name}" (known: at, gain, from, length)`);
       if (!Number.isInteger(at) || at < 0) bad('at must be an edit frame (an integer >= 0)');
-      if (!(typeof from === 'number' && from >= 0)) bad('from must be seconds into the file (>= 0)');
+      if (!(finite(from) && from >= 0)) bad('from must be seconds into the file (>= 0)');
       if (length !== undefined && !(Number.isInteger(length) && length > 0)) bad('length must be edit frames (an integer > 0)');
-      const stops = typeof gain === 'number' ? null : gain;
+      const stops = finite(gain) ? null : gain;
       if (stops !== null && !(Array.isArray(stops) && stops.length && stops.every((s, i) => Array.isArray(s)
         && Number.isFinite(s[0]) && Number.isFinite(s[1]) && s[1] >= 0 && (i === 0 || s[0] > stops[i - 1][0])))) {
         bad('gain must be a number or [[editFrame, gain >= 0], ...] with rising frames');
@@ -905,6 +964,7 @@
       if (!(Number.isInteger(start) && Number.isInteger(end) && 0 <= start && start < end && end <= FRAMES)) {
         throw new Error(`scene ${name}: need integers 0 <= start < end <= ${FRAMES}`);
       }
+      if (typeof draw !== 'function') throw new Error(`scene ${name}: the fourth argument must be the function that draws a frame, not ${shown(draw)}`);
       scenes.push({ name, start, end, draw });
     }
 
@@ -972,6 +1032,20 @@
       }
       return commands;
     }
+    const isShader = (v) => Boolean(v) && v.kind === 'shader';
+    const isPair = (v) => Array.isArray(v) && v.length === 2 && v.every(finite);
+    const BLEND = oneOf(...Object.keys(BLENDS));
+    const FILL = { blend: BLEND, opacity: NUMBER, textures: OBJECT };
+    const DRAW = {
+      x: NUMBER, y: NUMBER, w: NUMBER, h: NUMBER, rotation: NUMBER, opacity: NUMBER,
+      scale: [(v) => finite(v) || isPair(v), 'a finite number or [x, y]'],
+      fit: oneOf('cover', 'contain', 'stretch'), blend: BLEND, shader: [isShader, 'a k.shader(...)'], uniforms: OBJECT,
+      textures: OBJECT, frame: NUMBER, start: NUMBER, time: NUMBER,
+      key: [isKey, 'numbers, strings, booleans, or an array of them'],
+      flow: [(v) => v === false || Array.isArray(v), '[k.video(flowFile), start]'],
+      motionBlur: [(v) => typeof v === 'boolean' || finite(v), 'true, false, or the fraction of a frame the shutter is open'],
+    };
+    const needShader = (call, sh) => { if (!isShader(sh)) throw new Error(`${call}: the first argument must be a k.shader(...), not ${shown(sh)}`); };
     function recordOnce(f, planning) {
       setClock(f, RATE, planning);
       const commands = [];
@@ -986,7 +1060,10 @@
           // pixels). Skip expensive work that does not change the commands, e.g. a
           // three.js render() whose canvas you draw with an explicit { key }.
           planning,
-          clear(r = 0, g = 0, b = 0) { commands.push({ op: 'clear', color: [r, g, b] }); },
+          clear(r = 0, g = 0, b = 0) {
+            if (![r, g, b].every(finite)) throw new Error(`clear: expected three finite numbers, got ${shown([r, g, b])}`);
+            commands.push({ op: 'clear', scene: sc.name, color: [r, g, b] });
+          },
           // Draw a resource. opts: x, y (centre, px), w, h, scale, rotation (deg), opacity,
           // fit ('cover'|'contain'|'stretch'), blend, shader, uniforms, frame (video source
           // frame), start (video source offset), key (canvas change key), flow ([flowVideo,
@@ -994,8 +1071,13 @@
           // shutter, or the fraction of a frame the shutter is open: blur from the layer's
           // own move since the previous frame).
           draw(resource, opts = {}) {
+            if (!resource || !['video', 'html', 'canvas'].includes(resource.kind)) {
+              throw new Error(`draw: ${shown(resource)} is not a layer: make one at the top with k.video(src), k.html(element) or k.canvas(element)`);
+            }
+            check('draw', opts, DRAW);
+            checkUniforms('draw', opts.shader, opts.uniforms);
             const slot = `${sc.name}#${drawn++}`;
-            const o = { op: 'draw', resource, ...opts, slot, local, extra: extras(opts.textures, local) };
+            const o = { op: 'draw', scene: sc.name, resource, ...opts, slot, local, extra: extras(opts.textures, local) };
             if (resource.kind === 'video') {
               const exact = opts.time !== undefined ? resource.frameOf(opts.time)
                 : opts.frame ?? resource.frameAt(local, opts.start || 0);
@@ -1006,10 +1088,18 @@
           },
           // A full-frame procedural shader with no source texture (extra textures allowed).
           fill(sh, uniforms, opts = {}) {
-            commands.push({ op: 'fill', shader: sh, uniforms, ...opts, local, extra: extras(opts.textures, local) });
+            needShader('fill', sh);
+            check('fill', opts, FILL);
+            checkUniforms('fill', sh, uniforms);
+            commands.push({ op: 'fill', scene: sc.name, shader: sh, uniforms, ...opts, local, extra: extras(opts.textures, local) });
           },
           // A full-frame pass over everything drawn so far in this frame; tex(uv) reads it.
-          post(sh, uniforms) { commands.push({ op: 'post', shader: sh, uniforms, local }); },
+          post(sh, uniforms, opts) {
+            needShader('post', sh);
+            check('post', opts, {});
+            checkUniforms('post', sh, uniforms);
+            commands.push({ op: 'post', scene: sc.name, shader: sh, uniforms, local });
+          },
         };
         try {
           sc.draw(s);
@@ -1114,7 +1204,7 @@
       for (let n = node; n; n = n.getRootNode().host) if (el === n || el.contains(n)) return true;
       return false;
     }
-    const ours = (el) => el.tagName === 'SCRIPT' || el === fit || el === bar || el === errorBox;
+    const ours = (el) => el.tagName === 'SCRIPT' || el === fit || el === bar || el === errorBox || el === strictBox;
     const LIVE = 'canvas, video, iframe, object, embed';
     // Everything that decides an HTML layer's pixels: its markup with its inline styles (GSAP
     // and style writes land there), its shadow roots, form values and scroll offsets, animation
@@ -1181,6 +1271,10 @@
     // `sees` collects what no command spells out: the files a layer can see (the host binds the
     // segment to their bytes), whether a canvas was drawn (code), and whether something was
     // that only the whole edit explains (all).
+    // `bare` is [scene, hash, ...]: what each scene asked for in plain numbers, without what
+    // its layers look like. GSAP leaves other markup behind after a rewind for the same
+    // picture, so markup can not tell a pure scene from an impure one; these numbers (and
+    // the drawn pixels) can.
     // `still` is the same without the frame number every command carries: two frames with the
     // same `still` must look the same (a shader that reads frame/time keeps its number).
     const layerId = (r, f, sees) => {
@@ -1197,27 +1291,36 @@
     };
     const readsClock = (sh) => Boolean(sh) && (sh.clock ??= /\b(?:frame|time)\b/.test(sh.source));
     function describe(commands, f, sees) {
-      const parts = [], still = [];
-      const put = (c, make) => { parts.push(make(c.local)); still.push(make(readsClock(c.shader) ? c.local : '')); };
-      const num = (v, d) => (v === undefined ? d : typeof v === 'number' ? v : v.join(','));
+      const parts = [], still = [], bare = [];
+      let own = '', who = null;
+      const flush = () => { if (who !== null) bare.push(who, hash53(own)); };
+      // id: what is drawn; plain: the same where it is plain numbers (a video's frame).
+      const put = (c, id, plain, make) => {
+        const rest = make(c.local);
+        parts.push(id + rest); still.push(id + (readsClock(c.shader) ? rest : make('')));
+        if (c.scene !== who) { flush(); who = c.scene; own = ''; }
+        own += plain + rest + '\n';
+      };
+      const num = (v, d) => v ?? d; // a pair prints as "a,b"
       for (const c of commands) {
-        if (c.op === 'clear') { put(c, () => `C${c.color}`); continue; }
+        if (c.op === 'clear') { put(c, '', '', () => `C${c.color}`); continue; }
         const sh = c.shader ? c.shader.key : '-';
-        const un = c.uniforms ? Object.entries(c.uniforms).map(([k, v]) => `${k}=${num(v)}`).join(';') : '';
+        const un = c.uniforms ? Object.entries(c.uniforms).map(([k, v]) => `${k}=${v}`).join(';') : '';
         // outerHTML carries text, attributes and inline styles (which is where GSAP and
         // direct style writes land); the stylesheet hash covers everything class-driven.
         const what = (r, sourceFrame, key) => (r.kind === 'video' ? `v${r.asset.key}@${sourceFrame}`
           : r.kind === 'html' ? layerId(r, f, sees) : `c${r.id}:${canvasKey(key, f, sees)}`);
         const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
-        if (c.op !== 'draw') { put(c, (local) => `${c.op}|${sh}|${un}|${local}|${c.blend || ''}|${num(c.opacity, 1)}|${ex}`); continue; }
+        if (c.op !== 'draw') { put(c, ex, '', (local) => `${c.op}|${sh}|${un}|${local}|${c.blend || ''}|${num(c.opacity, 1)}`); continue; }
         const mixed = (c.next ? `~${c.mix}` : '') + (c.flow ? `~${what(c.flow.resource, c.flow.sourceFrame)}` : '')
           + (c.prev ? `~mb${shutterOf(c)}:${['x', 'y', 'w', 'h', 'scale', 'rotation'].map((k) => num(c.prev[k], k)).join(',')}` : '');
         const id = what(c.resource, c.sourceFrame, c.key); // once: an html layer's is its whole markup
-        put(c, (local) => `D|${id}${mixed}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
+        put(c, `${id}|${ex}|`, c.resource.kind === 'video' ? id : '', (local) => `D|${mixed}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
           + `${num(c.h, 'h')}|${num(c.scale, 1)}|${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|`
-          + `${c.blend || ''}|${sh}|${un}|${local}|${ex}`);
+          + `${c.blend || ''}|${sh}|${un}|${local}`);
       }
-      return { text: parts.join('\n'), still: still.join('\n') };
+      flush();
+      return { text: parts.join('\n'), still: still.join('\n'), bare };
     }
     // Nothing but (near) black can come out of these commands: the edit asked for black.
     const declaresBlack = (commands) => {
@@ -1246,8 +1349,9 @@
 
     // Where export time goes, per phase (ms), so a slow export says why. A few real.now()
     // calls per frame: negligible next to any phase measured.
-    const PHASES = ['compile', 'record', 'video', 'dom', 'draw', 'capture', 'wait'];
+    const PHASES = ['compile', 'record', 'video', 'dom', 'draw', 'capture', 'wait', 'probe'];
     let prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
+    let repaint = 0; // alternates: see the nudges below
     async function prepare(commands) {
       const stale = [];
       // Every texture a frame needs: each draw's source plus every extra sampler.
@@ -1289,6 +1393,19 @@
       }
       if (stale.length) {
         const t0 = real.now();
+        // Chrome bakes the layer's own opacity and transform into its snapshot when it PAINTS the
+        // element, and a change of only those does not paint: a fade froze at its second frame, a
+        // move at whatever it was when something else last changed (F-55). An invisible outline
+        // that alternates forces the paint; as an animation it starts no CSS transition and
+        // leaves the author's styles alone. One already outlined alternates its shadow.
+        repaint = 1 - repaint;
+        const nudges = !HTML_IN_CANVAS ? [] : stale.map(({ el }) => {
+          const look = { outline: `1px solid rgba(${repaint},0,0,0)` }, alone = getComputedStyle(el).outlineStyle === 'none';
+          const frame = alone ? look : { boxShadow: `0 0 0 0 rgba(${repaint},0,0,0)` };
+          const nudge = el.animate([frame, frame], { duration: 1000, fill: 'both' });
+          nudge.pause();
+          return nudge;
+        });
         if (HTML_IN_CANVAS) await painted(); // one rendering update snapshots every element
         for (const r of stale) {
           // Layout sizes are fractional (a 215.19 px tall line box is normal) and the
@@ -1310,6 +1427,7 @@
           if (problem !== gl.NO_ERROR) throw new Error(`html layer upload failed (GL error 0x${problem.toString(16)})`);
           r.uploaded = r.next;
         }
+        for (const nudge of nudges) nudge.cancel();
         prof.dom += real.now() - t0;
       }
       for (const u of uses) if (u.resource.kind === 'html') u.texture = u.resource.texture;
@@ -1370,7 +1488,11 @@
       gl.uniform1i(locate(entry, 'srcFlip'), flip ? 1 : 0);
       gl.uniform2fv(locate(entry, 'srcScale'), scaleUv);
       gl.bindTexture(gl.TEXTURE_2D, texture);
+      for (const name of entry.bound) { // a sampler left out reads src, as in a fresh program
+        if (!(c.extra || []).some((e) => e.name === name)) gl.uniform1i(locate(entry, name), 0);
+      }
       (c.extra || []).forEach((e, i) => {
+        entry.bound.add(e.name);
         gl.activeTexture(gl.TEXTURE1 + i);
         gl.bindTexture(gl.TEXTURE_2D, e.texture);
         const at = locate(entry, e.name);
@@ -1399,8 +1521,8 @@
         gl.uniform1i(locate(entry, 'srcFlow'), unit + 1);
       }
       gl.activeTexture(gl.TEXTURE0);
-      setUniforms(entry, c.uniforms);
-      gl.blendFunc(...(BLENDS[c.blend || 'normal'] || BLENDS.normal));
+      setUniforms(entry, c.shader, c.uniforms);
+      gl.blendFunc(...BLENDS[c.blend || 'normal']);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
@@ -1460,10 +1582,11 @@
       gl.enable(gl.BLEND);
     }
 
-    async function renderFrame(f) {
+    async function renderFrame(f) { // returns the commands it drew
+      let commands;
       try {
         let t = real.now();
-        const commands = record(f);
+        commands = record(f);
         prof.record += real.now() - t;
         await prepare(commands);
         t = real.now();
@@ -1474,6 +1597,7 @@
         throw error;
       }
       gpuAlive(f);
+      return commands;
     }
 
     // H.264 level (hex, for the avc1 codec string) that fits a size and rate: the smallest
@@ -1490,6 +1614,69 @@
 
     // ---- host interface (export, planning, inspection) ------------------------------------
     let currentFrame = -1;
+    // ---- purity (F-08): a frame drawn twice, after different frames, is the same frame ------
+    let plannedBare = []; // per frame: what plan() recorded, `bare`
+    const plain = (commands, f) => describe(commands, f, { paths: new Set() }).bare;
+    function pixelsNow(f) {
+      const pixels = new Uint32Array(WIDTH * HEIGHT);
+      gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pixels.buffer));
+      gpuConfirmed(f);
+      return pixels;
+    }
+    const differing = (a, b) => { // the scenes whose plain numbers differ
+      const guilty = [];
+      for (let i = 0; i < Math.max(a.length, b.length); i += 2) {
+        if (a[i] === b[i] && a[i + 1] === b[i + 1]) continue;
+        guilty.push(...[a[i], b[i]].filter((name) => name !== undefined));
+        if (a[i] !== b[i]) break; // one of the two drew nothing: the rest no longer lines up
+      }
+      return guilty;
+    };
+    // The same picture, drawn twice? Measured on pure edits: Chrome rasterises the very same type
+    // up to a pixel elsewhere after a rewind (an animated font-stretch), and a decoded frame can
+    // move one level. So a pixel counts as different only when no pixel of the other picture
+    // within 2 px is within 3 levels of it, or brackets it with another one. An edge may slide
+    // that little; a flat area may not change.
+    function samePicture(a, b) {
+      const A = new Uint8Array(a.buffer), B = new Uint8Array(b.buffer);
+      const odd = (from, other, i) => {
+        const x = i % WIDTH, y = (i - x) / WIDTH;
+        for (let ch = 0; ch < 3; ch++) {
+          const v = from[i * 4 + ch];
+          let lo = 255, hi = 0;
+          for (let yy = Math.max(0, y - 2); yy <= Math.min(HEIGHT - 1, y + 2); yy++) {
+            for (let xx = Math.max(0, x - 2); xx <= Math.min(WIDTH - 1, x + 2); xx++) {
+              const w = other[(yy * WIDTH + xx) * 4 + ch];
+              if (w < lo) lo = w;
+              if (w > hi) hi = w;
+            }
+          }
+          if (v < lo - 3 || v > hi + 3) return true;
+        }
+        return false;
+      };
+      let different = 0;
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] === b[i]) continue;
+        // 16 stray pixels are nobody's scene; a real change is thousands.
+        if ((odd(A, B, i) || odd(B, A, i)) && ++different > 16) return false;
+      }
+      return true;
+    }
+    // What is impure about frame f, given its first drawing and a second one ('' = nothing).
+    function impurity(f, first, second) {
+      let guilty = differing(first.bare, second.bare);
+      if (!guilty.length && plannedBare[f]) guilty = differing(plannedBare[f], first.bare);
+      if (!guilty.length) {
+        if (samePicture(first.pixels, second.pixels)) return '';
+        // The same numbers, another picture: a layer whose content depends on what was drawn before.
+        const active = scenes.filter((sc) => f >= sc.start && f < sc.end);
+        const layered = new Set(second.commands.filter((c) => c.op === 'draw' && c.resource.kind !== 'video').map((c) => c.scene));
+        guilty = (layered.size ? active.filter((sc) => layered.has(sc.name)) : active).map((sc) => sc.name);
+      }
+      return `scene ${[...new Set(guilty)].map((n) => `"${n}"`).join(', ')} is not a function of its frame: `
+        + `frame ${f} came out differently when it was drawn again after other frames`;
+    }
     const planned = []; // what plan() learned: { start, end, needs: id -> [source, tail] } per segment
     // The page's own preview draw and the host's draws share textures, the clock and the canvas:
     // overlapped, one recycles a texture the other is about to draw (an export's frame 0 showed
@@ -1599,6 +1786,9 @@
         });
         encoder.configure(config);
         const segmentMs = [];
+        // Frames to draw a second time once the run is done (rAF and timer code cannot run
+        // backwards: the runtime replays it in order instead).
+        const probe = new Map((stateful() ? [] : options.probe || []).map((f) => [f, null]));
         let lost = null; // the GPU reset that ended this run early
         try {
           for (const [i, { start, end }] of ordered.entries()) {
@@ -1607,8 +1797,13 @@
             for (let f = start; f < end; f++) {
               if (failure) throw failure;
               step(`rendering frame ${f}`);
-              await guard(renderFrame(f));
+              const commands = await guard(renderFrame(f));
               let t = real.now();
+              if (probe.has(f)) {
+                probe.set(f, { bare: plain(commands, f), pixels: pixelsNow(f) });
+                prof.probe += real.now() - t;
+                t = real.now();
+              }
               const frame = new VideoFrame(canvas, { timestamp: stamp(f) });
               encoder.encode(frame, { keyFrame: f === start });
               frame.close();
@@ -1658,13 +1853,23 @@
         while (open < ordered.length) upload(open++);
         step('uploading the segments');
         await guard(Promise.all(uploads));
+        const phases = { ...prof }, probed = real.now();
+        if (!stateful()) { // a timer or rAF loop born inside a scene: see above
+          for (const f of [...probe.keys()].sort((a, b) => b - a)) {
+            step(`drawing frame ${f} a second time`);
+            const commands = await guard(renderFrame(f));
+            const why = impurity(f, probe.get(f), { commands, bare: plain(commands, f), pixels: pixelsNow(f) });
+            if (why) throw new Error(why);
+          }
+        }
+        phases.probe += real.now() - probed;
         if (SOFTWARE_GL) {
           hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
             + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
             + 'export at 720p, drop passes nobody sees, or fix the GPU driver (uv run kinetix doctor)');
         }
         const { hardwareAcceleration } = config;
-        return { hardwareAcceleration, colorSpace, ms: real.now() - started, phases: prof, segmentMs, hints: [...hints] };
+        return { hardwareAcceleration, colorSpace, ms: real.now() - started - phases.probe, phases, segmentMs, hints: [...hints] };
       } finally {
         settled = true;
       }
@@ -1750,6 +1955,7 @@
         const segments = [];
         real.clear(firstShow);
         planned.length = 0;
+        plannedBare = [];
         const black = [], moved = []; // runs [start, end): asked-for black; frames unlike the one before
         const extend = (runs, f) => {
           const run = runs[runs.length - 1];
@@ -1765,7 +1971,8 @@
           for (let f = start; f < end; f++) {
             const commands = record(f, true);
             programsOf(commands, needs);
-            let { text, still } = describe(commands, f, sees);
+            let { text, still, bare } = describe(commands, f, sees);
+            plannedBare[f] = bare;
             if (live === null) live = stateful();
             // No command describes what rAF code drew: such frames are tied to the files.
             if (live) { text += `\nR${f}`; sees.all = true; }
@@ -1879,7 +2086,27 @@
       } finally {
         seeking = false;
       }
+      real.clear(strictLook);
+      if (!window.Kinetix.strict || Number(strictBox.dataset.frame) !== drawn) strictBox.hidden = true;
+      if (window.Kinetix.strict && !playing && drawn === wanted) strictLook = real.timeout(strictCheck, 250, drawn);
     }
+    // Kinetix.strict: while nobody plays or scrubs, the frame on screen is drawn again after
+    // another one. Not the same picture: the scene is named on it, before an export refuses it.
+    let strictLook = 0;
+    const strictCheck = (f) => alone(async () => {
+      if (stateful() || wanted !== f || playing) return;
+      const look = async (at) => { const commands = await renderFrame(at); return { commands, bare: plain(commands, at), pixels: pixelsNow(at) }; };
+      try {
+        const first = await look(f);
+        await renderFrame((f + Math.ceil(FRAMES / 2)) % FRAMES);
+        const why = impurity(f, first, await look(f));
+        strictBox.textContent = why && `${why}: an export would refuse it`;
+        strictBox.hidden = !why;
+        strictBox.dataset.frame = f;
+      } catch (error) {
+        errorBox.textContent = error.message;
+      }
+    });
     const RESUME = `kinetix:resume:${location.pathname}`;
     const players = []; // <audio> elements, created when the edit is ready
     let playing = null;
@@ -2026,6 +2253,7 @@
     fonts.push(...faces);
   }
   window.Kinetix = {
+    strict: false, // the Studio sets it: see strictCheck
     edit, ease, key, lerp, clamp, remap, random, pulse, beat, caption, captionInto, shake, toFrame, time,
     hash: hash53,
     fonts, declareFonts,

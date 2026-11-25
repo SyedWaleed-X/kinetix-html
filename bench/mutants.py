@@ -1,3 +1,4 @@
+# ruff: noqa: E501 (a mutant is one line of code next to its broken twin)
 """Mutation check (F-46): do the tests notice a broken formula, and for the right reason?
 
 Run: `uv run python bench/mutants.py [name ...]` (~4 min for all). Each mutant is one line
@@ -23,6 +24,12 @@ ROOT = Path(__file__).resolve().parents[1]
 JS = "kinetix/runtime/kinetix.js"
 PIXELS = "tests/test_pixel_truth.py"
 BROKEN = "tests/test_artefact.py"
+IDENTITY = "tests/test_identity.py"
+PURITY = "tests/test_purity.py"
+PRINT = "tests/test_codeprint.py"
+SWAP = f"{IDENTITY}::test_a_swapped_file_renders_exactly_the_segments_that_see_it"
+MOVES = f"{IDENTITY}::test_a_layer_driven_from_outside_its_markup_moves"
+STALE = "a stale picture was exported as new"
 CONTROL = f"{PIXELS}::test_the_export_holds_the_picture_render_frames_shows"
 
 
@@ -89,6 +96,93 @@ MUTANTS = [
            f"{BROKEN}::test_review_of_black_video_is_zero", file="kinetix/artefact.py"),
     Mutant("asked-for black is a flaw", "dark.all() and not asked.all()", "dark.all()",
            f"{BROKEN}::test_a_wholly_black_declared_edit_passes", file="kinetix/artefact.py"),
+    # V11-12: identity.
+    Mutant("layer files not bound", "bound: list[object] = [[p, self._sha(p, server)] for p in sorted(seen)]",
+           "bound: list[object] = []", f"{SWAP}[img]", STALE, "kinetix/project.py"),
+    Mutant("every segment sees every file", 'seen = {*segment["paths"], ', 'seen = {*self.files, *segment["paths"], ',
+           f"{SWAP}[css url]", "only the segment that sees", "kinetix/project.py"),
+    Mutant("attributes not read", "for (const [, name, value] of markup.matchAll(ATTRIBUTE)) {",
+           "for (const [, name, value] of ''.matchAll(ATTRIBUTE)) {", f"{SWAP}[svg use]", STALE),
+    Mutant("inline styles not read", "for (const path of cssUrls(same, document.baseURI)) paths.add(path);", "",
+           f"{SWAP}[inline style]", STALE),
+    Mutant("rules not read", "for (const path of rule.urls) paths.add(path);", "", f"{SWAP}[css url]", STALE),
+    Mutant("pseudo-elements see nothing", "el.querySelector(rule.selector) !== null;",
+           "el.querySelector(rule.selector) === el;", f"{IDENTITY}::test_a_swapped_font_renders_the_segments_that_use_it[inside]",
+           "exported as new"),
+    Mutant("typefaces not read", "for (const face of families) for (const path of face.urls) paths.add(path);", "",
+           f"{IDENTITY}::test_a_swapped_font_renders_the_segments_that_use_it[own]", "exported as new"),
+    Mutant("keyed canvas ignores its code", 'return [*bound, self.code] if segment["code"] else bound', "return bound",
+           f"{IDENTITY}::test_a_canvas_is_bound_to_the_code_that_draws_it[keyed]", "old code's picture",
+           "kinetix/project.py"),
+    Mutant("opaque canvas ignores the edit", 'if segment["all"]:', "if False:",
+           f"{IDENTITY}::test_a_canvas_is_bound_to_the_code_that_draws_it[opaque]", "old code's picture",
+           "kinetix/project.py"),
+    Mutant("keyed canvas ignores textures", 'elif not _pinned(got.file):  # the typefaces', 'elif got.dest == "script":  # the typefaces',
+           f"{IDENTITY}::test_a_keyed_canvas_is_bound_to_the_textures_its_code_loads", "old texture",
+           "kinetix/project.py"),
+    Mutant("comments are code", "        tokens = _tokens(text)\n", "        raise _Unsure\n",
+           f"{IDENTITY}::test_a_canvas_is_bound_to_the_code_that_draws_it[keyed]", "a comment draws nothing",
+           "kinetix/codeprint.py"),
+    Mutant("a slash after } is always a divide", "if _RISKY.search(line):", "if False:",
+           f"{PRINT}::test_comments_are_not_code_and_code_is_never_a_comment", file="kinetix/codeprint.py"),
+    Mutant("change time ignored", "    return stat.st_size, stat.st_mtime_ns, _change_time(path)",
+           "    return stat.st_size, stat.st_mtime_ns, 0",
+           f"{PRINT}::test_a_file_state_notices_a_swap_that_keeps_size_and_time", file="kinetix/cache.py"),
+    Mutant("ancestors ignored", "let above = css.key + attributes(root) + attributes(document.body)",
+           "let above = css.key + attributes(root)", f"{MOVES}[body class]", r"\[\d+, \d+, \d+\]"),
+    Mutant("style text ignored", "if (el && el.closest('style, link')) sheetsDirty = true;", "",
+           f"{MOVES}[style text]", r"\[\d+, \d+, \d+\]"),
+    Mutant("rule edits ignored", "  const restyled = (_, out) => {\n    cssom.version++;", "  const restyled = (_, out) => {",
+           f"{MOVES}[adopted sheet]", r"\[\d+, \d+, \d+\]"),
+    Mutant("rule style ignored", "() => { cssom.live = true; }", "() => {}", f"{MOVES}[rule style]", r"\[\d+, \d+, \d+\]"),
+    Mutant("shadow roots ignored", "if (!holds(el, shadow.host)) continue;", "continue;",
+           f"{MOVES}[shadow content]", r"\[\d+, \d+, \d+\]"),
+    Mutant("scroll ignored", "for (const node of scrolled) if (holds(el, node))", "for (const node of []) if (holds(el, node))",
+           f"{MOVES}[scroll]", r"\[\d+, \d+, \d+\]"),
+    Mutant("siblings ignored", "if (css.siblings || css.has) {", "if (css.has) {", f"{MOVES}[sibling]", r"\[\d+, \d+, \d+\]"),
+    Mutant("form values ignored", "${field.checked ? 1 : 0}", "", f"{IDENTITY}::test_a_typed_value_is_part_of_the_layer"),
+    Mutant("ancestor animation ignored", "animationState([...root.getAnimations(),", "animationState([",
+           f"{MOVES}[ancestor animation]", r"\[\d+, \d+, \d+\]"),
+    Mutant("no forced repaint", "repaint = 1 - repaint;", "", f"{IDENTITY}::test_the_opacity_of_a_layers_own_root_is_drawn[style]"),
+    Mutant("stamped after the mux", "with cache.atomic_output(done.memo) as tmp:",
+           "with cache.atomic_output(_memo(project.fingerprint(done.edit, exclude=done.out), 4_000_000)) as tmp:",
+           f"{IDENTITY}::test_a_patch_landing_during_the_mux_is_not_filed_as_rendered", r"\(0, \(51, 51, 51\)\)",
+           "kinetix/export.py"),
+    Mutant("variants keyed by values", "chosen, shot)", "chosen)", f"{IDENTITY}::test_variants_never_return_an_old_sheet",
+           "the sheet must too", "kinetix/api.py"),
+    # V11-12: purity.
+    Mutant("plain numbers not compared", "if (a[i] === b[i] && a[i + 1] === b[i + 1]) continue;", "if (a[i] === b[i]) continue;",
+           f"{PURITY}::test_an_impure_scene_is_an_error_naming_it[saturated counter]", "DID NOT RAISE"),
+    Mutant("pixels not compared", "if (samePicture(first.pixels, second.pixels)) return '';", "return '';",
+           f"{PURITY}::test_an_impure_scene_is_an_error_naming_it[DOM counter]", "DID NOT RAISE"),
+    Mutant("the plan not compared", "if (!guilty.length && plannedBare[f]) guilty", "if (false) guilty",
+           f"{PURITY}::test_an_impure_scene_is_an_error_naming_it[first call]", "DID NOT RAISE"),
+    Mutant("one level is a difference", "if ((odd(A, B, i) || odd(B, A, i)) && ++different > 16) return false;", "return false;",
+           f"{PURITY}::test_the_same_type_a_pixel_over_is_the_same_picture", "Error"),
+    Mutant("a program keeps its uniforms", "if (!uniforms || !(name in uniforms)) setUniform(entry, sh, name, null);", ";",
+           f"{PURITY}::test_a_pure_edit_is_never_flagged[random and uniforms left out]", "not a function of its frame"),
+    Mutant("the GSAP ticker stays awake", "gsap.ticker.sleep();\n    }\n    // rAF", "}\n    // rAF",
+           f"{PURITY}::test_a_pure_edit_is_never_flagged[gsap made in a scene]", "taken for rAF"),
+    Mutant("impure segments kept", "                    _forget(jobs)\n                raise", "                    pass\n                raise",
+           f"{PURITY}::test_an_impure_scene_is_an_error_naming_it[counter]", "must not stay in the cache",
+           "kinetix/export.py"),
+    # V11-12: words, time, names.
+    Mutant("unknown options pass", "if (!rule) throw new Error(`${call}: unknown", "if (!rule) continue; if (0) throw new Error(`${call}: unknown",
+           f"{PURITY}::test_a_wrong_option_raises_and_names_itself[option]", "DID NOT RAISE"),
+    Mutant("wrong types pass", "v !== null && !rule[0](v)) throw", "v !== null && !rule[0](v) && false) throw",
+           f"{PURITY}::test_a_wrong_option_raises_and_names_itself[NaN]", "DID NOT RAISE"),
+    Mutant("uniform sizes pass", "if (!fits || !list.every", "if (!list.every",
+           f"{PURITY}::test_a_wrong_option_raises_and_names_itself[uniform size]", "DID NOT RAISE"),
+    Mutant("a comment declares uniforms", "const code = source.replace(", "const code = source; source.replace(",
+           f"{PURITY}::test_a_comment_declares_no_uniform", "DID NOT RAISE"),
+    Mutant("timers a frame late", "fireTimers((g * 1000) / rate);", "fireTimers(((g - 1) * 1000) / rate);",
+           f"{PURITY}::test_a_timer_fires_on_its_frame[timeout]", "frame 15"),
+    Mutant("Date is today", "args.length ? args : [today()]", "args",
+           f"{PURITY}::test_dates_are_the_frame"),
+    Mutant("names are URLs", "return self.url(quote(name))", "return self.url(name)",
+           f"{PURITY}::test_a_name_is_not_a_url", "ERR|Error|edit.html", "kinetix/serve.py"),
+    Mutant("mounts shadow the edit", "places = [(self.root, url_path.lstrip(\"/\"))]", "places = []",
+           f"{PURITY}::test_the_edits_own_lib_and_fonts_come_first", "MINE|Error", "kinetix/serve.py"),
 ]  # fmt: skip
 
 

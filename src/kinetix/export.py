@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import random
 import time
 from collections.abc import Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -40,6 +41,9 @@ if TYPE_CHECKING:  # playwright costs ~0.3 s to import: only pay for it when a p
 # 0.5 s is slower again (more encoder start-ups). An edit dirties whole segments, so this
 # is the granularity of every re-edit.
 SEGMENT_SECONDS: float = 1.0
+# Frames of an export drawn a second time, in the other order, to prove its scenes are functions
+# of their frame (F-08). Chosen at random among the frames just rendered.
+PROBE_FRAMES = 3
 _COPY_CHUNK = 1 << 20
 _READY = """async () => {
   if (!window.__kinetix) throw new Error('edit.html never called Kinetix.edit()');
@@ -58,9 +62,10 @@ class RenderPhases:
     draw: float  # issuing the WebGL draws
     capture: float  # canvas -> VideoFrame -> encoder.encode
     wait: float  # blocked on the encoder (backpressure)
+    probe: float  # drawing a few frames a second time (`PROBE_FRAMES`)
 
 
-NO_PHASES = RenderPhases(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+NO_PHASES = RenderPhases(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +89,7 @@ class Export:
     flaws: list[artefact.Flaw]  # what the delivered file itself got wrong ([] when whole)
 
 
+IMPURE = "is not a function of its frame"  # the runtime's words for a scene that keeps state
 GPU_RESET = "the GPU was reset"  # the runtime's words for a lost WebGL context
 
 
@@ -99,6 +105,8 @@ def _page_call(page: Page, script: str, argument: object = None) -> Any:  # noqa
         # The runtime's watchdog (V11-00): a stall is the browser's or the GPU's, not the edit's.
         machine = message.startswith("export stalled") or GPU_RESET in message
         fix = "uv run kinetix doctor" if machine else "fix edit.html and run again"
+        if IMPURE in message:
+            fix = "draw from s.frame alone: nothing counted up or left on a canvas between calls"
         raise KinetixError(f"edit failed: {message}", fix=fix) from exc
 
 
@@ -286,6 +294,17 @@ class _Pass:
     watching: Future[None] | None = None  # `artefact.follow`, finishing in the background
 
 
+def _probe_frames(jobs: list[dict[str, Any]]) -> list[int]:
+    rendered = [f for job in jobs for f in range(job["start"], job["end"])]
+    chance = random.SystemRandom()  # never the same frames: what one export misses the next finds
+    return sorted(chance.sample(rendered, min(PROBE_FRAMES, len(rendered))))
+
+
+def _forget(jobs: list[dict[str, Any]]) -> None:
+    for job in jobs:
+        (cache.folder("segments") / Path(job["name"]).name).unlink(missing_ok=True)
+
+
 def _late(edit: Path) -> Path:
     return cache.entry("exports", cache.key_of("late", str(edit)), ".json")
 
@@ -333,8 +352,21 @@ def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
                 report = _page_call(
                     page,
                     "job => window.__kinetix.exportSegments(job.jobs, job.options)",
-                    {"jobs": jobs, "options": {"bitrate": bitrate, "config": config}},
+                    {
+                        "jobs": jobs,
+                        "options": {
+                            "bitrate": bitrate,
+                            "config": config,
+                            "probe": _probe_frames(jobs),
+                        },
+                    },
                 )
+            except KinetixError as exc:
+                if IMPURE in str(exc):  # its segments hold whatever the scene felt like
+                    done.set()
+                    watching.exception()  # it reads them: Windows deletes no open file
+                    _forget(jobs)
+                raise
             finally:
                 done.set()
             if report.get("colorSpace"):
@@ -366,8 +398,9 @@ def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
                 tmp.write_text(json.dumps(sorted({*late, *after})), encoding="utf-8")
         changed = list(server.record.changed)
     if changed:  # frames drawn before and after it hold different bytes
-        for job in jobs:
-            cache.folder("segments").parent.joinpath(job["name"]).unlink(missing_ok=True)
+        if ran:
+            ran["watching"].exception()  # it reads them: Windows deletes no open file
+        _forget(jobs)
         raise KinetixError(f"{changed[0]} changed while the edit was rendering", fix="export again")
     absent = [Path(p).name for p in paths if not Path(p).is_file()]
     if absent:

@@ -123,13 +123,16 @@ def test_a_swapped_file_renders_exactly_the_segments_that_see_it(tmp_path: Path,
     assert rendered == 1, "only the segment that sees the file"
 
 
-def test_a_swapped_font_renders_the_segments_that_use_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("where", ["own", "inside"])
+def test_a_swapped_font_renders_the_segments_that_use_it(tmp_path: Path, where: str) -> None:
     fonts = [vendor.fonts_dir() / f.asset.file for f in vendor.present_fonts()]
     if len(fonts) < 2:
         pytest.skip("needs two library typefaces")
     face = '@font-face { font-family: "Own"; src: url("type/own.ttf"); }'
     use = '.t { font: 60px/1 "Own"; color: #fff; background: #000; }'
     markup = '<div id="a" class="layer t">HXO</div>' + B
+    if where == "inside":
+        markup = '<div id="a" class="layer"><p class="t">HXO</p></div>' + B
     edit = make(tmp_path / "e", TWO, markup=markup, css=f"{face} {use}")
     (edit / "type").mkdir()
     (edit / "type/own.ttf").write_bytes(fonts[0].read_bytes())
@@ -271,6 +274,41 @@ def test_a_layer_driven_from_outside_its_markup_moves(tmp_path: Path, kind: str)
     _, colours = ship(edit)
     levels = [colours[f][0] for f in (0, 15, 29)]
     assert levels[0] + 20 < levels[1] < levels[2] - 20, levels
+
+
+FADES = {
+    "style": "el.style.opacity = s.frame / 30;",
+    "will-change": "el.style.willChange = 'opacity'; el.style.opacity = s.frame / 30;",
+    "waapi": "w ??= el.animate([{ opacity: 0 }, {}], { duration: 1000, fill: 'both' });",
+    "css": "el.className = 'layer fade';",
+}
+
+
+@pytest.mark.parametrize("kind", FADES)
+def test_the_opacity_of_a_layers_own_root_is_drawn(tmp_path: Path, kind: str) -> None:
+    """F-55, found by the purity probe: it froze at its second frame, or was ignored."""
+    body = (
+        "let w; const el = document.querySelector('#a'), a = k.html('#a');"
+        f"k.scene('a', 0, 30, (s) => {{ {FADES[kind]} s.draw(a); }});"
+    )
+    css = "#a { background: #fff } .fade { animation: f 1s linear both }"
+    css += " @keyframes f { from { opacity: 0 } }"
+    _, colours = ship(make(tmp_path / "e", body, markup=A, css=css, frames=30))
+    for f in (5, 15, 25):
+        assert abs(colours[f][0] - f * 8.5) <= 12, (f, [c[0] for c in colours])
+
+
+@pytest.mark.parametrize("how", ["translate({x}px, 0)", "translate3d({x}px, 0, 0)"])
+def test_the_transform_of_a_layers_own_root_is_drawn_every_frame(tmp_path: Path, how: str) -> None:
+    move = how.replace("{x}", "${20 + s.frame * 4}")
+    body = (
+        "const el = document.querySelector('#a'), a = k.html('#a');"
+        f"k.scene('a', 0, 30, (s) => {{ el.style.transform = `{move}`; s.draw(a); }});"
+    )
+    css = "#a { background: #fff }"
+    _, colours = ship(make(tmp_path / "e", body, markup=A, css=css, frames=30))
+    for f in (0, 10, 25):  # the part of the 160 px it still covers
+        assert abs(colours[f][0] - 255 * (140 - f * 4) / 160) <= 8, (f, colours[f])
 
 
 def test_a_typed_value_is_part_of_the_layer(tmp_path: Path) -> None:

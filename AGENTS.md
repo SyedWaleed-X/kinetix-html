@@ -84,7 +84,7 @@ Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.
 
 ## Measured invariants (stronger rules: each is checked by a test or by `review`)
 - **Determinism.** A frame is a pure function of (frame, code, cached assets): the same pixels
-  in any render order, in a warm or a cold page. Not yet enforced: ledger F-04, F-08.
+  in any render order, in a warm or a cold page. Probed on every export (ADR-109).
 - **Sync.**
   - Type is visible on its word's vowel onset, ±1 frame.
   - Cuts land within ±1 frame of the edit's measured grid.

@@ -264,12 +264,15 @@ exists before `K.edit`, so it can size the edit).
 - three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
   `renderer.render(scene, camera)` unless `s.planning`, then
   `s.draw(k.canvas(renderer.domElement), { key: [anything that determines the image] })`.
-  Without `key` that layer is re-rendered on every export after any file change.
+  Put the timeline values it reads in the key too: the layer is bound to your scripts and the
+  files they load, not to `timeline.json` / `k.data`. Without `key` it re-renders on any change.
 
 **Write web motion the way you already do: the runtime owns time.** CSS `@keyframes` and
 transitions, `element.animate()`, GSAP timelines, `requestAnimationFrame` loops, Lottie,
 anime.js, `performance.now()`, `Date.now()` and `Math.random()` all run on a virtual clock
-that reads the frame being rendered, so they are frame-exact in preview and export.
+that reads the frame being rendered, so they are frame-exact in preview and export. Timers and
+`new Date()` too. A scene must be a function of its frame: each export draws a few frames twice
+and refuses one that counts up, accumulates on a canvas or starts a CSS transition in a scene.
 - Pinned libraries load offline, no CDN: `<script src="/lib/gsap.min.js">`,
   `/lib/lottie.min.js`, `/lib/anime.min.js`, `import * as THREE from '/lib/three.module.min.js'`.
   Put them AFTER `<script src="/kinetix.js">` (it installs the clock first).

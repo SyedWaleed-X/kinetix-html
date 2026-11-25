@@ -23,7 +23,8 @@
          ─► PUT segments ─► byte concat ─► ffmpeg -c copy (+ cached audio mix) ─► ffprobe check
 ```
 Left of `edit.html` is slow, cached, and done once per clip. From `edit.html` rightward a
-frame is a pure function of (frame index, the edit's code, cached assets) *(intent: F-04, F-08)*. Everything is
+frame is a pure function of (frame index, the edit's code, cached assets) (held by the closure and the
+purity probe, ADR-109). Everything is
 served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 
 ## Python package (`src/kinetix/`)
@@ -77,10 +78,11 @@ later counts from its first frame), renders GSAP's root timeline at the frame's 
 `post`, `clear`); prepare resolves async inputs (video frames, DOM snapshots); execute
 draws into ping-pong framebuffers on one WebGL2 canvas (post passes swap, then blit).
 - Identity (cache key text) per command: shader source, uniforms, transform, blend, source
-  frame + asset key for video, and for HTML layers outerHTML + animation progress + the
-  stylesheet hash (+ the frame if the layer holds a canvas/video). Edits with a live rAF
-  loop add the project fingerprint to every frame. Keyless `k.canvas` layers are opaque
-  per frame. `plan()` hashes these strings only: 3.4 µs/frame, 20 minutes in 0.12 s.
+  frame + asset key for video, and for HTML layers `layerState`: outerHTML, shadow roots, form
+  values, scroll, animation progress, stylesheets, what ancestors (and siblings, when a selector
+  asks) hand down. `plan()` also says what each segment can SEE (paths its layers name, `code`
+  for a keyed canvas, `all` for a keyless canvas, a canvas/video inside a layer, rAF or timer
+  code); `project.closure` binds it to those bytes as served (ADR-109).
 - DOM layers: HTML-in-Canvas (`<canvas content="drawable">`, `texElementSubImage2D`,
   re-upload only when the identity changed); SVG `foreignObject` fallback, reported.
 - Video layers: per clip, HTTP Range in 32-frame blocks (6 cached) and a `VideoDecoder`
@@ -97,13 +99,13 @@ per pinned typeface on disk (family, style, real weight/width axis ranges from t
 
 `window.__kinetix` (host side): `ready`, `info`, `seekFrame(f)`, `plan(segmentFrames)` ->
 `{segments, audio, stateful, scenes}`, `exportSegments(jobs, opts)`, `frameHash()`,
-`savePng(f, name)`, `mediaSources()`, `setFingerprint(s)`. `Kinetix.time` exposes the clock.
+`savePng(f, name)`, `mediaSources()`. `Kinetix.time` exposes the clock.
 
 ## Export path
 ```
 project fingerprint + media file states unchanged?  -> reuse the last plan, no browser (~0.5 s)
 else: page (warm session tab or one-shot Chrome) -> plan() -> segment keys
-      = hash(runtime, size, fps, bitrate, segment command hash)
+      = hash(runtime, size, fps, bitrate, segment command hash, closure.bind(segment))
       missing segments, in order: render frame -> VideoFrame(canvas) -> one VideoEncoder
       (IDR forced at each segment start; output routed by timestamp; a segment uploads as
       soon as the next one's IDR arrives) -> PUT /__sink/segments/<key>.h264
@@ -275,8 +277,9 @@ refined, whatever bitrate is asked for.
 2. **Identity closure.** key = H(runtime, encoder, every same-origin byte the page fetched, the
    commands). The server already sees every request: it records (path -> content hash) per page
    load, and a segment whose identity has an opaque part is bound to that closure.
-3. **Purity probe.** Each export renders 3 random frames twice (plan order vs direct seek) and
-   compares. `Kinetix.strict` freezes scene-visible state in development.
+3. **Purity probe.** Each export draws 3 random frames of what it rendered a second time, in the
+   other order, and compares plain numbers exactly and pixels up to a 2 px edge shift.
+   `Kinetix.strict` (the Studio's "check frames") does it for the frame on screen.
 4. **Correct or loud.** One schema per SDK call, checked once per distinct shape at record time
    (not per frame): unknown keys, uniform names and types, blends, NaN.
 5. **One writer.** `timeline.json` changes only through `log.append(base_rev, ops)` under an
