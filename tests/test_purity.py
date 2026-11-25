@@ -318,6 +318,17 @@ def test_a_cleared_timer_never_fires(tmp_path: Path) -> None:
     assert max(c[0] for c in colours) < 20
 
 
+def test_a_module_may_wait_before_it_declares_its_edit(tmp_path: Path) -> None:
+    wait = "await new Promise((done) => requestIdleCallback(done));"
+    wait += "await fetch('edit.html?again').then((r) => r.text());" * 20
+    edit = make(tmp_path / "e", "k.scene('a', 0, 60, (s) => s.clear(1, 0, 0));", module=True)
+    page = edit / "edit.html"
+    text = page.read_text("utf-8")
+    page.write_text(text.replace("  const k =", f"  {wait}
+  const k ="), "utf-8")
+    assert near(ship(edit)[1][10], (255, 0, 0))
+
+
 def test_dates_are_the_frame(tmp_path: Path) -> None:
     script = """async () => {
       await window.__kinetix.seekFrame(45);

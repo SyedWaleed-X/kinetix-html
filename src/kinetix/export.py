@@ -45,7 +45,13 @@ SEGMENT_SECONDS: float = 1.0
 # of their frame (F-08). Chosen at random among the frames just rendered.
 PROBE_FRAMES = 3
 _COPY_CHUNK = 1 << 20
+# A module may await something (a texture, a model) before Kinetix.edit(); the page counts as
+# loaded without it. Waited for, with a deadline, unless the script already failed.
 _READY = """async () => {
+  const module = document.querySelector('script[type=module]');
+  for (let i = 0; i < 500 && module && !window.__kinetix && !(window.__kinetixErrors || []).length; i++) {
+    await new Promise((done) => setTimeout(done, 20));
+  }
   if (!window.__kinetix) throw new Error('edit.html never called Kinetix.edit()');
   await window.__kinetix.ready;
   return window.__kinetix.info;
