@@ -2,6 +2,7 @@
 F-38, F-39, `Kinetix.strict`)."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ from playwright.sync_api import Page
 from conftest import in_page
 from kinetix import api, cache, export, vendor
 from kinetix.errors import KinetixError
-from test_identity import make, near, ship
+from test_identity import look, make, near, ship
 
 pytestmark = pytest.mark.slow
 
@@ -237,13 +238,24 @@ WRONG = {
 }
 
 
-@pytest.mark.parametrize("kind", WRONG)
-def test_a_wrong_option_raises_and_names_itself(tmp_path: Path, kind: str) -> None:
-    call, why = WRONG[kind]
-    body = f"{SHADER}{CANVAS} k.scene('typo', 0, 30, (s) => {{ {call}; }});"
-    edit = make(tmp_path / "e", body, frames=30)
-    with pytest.raises(KinetixError, match=f'scene "typo".*{why}'):
+def test_a_wrong_option_raises_and_names_itself(tmp_path: Path) -> None:
+    body = SHADER + CANVAS
+    for i, (call, _) in enumerate(WRONG.values()):
+        body += f"k.scene('typo', {i}, {i + 1}, (s) => {{ {call}; }});"
+    edit = make(tmp_path / "e", body, frames=len(WRONG))
+    with pytest.raises(KinetixError, match=r'scene "typo".*opactiy'):
         api.export(str(edit))
+    script = """async (n) => {
+      const said = [];
+      for (let f = 0; f < n; f++) {
+        try { await window.__kinetix.seekFrame(f); said.push('drew it'); }
+        catch (error) { said.push(error.message); }
+      }
+      return said;
+    }"""
+    said = in_page(edit, lambda page: page.evaluate(script, len(WRONG)))
+    for (kind, (_, why)), message in zip(WRONG.items(), said, strict=True):
+        assert re.search(f'scene "typo".*{why}', message), f"{kind}: {message}"
 
 
 @pytest.mark.parametrize(
@@ -305,8 +317,9 @@ TIMERS = {
 def test_a_timer_fires_on_its_frame(tmp_path: Path, kind: str) -> None:
     body = f"{BOX} {TIMERS[kind]} k.scene('a', 0, 60, (s) => s.draw(a));"
     css = "#a { background: #000 }"
-    _, colours = ship(make(tmp_path / "e", body, markup=LAYER, css=css))
-    lit = [f for f, c in enumerate(colours) if c[0] > 128]
+    edit = make(tmp_path / "e", body, markup=LAYER, css=css)
+    levels = [c[0] for c in ship(edit)[1]] if kind == "chain" else look(edit, list(range(60)))
+    lit = [f for f, level in enumerate(levels) if level > 128]
     assert lit == list(range(15, 60)), "500 ms is frame 15 at 30 fps"
 
 
@@ -314,8 +327,7 @@ def test_a_cleared_timer_never_fires(tmp_path: Path) -> None:
     body = f"{BOX} const t = setTimeout(() => {{ el.style.background = '#fff'; }}, 500);"
     body += "clearTimeout(t); k.scene('a', 0, 60, (s) => s.draw(a));"
     edit = make(tmp_path / "e", body, markup=LAYER, css="#a { background: #000 }")
-    _, colours = ship(edit)
-    assert max(c[0] for c in colours) < 20
+    assert max(look(edit, list(range(60)))) < 20
 
 
 def test_a_module_may_wait_before_it_declares_its_edit(tmp_path: Path) -> None:

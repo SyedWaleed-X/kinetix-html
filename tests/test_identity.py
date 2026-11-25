@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
+from conftest import in_page
 from kinetix import api, export, project, vendor
 from kinetix.proc import require, run, run_bytes
 
@@ -66,6 +67,13 @@ def ship(edit: Path) -> tuple[int, list[tuple[int, ...]]]:
     return made.segments_rendered, [tuple(round(float(v)) for v in frame) for frame in frames]
 
 
+def look(edit: Path, frames: list[int]) -> list[int]:
+    """The mean level of some frames, drawn in order in one page: what an export would encode
+    (the control below goes through the MP4)."""
+    shots = in_page(edit, lambda page: export._snap(page, frames, 160))
+    return [round(float(shot.mean())) for shot in shots]
+
+
 def near(got: tuple[int, ...], want: tuple[int, int, int], tol: int = 8) -> bool:
     return all(abs(a - b) <= tol for a, b in zip(got, want, strict=True))
 
@@ -101,26 +109,40 @@ SEEN: dict[str, tuple[str, str, str]] = {
 }
 
 
-@pytest.mark.parametrize("kind", SEEN)
-def test_a_swapped_file_renders_exactly_the_segments_that_see_it(tmp_path: Path, kind: str) -> None:
-    name, markup, css = SEEN[kind]
-    edit = make(tmp_path / "e", TWO, markup=markup + B, css=css)
-    file = edit / name
+def test_a_swapped_file_renders_exactly_the_segments_that_see_it(tmp_path: Path) -> None:
+    """One edit, a second per way of seeing a file, and one that sees none."""
+    kinds = list(SEEN)
+    markup, css, body = B, "", "const b = k.html('#b');"
+    for i, (kind, (name, layer, rules)) in enumerate(SEEN.items()):
+        own = f"{i}{name}"
+        markup += layer.replace('id="a"', f'id="a{i}"').replace(name, own)
+        css += rules.replace("#a", f"#a{i}").replace(name, own)
+        body += f"const a{i} = k.html('#a{i}');"
+        body += f"k.scene('{kind}', {i * 30}, {i * 30 + 30}, (s) => s.draw(a{i}));"
+    last = len(kinds) * 30
+    body += f"k.scene('b', {last}, {last + 30}, (s) => s.draw(b));"
+    edit = make(tmp_path / "e", body, markup=markup, css=css, frames=last + 30)
 
-    def write(rgb: tuple[int, int, int]) -> None:
+    def write(i: int, rgb: tuple[int, int, int]) -> None:
+        name = SEEN[kinds[i]][0]
         if name.endswith(".svg"):
-            file.write_text(_svg(rgb), "utf-8")
+            (edit / f"{i}{name}").write_text(_svg(rgb), "utf-8")
         else:
-            image(file, rgb)
+            image(edit / f"{i}{name}", rgb)
 
-    write(RED)
+    for i in range(len(kinds)):
+        write(i, RED)
     rendered, colours = ship(edit)
-    assert rendered == 2 and near(colours[10], RED), colours[10]
-    # Same size, same mtime: nothing but the bytes says the file changed.
-    keep_times(file, lambda: write(GREEN))
-    rendered, colours = ship(edit)
-    assert near(colours[10], GREEN), f"a stale picture was exported as new: {colours[10]}"
-    assert rendered == 1, "only the segment that sees the file"
+    assert rendered == len(kinds) + 1
+    for i, kind in enumerate(kinds):
+        assert near(colours[i * 30 + 10], RED), (kind, colours[i * 30 + 10])
+        # Same size, same mtime: nothing but the bytes says the file changed.
+        file = edit / f"{i}{SEEN[kind][0]}"
+        keep_times(file, lambda i=i: write(i, GREEN))
+        rendered, now = ship(edit)
+        shown = now[i * 30 + 10]
+        assert near(shown, GREEN), f"{kind}: a stale picture was exported as new: {shown}"
+        assert rendered == 1, f"{kind}: only the segment that sees the file"
 
 
 @pytest.mark.parametrize("where", ["own", "inside"])
@@ -271,8 +293,7 @@ def test_a_layer_driven_from_outside_its_markup_moves(tmp_path: Path, kind: str)
         f"{setup} k.scene('a', 0, 30, (s) => {{ {each} s.draw(a); }});"
     )
     edit = make(tmp_path / "e", body, markup=B + A, css=css, frames=30)
-    _, colours = ship(edit)
-    levels = [colours[f][0] for f in (0, 15, 29)]
+    levels = look(edit, [0, 15, 29])
     assert levels[0] + 20 < levels[1] < levels[2] - 20, levels
 
 
@@ -293,9 +314,11 @@ def test_the_opacity_of_a_layers_own_root_is_drawn(tmp_path: Path, kind: str) ->
     )
     css = "#a { background: #fff } .fade { animation: f 1s linear both }"
     css += " @keyframes f { from { opacity: 0 } }"
-    _, colours = ship(make(tmp_path / "e", body, markup=A, css=css, frames=30))
+    edit = make(tmp_path / "e", body, markup=A, css=css, frames=30)
+    # Through the MP4 once; the others as the page draws them, every frame of the way.
+    levels = [c[0] for c in ship(edit)[1]] if kind == "style" else look(edit, list(range(30)))
     for f in (5, 15, 25):
-        assert abs(colours[f][0] - f * 8.5) <= 12, (f, [c[0] for c in colours])
+        assert abs(levels[f] - f * 8.5) <= 12, (f, levels)
 
 
 @pytest.mark.parametrize("how", ["translate({x}px, 0)", "translate3d({x}px, 0, 0)"])
@@ -306,9 +329,9 @@ def test_the_transform_of_a_layers_own_root_is_drawn_every_frame(tmp_path: Path,
         f"k.scene('a', 0, 30, (s) => {{ el.style.transform = `{move}`; s.draw(a); }});"
     )
     css = "#a { background: #fff }"
-    _, colours = ship(make(tmp_path / "e", body, markup=A, css=css, frames=30))
+    levels = look(make(tmp_path / "e", body, markup=A, css=css, frames=30), list(range(26)))
     for f in (0, 10, 25):  # the part of the 160 px it still covers
-        assert abs(colours[f][0] - 255 * (140 - f * 4) / 160) <= 8, (f, colours[f])
+        assert abs(levels[f] - 255 * (140 - f * 4) / 160) <= 8, (f, levels[f])
 
 
 def test_a_typed_value_is_part_of_the_layer(tmp_path: Path) -> None:
@@ -319,8 +342,8 @@ def test_a_typed_value_is_part_of_the_layer(tmp_path: Path) -> None:
     markup = '<div id="a" class="layer"><input type="checkbox" id="box"></div>'
     css = "#box { appearance: none; margin: 0; width: 160px; height: 90px; background: #282828 }"
     css += " #box:checked { background: #e0e0e0 }"
-    _, colours = ship(make(tmp_path / "e", body, markup=markup, css=css, frames=30))
-    assert colours[5][0] < 60 < 200 < colours[25][0], (colours[5], colours[25])
+    before, after = look(make(tmp_path / "e", body, markup=markup, css=css, frames=30), [5, 25])
+    assert before < 60 < 200 < after, (before, after)
 
 
 def test_a_patch_landing_during_the_mux_is_not_filed_as_rendered(
