@@ -55,7 +55,7 @@ Why this plan looks the way it does: ADR-093..097, ADR-102..107, and the 2026-11
 | Agent output tokens · tool calls · active wall | 149K · 91 · 27.7 min | <= 50K · <= 45 · <= 14 min | wall <= 9 min |
 | Agent input tokens (context x turns) | 16.0M | <= 5M | <= 3M |
 | Showcase 2,700 frames, fresh browser | 33-47 s (first ever 64-67 s) since V11-11 | <= 35 s | <= 20 s |
-| Mutants killed (`bench/mutants.py`) | 19 of 19 (V11-11) | >= 80 % | >= 90 % |
+| Mutants killed (`bench/mutants.py`) | 61 of 61 (V11-12) | >= 80 % | >= 90 % |
 | Code the agent writes for standard looks | 10K-char edit.html + GLSL by hand | 0 lines of GLSL; plan <= 150 lines of data | same |
 | GPU busy during the run | 29 % | - | >= 70 % in pass stages |
 
@@ -224,7 +224,23 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   of export time.
 
 ### V11-12 Identity closure and purity (CHUNK 2, P0) · M · DONE 2026-11-26 (branch `v1.1/V11-12`, not merged)
-@@RESULT@@
+- **Result** (RTX 3060, Chrome 158; main and branch measured back to back, the PC was slower than on 11-25):
+  - Spike first: a load fetches 27-133 files; hashing them costs 20-50 ms warm (audio excluded: 1.2 s).
+    23 of 45 segments of both showcases draw a keyed canvas, so those bind to code, not to timeline.json.
+  - Every ledger repro green. Comment-only change: 0 segments (inside scripts with canvases too). One file
+    changed: exactly the segments that see it. Code changed in a showcase: its 23 canvas segments.
+  - wolf one-change, warm, one segment: main 0.84-0.87 -> **0.98-1.00 s** over 12
+    trials each (target < 1 s: only just; +0.12 s probe, +0.03 s typefaces loaded before the scripts).
+  - ae_showcase, second process, wall: main 49.1 / 45.7 -> **47.3 / 46.4 s** (limit 48.8). Plan 1.17 ->
+    0.42 s. Probe 0.2-0.5 s = 0.5-1.0 %. Closure: ~35 ms a plan. showcase45 33.2 -> 31.0 s.
+  - The probe found F-55 and F-56 (fixed) and uniforms kept between draws (fixed). 40-60 probe frames on
+    wolf, captions, manga, montage, opener, monsters, demon-slayer, hype30, ae_showcase, showcase45: no
+    flag, no option or uniform error in any of them. `velocity` fails, on main too: F-57.
+  - A comment re-rendered 2 ae_showcase segments at first: the first load of a fresh browser let the edit
+    measure type before its typeface came. Families an edit names now load first; 18 loads in 6 browsers
+    plan alike, and a comment renders 0.
+  - Gate: 446 green in **142-160 s** (limit 150: MISSED at times; main took 120-137 s the same hour). Mutants: 61 of 61. Showcase look unchanged: 70 + 70
+    rendered frames equal to main's.
 - F-04, F-05, F-08, F-09, F-12, F-37, F-38, F-39, F-43. The server records (path -> sha256) of every
   same-origin byte a page load fetched; DOM/canvas layers bind to the closure of what they can see
   (img, CSS url, SVG use, @font-face, adopted sheets, open shadow roots, ancestor class+style), keyed

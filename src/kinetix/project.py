@@ -88,14 +88,13 @@ def font_faces() -> list[dict[str, str]]:
     ]
 
 
-def runtime_source() -> bytes:
+def runtime_source(named: Iterable[str] = ()) -> bytes:
     """What the page loads as /kinetix.js: the runtime, the GLSL toolkit, the typefaces."""
     library = json.dumps(glsl_library(), separators=(",", ":")).replace("</", "<\\/")
     faces = json.dumps(font_faces(), separators=(",", ":")).replace("</", "<\\/")
-    return (
-        RUNTIME_JS.read_bytes()
-        + (f"\nwindow.Kinetix.glsl = {library};\nwindow.Kinetix.declareFonts({faces});\n").encode()
-    )
+    families = json.dumps(sorted(set(named)))
+    declare = f"window.Kinetix.declareFonts({faces}, {families});"
+    return RUNTIME_JS.read_bytes() + (f"\nwindow.Kinetix.glsl = {library};\n{declare}\n").encode()
 
 
 def runtime_hash() -> str:
@@ -305,10 +304,14 @@ def hosted(
     def data_script(query: dict[str, str]) -> Route:
         return json_script(edit, query.get("src", ""), query.get("as", ""))
 
-    runtime: Route = (runtime_source(), "text/javascript; charset=utf-8")
+    def runtime(_query: dict[str, str]) -> Route:
+        texts = [edit, *edit.parent.glob("*.css"), *edit.parent.glob("*.js")]
+        text = "".join(f.read_text(encoding="utf-8", errors="replace") for f in texts)
+        named = [f["family"] for f in font_faces() if f["family"] in text]
+        return runtime_source(named), "text/javascript; charset=utf-8"
+
     with serve(
         root=edit.parent,
-        routes={"/kinetix.js": runtime},
         # /lib/<file>: the pinned web libraries (vendor.toml [libs]), offline and cached.
         mounts={
             ASSET_MOUNT: cache.folder("proxy"),
@@ -316,6 +319,7 @@ def hosted(
             "fonts": vendor.fonts_dir(),
         },
         handlers={
+            "/kinetix.js": runtime,
             "/__kinetix/asset": asset,
             "/__kinetix/media": original,
             "/__kinetix/json": data_script,

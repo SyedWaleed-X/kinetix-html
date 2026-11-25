@@ -105,13 +105,13 @@ Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.
 
 | Key budget (full table: `BENCHMARKS.md`) | Budget | Now |
 |---|---|---|
-| One-change re-export, warm | < 1 s | 0.80 s (wolf, V11-11; 0.73 s before its artefact check) |
+| One-change re-export, warm | < 1 s | 0.98 s (wolf, V11-12; main 0.85 s the same hour: the purity probe is 0.12 s of it) |
 | Render, simple 1080p edit, one tab | >= 150 fps | 177-245 fps |
 | Render, showcase edit, fresh browser (what a user gets) | >= 80 fps | 64 fps ae_showcase; ~44 fps the first time ever: OVER (shader-bound, V12-20) |
 | Studio playback of a showcase edit | 60 fps | 4-29 fps: OVER (F-31) |
 | Lyrics of an 81 s song, cold / cached | < 60 s / < 0.5 s | 37.8 s / 0.05 s |
 | Any capability reply | < 4K chars | ingest of 7-9 clips 4.7-5.4K: OVER |
-| Full test suite, `-n 3` | < 2.5 min, all green | 2.05 min, 357 green (Chrome 158, V11-11) |
+| Full test suite, `-n 3` | < 2.5 min, all green | 2.4-2.7 min, 446 green (Chrome 158, V11-12): OVER at times (main 2.0-2.3 the same hour) |
 
 ## How we work (this loop produced every win so far)
 1. **Understand.** Read the code. Search primary sources for fast-moving APIs: WebCodecs, MCP,

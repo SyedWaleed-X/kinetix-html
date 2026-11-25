@@ -104,5 +104,6 @@ python-version = "3.12"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# worksteal: the 30-40 s model tests otherwise leave a queue behind them (about 7 s of the gate)
+addopts = "-q --dist worksteal"
 markers = ["slow: launches a real browser or does real GPU work"]

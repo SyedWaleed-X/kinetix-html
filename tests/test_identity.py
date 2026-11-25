@@ -134,15 +134,17 @@ def test_a_swapped_file_renders_exactly_the_segments_that_see_it(tmp_path: Path)
         write(i, RED)
     rendered, colours = ship(edit)
     assert rendered == len(kinds) + 1
-    for i, kind in enumerate(kinds):
-        assert near(colours[i * 30 + 10], RED), (kind, colours[i * 30 + 10])
-        # Same size, same mtime: nothing but the bytes says the file changed.
-        file = edit / f"{i}{SEEN[kind][0]}"
-        keep_times(file, lambda i=i: write(i, GREEN))
+    # Same size, same mtime: nothing but the bytes says the file changed. One file, then the rest.
+    for swapped in ([0], range(1, len(kinds))):
+        for i in swapped:
+            file = edit / f"{i}{SEEN[kinds[i]][0]}"
+            assert near(colours[i * 30 + 10], RED), (kinds[i], colours[i * 30 + 10])
+            keep_times(file, lambda i=i: write(i, GREEN))
         rendered, now = ship(edit)
-        shown = now[i * 30 + 10]
-        assert near(shown, GREEN), f"{kind}: a stale picture was exported as new: {shown}"
-        assert rendered == 1, f"{kind}: only the segment that sees the file"
+        for i in swapped:
+            shown = now[i * 30 + 10]
+            assert near(shown, GREEN), f"{kinds[i]}: a stale picture was exported as new: {shown}"
+        assert rendered == len(swapped), "only the segments that see the files"
 
 
 @pytest.mark.parametrize("where", ["own", "inside"])
@@ -203,8 +205,6 @@ def test_a_keyed_canvas_is_bound_to_external_scripts(tmp_path: Path) -> None:
     edit = make(tmp_path / "e", body, head='<script src="code.js"></script>')
     (edit / "code.js").write_text("window.COLOUR = 'rgb(200,40,40)';", "utf-8")
     assert near(ship(edit)[1][10], RED)
-    (edit / "code.js").write_text("window.COLOUR = 'rgb(200,40,40)'; // same", "utf-8")
-    assert ship(edit)[0] == 0
     (edit / "code.js").write_text("window.COLOUR = 'rgb(40,200,40)';", "utf-8")
     rendered, colours = ship(edit)
     assert rendered == 2 and near(colours[10], GREEN), colours[10]

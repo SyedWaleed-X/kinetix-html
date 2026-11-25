@@ -11,6 +11,7 @@ as building a video proxy the moment an edit asks for it.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import mimetypes
@@ -77,6 +78,11 @@ class Fetched:
     sha256: str  # of the bytes sent
     file: Path | None  # None: made by a handler
     text: bytes  # a document's, script's or stylesheet's bytes (b"" for anything else)
+
+
+@functools.lru_cache(maxsize=512)
+def _sha_of(file: Path, _state: tuple[int, int, int]) -> str:
+    return cache.file_sha256(file)
 
 
 @dataclass(slots=True)
@@ -266,7 +272,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_file(answer, send_body=send_body)
             else:
                 body, ctype = answer
-                if self.headers.get("Sec-Fetch-Dest") == "script":  # data made into a script
+                # A script we make is data (timeline.json); the runtime is in every key already.
+                made = self.headers.get("Sec-Fetch-Dest") == "script" and url_path != "/kinetix.js"
+                if made:  # data made into a script
                     sha = hashlib.sha256(body).hexdigest()
                     self._app.record.add(unquote(self.path), Fetched("script", sha, None, b""))
                 self._head(HTTPStatus.OK, ctype, len(body), {})
@@ -285,8 +293,16 @@ class _Handler(BaseHTTPRequestHandler):
         # A mount with a name of ours ("__assets") holds files named by their content.
         if self.command != "GET" or url_path.startswith("/__") or dest in _UNSEEN:
             return None
-        data = file.read_bytes() if file.stat().st_size <= _WHOLE else None
-        sha = cache.file_sha256(file) if data is None else hashlib.sha256(data).hexdigest()
+        root = self._app.root
+        own = root is not None and root in file.parents
+        # The edit's own files are read and hashed as sent; a mount's (fonts, libraries) are
+        # pinned: one hash per file state (6 MB of typefaces on every load otherwise).
+        data = file.read_bytes() if own and file.stat().st_size <= _WHOLE else None
+        sha = (
+            _sha_of(file, cache.file_state(file))
+            if data is None
+            else hashlib.sha256(data).hexdigest()
+        )
         text = data if data is not None and dest in ("document", "script", "style") else b""
         self._app.record.add(url_path, Fetched(dest, sha, file, text))
         return data

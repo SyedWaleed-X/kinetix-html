@@ -1842,13 +1842,18 @@
           if (refused) throw refused.reason;
           return { lost, colorSpace };
         }
-        await guard(encoder.flush()); encoder.close();
-        if (failure) throw failure;
-        while (open < ordered.length) upload(open++);
-        step('uploading the segments');
-        await guard(Promise.all(uploads));
+        // The second drawing overlaps the encoder's flush: the GPU has nothing else to do.
+        const flushed = encoder.flush().then(() => {
+          encoder.close();
+          if (failure) throw failure;
+          while (open < ordered.length) upload(open++);
+          return Promise.all(uploads);
+        });
+        flushed.catch(() => {}); // awaited below
         const phases = { ...prof }, probed = real.now();
         if (!stateful()) { // a timer or rAF loop born inside a scene: see above
+          // Descending: ascending is one decoder reset instead of three, but repeats the run's own
+          // order and misses what depends on it (a CSS transition; mutant-tested).
           for (const f of [...probe.keys()].sort((a, b) => b - a)) {
             step(`drawing frame ${f} a second time`);
             const commands = await guard(renderFrame(f));
@@ -1857,6 +1862,8 @@
           }
         }
         phases.probe += real.now() - probed;
+        step('flushing the encoder and uploading the segments');
+        await guard(flushed);
         if (SOFTWARE_GL) {
           hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
             + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
@@ -1939,6 +1946,7 @@
     const host = {
       info: { width: WIDTH, height: HEIGHT, fps: FPS, frames: FRAMES, htmlMode: HTML_IN_CANVAS ? 'html-in-canvas' : 'foreignObject' },
       ready: null,
+      driven: false,
       // Every media file the edit reads, so the host can notice one changing on disk.
       mediaSources: () => [...resources.filter((r) => r.kind === 'video').map((r) => r.src), ...audioTracks.map((t) => t.src)],
       // Resolves once frame f is fully drawn.
@@ -2174,8 +2182,10 @@
           resolve();
           const resume = JSON.parse(sessionStorage.getItem(RESUME) || 'null');
           sessionStorage.removeItem(RESUME);
-          // Long enough for a host's plan() to arrive first, too short to see.
-          firstShow = real.timeout(async () => {
+          // A host that drives the page says so (`driven`): its plan must be the first to run a
+          // scene, or what an impure one does first depends on a race. Otherwise long enough for
+          // a plan() to arrive first, too short to see.
+          if (!host.driven) firstShow = real.timeout(async () => {
             await show(resume ? resume.frame : 0);
             if (resume && resume.playing) setPlaying(true);
           }, 50);
@@ -2237,8 +2247,21 @@
   // Typefaces from the pinned library (vendor.toml [fonts]), declared by family name so an
   // edit just writes font-family: "Archivo". Called once by the served runtime.
   const fonts = [];
-  function declareFonts(faces) {
-    const css = faces.map((f) => `@font-face{font-family:"${f.family}";src:url("${f.src}") format("truetype");`
+  // `named`: families the edit's files name. They are loaded here and now (a synchronous request
+  // on loopback, a few ms each): a script that measures type (getBBox, offsetWidth, a GSAP
+  // origin) before its typeface arrived planned other segments in a fresh browser than in a
+  // warm one. The rest load by @font-face before frame 0.
+  function declareFonts(faces, named = []) {
+    for (const face of faces.filter((f) => named.includes(f.family))) {
+      const request = new XMLHttpRequest();
+      request.open('GET', face.src, false);
+      request.overrideMimeType('text/plain; charset=x-user-defined'); // a synchronous request has no arraybuffer
+      request.send();
+      const text = request.responseText, bytes = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i); // the low byte is the byte
+      document.fonts.add(new FontFace(face.family, bytes, { style: face.style, weight: face.weight, stretch: face.stretch, display: 'block' }));
+    }
+    const css = faces.filter((f) => !named.includes(f.family)).map((f) => `@font-face{font-family:"${f.family}";src:url("${f.src}") format("truetype");`
       + `font-style:${f.style};font-weight:${f.weight};font-stretch:${f.stretch};font-display:block}`).join('');
     const style = document.createElement('style');
     style.dataset.kinetix = 'fonts';

@@ -54,6 +54,7 @@ _READY = """async () => {
     await new Promise((done) => setTimeout(done, 20));
   }
   if (!window.__kinetix) throw new Error('edit.html never called Kinetix.edit()');
+  window.__kinetix.driven = true;
   await window.__kinetix.ready;
   return window.__kinetix.info;
 }"""
