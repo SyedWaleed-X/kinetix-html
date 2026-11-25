@@ -8,6 +8,7 @@ nothing is ever invalidated or edited in place, and a repeat call costs one stat
 from __future__ import annotations
 
 import ctypes
+import functools
 import hashlib
 import json
 import sys
@@ -17,6 +18,7 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from kinetix import paths
 
@@ -62,16 +64,7 @@ def _change_time(path: Path) -> int:
     (FILE_BASIC_INFO) is asked for directly (~19 us)."""
     if sys.platform != "win32":
         return path.stat().st_ctime_ns
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateFileW.restype = ctypes.c_void_p
-    kernel32.CreateFileW.argtypes = (
-        [ctypes.c_wchar_p] + [ctypes.c_uint32] * 2 + [ctypes.c_void_p]
-        + [ctypes.c_uint32] * 2 + [ctypes.c_void_p]
-    )  # fmt: skip
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.GetFileInformationByHandleEx.argtypes = [
-        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
-    ]  # fmt: skip
+    kernel32 = _kernel32()
     read_attributes, share_all, open_existing, backup = 0x80, 7, 3, 0x02000000
     handle = kernel32.CreateFileW(
         str(path), read_attributes, share_all, None, open_existing, backup, None
@@ -85,6 +78,21 @@ def _change_time(path: Path) -> int:
         return times[3]
     finally:
         kernel32.CloseHandle(handle)
+
+
+@functools.cache
+def _kernel32() -> Any:  # noqa: ANN401 (ctypes: a library handle has no type)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CreateFileW.argtypes = (
+        [ctypes.c_wchar_p] + [ctypes.c_uint32] * 2 + [ctypes.c_void_p]
+        + [ctypes.c_uint32] * 2 + [ctypes.c_void_p]
+    )  # fmt: skip
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.GetFileInformationByHandleEx.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+    ]  # fmt: skip
+    return kernel32
 
 
 def file_state(path: Path) -> tuple[int, int, int]:

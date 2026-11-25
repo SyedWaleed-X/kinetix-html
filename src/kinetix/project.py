@@ -114,7 +114,7 @@ def _files(edit: Path, exclude: Path | None) -> list[Path]:
         # .kinetix* (edit history, variant pages) never changes what edit.html draws.
         if not file.relative_to(root).parts[0].startswith(HIDDEN)
         and file.is_file()
-        and file.resolve() != skip
+        and not (skip is not None and file.name == skip.name and file.resolve() == skip)
     ]
 
 
@@ -144,6 +144,14 @@ class Planned(TypedDict):
     all: bool  # draws what only the whole edit explains (unkeyed canvas, rAF code)
 
 
+class PlannedEdit(TypedDict):
+    """The part of the runtime's plan a closure needs."""
+
+    segments: list[Planned]
+    data: list[str]  # k.data files
+    faces: list[str]  # files the @font-face rules name
+
+
 @dataclass(frozen=True, slots=True)
 class Closure:
     """Every byte one page load could show, by content (V11-12). A segment is bound to the part
@@ -171,7 +179,7 @@ class Closure:
 
 
 def closure(
-    edit: Path, server: LocalServer, plan: Mapping[str, list[str]], late: list[str], out: Path
+    edit: Path, server: LocalServer, plan: PlannedEdit, late: list[str], out: Path
 ) -> Closure:
     """The closure of the page now loaded. ``plan``: the runtime's (its `data` files and @font-face
     `faces`); ``late``: paths an earlier export saw fetched only while rendering."""
@@ -199,8 +207,10 @@ def closure(
         elif not _pinned(got.file):  # the typefaces (by sha256)
             script = own and got.dest == "script"
             code.append([path, codeprint.script(text) if script else got.sha256])
-    fetched = {got.file for got in record.values()}
-    unfetched = [f for f in _files(edit, out) if f.resolve() not in fetched]
+    unfetched: list[Path] = []
+    if any(segment["all"] for segment in plan["segments"]):  # a folder walk (~35 ms, 160 files)
+        fetched = {got.file for got in record.values()}
+        unfetched = [f for f in _files(edit, out) if f.resolve() not in fetched]
     named = set(map(unquote, plan["faces"]))
     return Closure(
         files={path: got.sha256 for path, got in record.items()},

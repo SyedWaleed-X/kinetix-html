@@ -107,6 +107,8 @@
 - ADR-106 One writer: a locked, revisioned patch log; SSE; a token on every loopback server
 - ADR-107 The export's segments are the Studio's render cache
 - ADR-108 The artefact check: background watch, byte-proof after the mux, second look on suspicion
+- ADR-109 Identity closure: segments are bound to the bytes they can see, as served
+- ADR-110 Purity is probed on every export; a wrong word raises; timers and dates are virtual
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -826,3 +828,35 @@ Why: decoding the MP4 costs 1.3-2.0 s (NVDEC 3.4-4.2 s), 3 % of a showcase but ~
 this costs 0.3 s. Fades to black and held frames are normal editing, so a pixel rule alone would lie.
 Also: all draws of a page run one at a time (F-52), and uploads are premultiplied except video (F-01).
 Revisit: if a splice ever re-encodes, the byte proof always fails and the check costs a full decode.
+
+**ADR-109 — Identity closure (V11-12)**
+Decision: the server records every file a page load fetched (path -> sha256 of the bytes it sent).
+`plan()` says what each segment can see: the paths its DOM layers name (attributes, url(), the rules
+and @font-face that reach them), `code` for a keyed canvas, `all` for an unkeyed canvas, a canvas
+inside a layer, rAF and timer code. `project.closure` binds the segment to exactly those bytes.
+A keyed canvas binds to the edit's scripts and what they load, comments removed (`codeprint`: unsure
+where a comment ends = every byte counts), NOT to timeline.json / k.data: 23 of 45 showcase segments
+draw one, so every patch would re-render ~25 s; those values belong in the key. The memo is stamped
+once, before the page loads. File states include the file system's change time (NTFS ChangeTime,
+POSIX ctime): a swap that keeps size and mtime is seen. An edit's own `lib/` and `fonts/` files win
+file by file; the pinned ones stay reachable (a whole-folder rule would drop every library typeface).
+Also: `layerState` sees ancestors, stylesheets, CSSOM edits, shadow roots, scroll, form values; the
+layer's own opacity and transform are repainted every time (F-55); GSAP rewinds through 0 (F-56);
+motion blur reuses the frame before (ae_showcase plan 1.17 -> 0.42 s).
+Why: hashing what a load fetches costs 20-50 ms (the fonts and libraries, then memoised per state).
+Revisit: if a keyed canvas is ever caught stale on data (F-58), bind it to data it declares reading.
+
+**ADR-110 — Purity probe, schema, virtual time (V11-12)**
+Decision: 3 random frames of what an export rendered are drawn again in the other order. Plain numbers
+(every option, uniform, source frame; plan vs render vs redraw) must be equal; pixels may slide 2 px
+at an edge or move 3 levels, because Chrome rasterises the very same type up to a pixel elsewhere after
+a rewind and a decoded frame can move a level. Markup is not compared: GSAP leaves other markup for the
+same picture. A mismatch deletes the run's segments and raises, naming the scene. rAF and timer edits
+are replayed in order, not probed. A CSS transition started inside a scene is history, so it is refused.
+`Kinetix.strict` (Studio: "check frames") does the same for the frame on screen.
+Unknown options, uniforms and blends, wrong types, NaN raise in the scene that passed them; a uniform
+left out is 0, not the last draw's. setTimeout, setInterval and Date follow the frame's clock; a 0 ms
+timer and a pinned library's timers while loading, and timers no page script asked for, stay real.
+Why: the probe found three bugs no test had (F-55, F-56, uniforms kept between draws). It costs 0.4 s
+of 45 s (ae_showcase, 1.0 %).
+Revisit: if a probe ever flags a pure edit, fix the runtime first (it was right three times of four).

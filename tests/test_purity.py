@@ -105,6 +105,7 @@ def test_the_same_type_a_pixel_over_is_the_same_picture(
     css = "#a { background: #fff; background-clip: content-box; box-sizing: border-box }"
     edit = make(tmp_path / "e", body.replace("SLIDE", "1"), markup=LAYER, css=css)
     api.export(str(edit))
+    css = css.replace("#fff", "#eee")  # planned alike: another colour, or it would be cached
     edit = make(tmp_path / "f", body.replace("SLIDE", "6"), markup=LAYER, css=css)
     with pytest.raises(KinetixError, match=export.IMPURE):
         api.export(str(edit))
