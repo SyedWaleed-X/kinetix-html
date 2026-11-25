@@ -324,8 +324,7 @@ def test_a_module_may_wait_before_it_declares_its_edit(tmp_path: Path) -> None:
     edit = make(tmp_path / "e", "k.scene('a', 0, 60, (s) => s.clear(1, 0, 0));", module=True)
     page = edit / "edit.html"
     text = page.read_text("utf-8")
-    page.write_text(text.replace("  const k =", f"  {wait}
-  const k ="), "utf-8")
+    page.write_text(text.replace("  const k =", f"{wait} const k ="), "utf-8")
     assert near(ship(edit)[1][10], (255, 0, 0))
 
 
