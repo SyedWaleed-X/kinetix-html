@@ -1851,6 +1851,7 @@
         });
         flushed.catch(() => {}); // awaited below
         const phases = { ...prof }, probed = real.now();
+        let impure = '';
         if (!stateful()) { // a timer or rAF loop born inside a scene: see above
           // Descending: ascending is one decoder reset instead of three, but repeats the run's own
           // order and misses what depends on it (a CSS transition; mutant-tested).
@@ -1858,12 +1859,13 @@
             step(`drawing frame ${f} a second time`);
             const commands = await guard(renderFrame(f));
             const why = impurity(f, probe.get(f), { commands, bare: plain(commands, f), pixels: pixelsNow(f) });
-            if (why) throw new Error(why);
+            impure ||= why;
           }
         }
         phases.probe += real.now() - probed;
         step('flushing the encoder and uploading the segments');
         await guard(flushed);
+        if (impure) throw new Error(impure); // after the last upload: the host deletes what came
         if (SOFTWARE_GL) {
           hints.add(`rendering on the CPU (${RENDERER}): no usable GPU, so every shader pass runs per pixel `
             + 'in software (measured at 1080p: simple edits 17-42 fps, blur/halation-heavy edits ~1.4 fps); '
