@@ -7,7 +7,7 @@ The rules live in one place, so Claude and other agents can never drift apart:
 ## Claude-specific
 - **First action of any session:** read `HANDOFF.md`. For engine work, read only your PLAN.md
   card and the files it lists.
-- **Last action of every turn:** overwrite `HANDOFF.md` (<= 60 lines, fixed schema, never
+- **Last action of every engine turn:** overwrite `HANDOFF.md` (<= 60 lines, fixed schema, never
   append history).
 - **Long GPU/model/download commands** run in the background. Wait with a Monitor on a
   condition, never sleep loops, and never `| tail` a long run (it hides progress).

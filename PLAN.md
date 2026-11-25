@@ -5,19 +5,24 @@ for people, over one data file and one patch log. Drop clips in a folder and an 
 makes an After-Effects-grade edit fast. Its sync is right by construction and its quality is
 verified, not hoped. The editor is never the bottleneck.
 
-Old plans (Phases A-E, V1.1.md) are kept word for word in `docs/archive/2026-11-24_pre-roadmap/`.
-Why this plan looks the way it does: ADR-093..097 and `BENCHMARKS.md` "KX-COLD-20".
+Old plans are kept word for word in `docs/archive/` (2026-11-24_pre-roadmap, 2026-11-25_pre-deep-audit).
+Why this plan looks the way it does: ADR-093..097, ADR-102..107, and the 2026-11-25 audit below.
 
-## What the measurements say (2026-11-24)
-- **The render core is not the bottleneck.** It renders a heavy showcase at 85 fps, a one-change
-  re-export takes ~1 s, and the encoder floor is 270-310 fps.
-- **The bottlenecks are around the core:**
-  1. **Agent tokens and round trips.** Showcase edits are ~1,500-1,600-line `edit.html` files
-     (100K chars) plus make_plan.py plus hand-built tools. Nothing in `src/` reads their fields.
-  2. **Signal truth.** Lyrics and beat grids needed hand-built aligners. Wrong words, late type
-     and a drifting ring cost the user three review rounds on SHOWCASE45. A fresh agent
-     rebuilt the same CTC aligner from scratch in KX-COLD-20 (9.2 min).
-  3. **Pass throughput.** The GPU idles between passes, models load per call, flow runs on the CPU.
+## What the measurements say (2026-11-24, corrected by the audit of 2026-11-25)
+- **The render core is fast, but nobody gets that speed.** The 85 fps showcase number came from a
+  warm browser. A fresh one renders it at **38 fps**, because 28-40 s of the 71 s is shader
+  compilation that Chrome would cache on disk if we kept its profile (41.2 s -> 3.2 s measured).
+  Once compiled, ae_showcase is **shader-bound**: 54 fps with the 3D engine at 100 % and NVENC at
+  <= 18 %; 2 or 3 browsers give 52 and 49 fps. So: compile once (V11-11), then cheaper and fused
+  passes (V12-20). More tabs, a faster encoder or a native host would not help.
+- **Green lights were lying.** Black video scores 100. Stale pixels export as new. Translucent
+  type draws at full strength. The frame an agent checks is not always the exported one.
+- **The bottlenecks around the core are real too:**
+  1. **Agent context.** Cost = context x turns: SHOWCASE45 read 155M input tokens over 298 turns,
+     84 % of them with a single call, at a median 544K context.
+  2. **Signal truth.** Lyrics and beat grids (V11-hear is the first real step).
+  3. **Art.** No shared light, flat energy arcs, one house style repeated. EDIT_PLAYBOOK section 16.
+  4. **Pass throughput.** Models load per call, flow runs on the CPU.
 - **Fixed costs no one measured:**
   - an agent loads ~90-104K chars of docs before its first edit call;
   - `bench/mcp_call.py` costs 1.1 s per call (`import mcp`);
@@ -48,6 +53,9 @@ Why this plan looks the way it does: ADR-093..097 and `BENCHMARKS.md` "KX-COLD-2
 | Lyric onset error vs truth, median / p90 / max | 2.3 / 9.4 / 31.6 frames | <= 1 / <= 3 / <= 6 frames | same |
 | Cut to measured grid, median / p90 | 10 / 158 ms (1 of 2 drops hit) | <= 8 / <= 17 ms, all drops | same |
 | Agent output tokens · tool calls · active wall | 149K · 91 · 27.7 min | <= 50K · <= 45 · <= 14 min | wall <= 9 min |
+| Agent input tokens (context x turns) | 16.0M | <= 5M | <= 3M |
+| Showcase 2,700 frames, fresh browser | 75-82 s (38 fps) | <= 35 s | <= 20 s |
+| Mutants killed (`bench/mutants.py`) | see F-46 | >= 80 % | >= 90 % |
 | Code the agent writes for standard looks | 10K-char edit.html + GLSL by hand | 0 lines of GLSL; plan <= 150 lines of data | same |
 | GPU busy during the run | 29 % | - | >= 70 % in pass stages |
 
@@ -71,27 +79,194 @@ Why this plan looks the way it does: ADR-093..097 and `BENCHMARKS.md` "KX-COLD-2
 Sizes: **S** = under 1 hour, **M** = one focused session, **L** = split before starting.
 "Parallel-safe" = touches no file another open card touches.
 
+## Confirmed flaws and tech-debt ledger (audit of main @28c8d98, 2026-11-25)
+Every row was reproduced on this machine unless marked R (read only). P0 = wrong output or lost work
+with no error; P1 = breaks a normal job or exposes the user; P2 = hurts; P3 = polish. Fix = remove
+the row's cause, add the known-answer test, then mark it FIXED with the commit. K = `runtime/kinetix.js`,
+other paths are under `src/kinetix/`.
+
+| ID | Sev | Flaw | Where | Minimal repro -> measured | Card |
+|---|---|---|---|---|---|
+| F-01 | P0 | Translucent pixels of DOM and canvas layers draw at full colour: uploaded un-premultiplied, blended as premultiplied | K:986, K:1007, K:512 (no `pixelStorei` anywhere) | `k.html` div `rgba(255,90,20,.25)` on black -> (255,92,20), truth (64,23,5). Same for `k.canvas` 2D and premultiplied WebGL (three.js), and in the fallback. Visible in shipped showcase45 (slab behind BURN, 8.93-9.2 s). `UNPACK_PREMULTIPLY_ALPHA_WEBGL=true`, tried on the DOM path only, gave exactly (64,23,5) | V11-11 |
+| F-02 | P0 | GPU context loss mid-export: the rest is black and the export succeeds | K:354 (no `webglcontextlost` handler) | `WEBGL_lose_context` at frame 20 of 60 -> export OK, f30 and f59 = (0,0,0) | V11-11 |
+| F-03 | P0 speed | Every fresh browser recompiles every shader, synchronously, one by one | `browser.py` launch (throwaway profile), K:477 | ae_showcase 150 frames: 41.2 s fresh -> 3.2 s on a persistent profile's second run; one link 25-30 s; `KHR_parallel_shader_compile` available and unused | V11-11 |
+| F-04 | P0 | Segment identity misses bytes the page used: stale pixels export as new | K:887 htmlState, K:901 stylesKey | Replace `a.png` behind `<img>` / CSS `background` / SVG `<use href>`: 0 segments rendered, old colour. Change code behind a keyed `k.canvas` (`key: ['mid', f]`, as both showcases do): 0 rendered, old colour. Also shadow DOM, `adoptedStyleSheets`, same-size+mtime swap; `@font-face` file (R) | V11-12 |
+| F-05 | P0 | A layer driven from an ancestor freezes, even cold | K:887, the re-upload test in `prepare` | Per frame `:root` custom property, `body.className`, `<style>` text, shadow DOM content, `scrollTop`: frames 0/15/29 all equal. The inline-style control moves | V11-12 |
+| F-06 | P0 | `review` scores broken pictures 100: no black, frozen or silent check | `taste.py`, `exported.py` | `review` of F-02's file -> score 100, findings [] | V11-11 |
+| F-07 | P1 | The 30 s watchdog can kill a healthy export: a synchronous shader link counts as a stall | K:1230 | One link took 29,979 ms on this PC; a slower GPU or CPU passes 30,000 | V11-11 |
+| F-08 | P0 | Impure scenes export something else than `render_frames` shows, undetected | K `plan()` runs every scene first, then render re-runs them | `let n=0; scene: n++; clear(n/240)`: export f30 = 98, `render_frame` f30 = 2, notes []. ae_showcase also plans segments 0-1 differently in a warm page than a cold one | V11-12 |
+| F-09 | P0 | `finish()` files the OLD render under the NEW files' key | `export.py:466` (`_memo` re-fingerprints after the mux) | A patch landing during the mux: next export "rendered 0", old picture; `review` says nothing changed | V11-12 |
+| F-10 | P0 | Two processes patching one edit lose confirmed edits; torn files | `timeline.py:349` (fixed temp name, no inter-process lock) | 2 processes x 50 `api.patch`: 62-70 report ok, **file holds 50 of 100** (4 of 4 trials) plus raw PermissionError; one 4-thread run left timeline.json corrupt | V11-14 |
+| F-11 | P1 | Undo loops or bricks | `timeline.py:386`, `:301` | 0->1->2->1 then six undos = 2,1,2,1,2,1, never 0. Torn log line or truncated snapshot: undo impossible or restores `{\n "v` | V11-14 |
+| F-12 | P1 | Typos and wrong types pass in silence | K:528 setUniforms, draw options, blend lookup | `opactiy`, `amount` for `amt`, `blend:'overlay'`, NaN, `int` uniform: no error, wrong picture. `bool`, arrays, `undefined`: raw TypeErrors | V11-12 |
+| F-13 | P0 security | A web page can write to a running Studio and read any file on disk | `serve.py:120,130` (early 403/404 leaves the body unread on keep-alive), `project.py:127` `_source` takes absolute and UNC paths, no Host check | Chrome 158: cross-origin no-cors fetch -> marker added. DNS-rebound page reads `C:/Windows/win.ini`, also when treated as a public address. Writes from a public page were blocked by Chrome's Local Network Access; other browsers may not have it | V11-13 |
+| F-14 | P1 security | UNC path is touched before the root check (SMB connect, credential leak risk) | `serve.py:192` | `GET /%5C%5C192.0.2.1%5Cs%5Cx` -> 404 after 42 s | V11-13 |
+| F-15 | P1 security | Sink PUT has no Origin check or size cap; dotfiles, ADS and 8.3 aliases served; slowloris holds threads | `serve.py:145` | foreign-Origin PUT `index/sha256.json` -> 204; `/.kinetix/history/log.jsonl`, `edit.html::$DATA` -> 200; 400 half-open sockets -> 402 threads | V11-13 |
+| F-16 | P1 | A page that never becomes ready hangs the one browser thread: MCP is dead | `export.py:40` `_READY`, `session.py` | `k.data` on a hanging URL: not done after 45 s, an unrelated render behind it never runs | V11-14 |
+| F-17 | P1 | Cache memo fails across processes and on one torn JSON | `cache.py:54,79` | 5 processes x 40 files: 8 PermissionErrors, 70 of 200 entries kept; `{"a` in sha256.json breaks every probe | V11-14 |
+| F-18 | P1 | No cache GC: 22 GB here, 14.4 GB of it orphaned segments | `cache.py` | 9,509 segment files; no prune code | V11-14 |
+| F-19 | P1 | Export dies if `out.mp4` is open; `watch` exits | `cache.py:98`, `cli.py:312` | raw PermissionError after the whole render; fingerprint raced a vanishing file 17 of 300 times | V11-14 |
+| F-20 | P0 | The mix takes the first track's layout and rate | `export.py:317-379` | mono 22.05 kHz voice first + stereo 48 kHz music -> master is mono 22.05 kHz (L-R rms 0.0). 5.1 and 96 kHz pass through | V11-15 |
+| F-21 | P1 | Long ducking curves and many sounds cannot export | `export.py:294` nested `if()`, argv length | gain of 200 stops: expression error (90 works); 2,000 stops or 250 sfx: Windows argv limit, reported as "executable not found: ffmpeg" (`proc.py:76`) | V11-15 |
+| F-22 | P2 | Audio edge cases | `export.py:317` | silent video as audio: raw filtergraph error; `from` past the end: a 0.05 s stream, no error | V11-15 |
+| F-23 | P1 | The player's sound is not its picture's clock | K tick, K:1498 | picture leads `currentTime` by 33-49 ms (2-3 frames at 60): the user judges sync on this. At 120 ms per frame 8 of 19 sfx never play | V11-15 |
+| F-24 | P2 | Preview sound != export sound (gain clamped to 1, no limiter, no edge fades) | K:1498 | R | V11-15 |
+| F-25 | P1 | Chrome's encoder starves shot changes; asking for more bits does nothing | K:1273-1296 (IDR only at segment starts) | 120 heavy frames: VMAF 80.4, worst 16.4 dB at 9.1 Mbps; "40 Mbps" -> 13.3 Mbps, worst still 16.4. NVENC p4 32.9 dB worst. Impact frame turns blocky and cream turns pink, and the held frames after it stay that way | V11-16 |
+| F-26 | P1 | Common colour tags crash every draw of the clip | `media.py:154` (transfer falls back to the matrix family, e.g. `bt470bg`, not a WebCodecs value) | bt470bg matrix without transfer (ProRes, AV1, odd-size, 240 fps and 8K test files): "Failed to read the 'transfer' property" | V11-17 |
+| F-27 | P2 | HDR is not tone-mapped | `media.py`, K tex path | PQ, HLG, linear and BT.709 mid-grey codes all land on 128 | V11-17 |
+| F-28 | P1 | Clip alpha is dropped; interlaced footage is not deinterlaced; `-output_ts_offset` files are refused | `proxy.py` | ProRes 4444 / VP9 alpha 50 % red over blue -> (254,0,0); 1080i comb error 121; start offset 100 s: "60 indexable frames, source has 3060" | V11-17 |
+| F-29 | P2 | Tiny clips fail on NVENC's minimum size; stills shift colour by 30 | `proxy.py` | 16x16 -> InitializeEncoder; PNG of SMPTE bars via `k.video` | V11-17 |
+| F-30 | P1 | Face detector is shared across threads | `faces.py:33` (`@cache` on a stateful net) | 60 parallel `detect` -> 37 cv2.error; a Studio edit returned a dropped socket because of it | V11-14 |
+| F-31 | P1 UX | Showcase edits do not play in the Studio | K player renders live at full size, no render cache | distinct frames in 4 s: showcase45 17, ae_showcase 115, draft 236 of 240; UI blocked up to 5.2 s | V11-18 |
+| F-32 | P1 | Studio opens the default browser; there preview != export | `cli.py:250,267` `webbrowser.open` | Opera 157 (this user's default): foreignObject fallback (no external resources, different type rendering). Its frame rate was not measured fairly (headless throttling) | V11-18 |
+| F-33 | P1 UX | Every edit reloads the whole player iframe | `studio.html:657` | split: disk 0.12 s, timeline 0.17 s, picture back 0.50 s; the first one 4.1 s (face pass inside the patch) | V11-18 |
+| F-34 | P1 UX | No Export button, media import, trim handles, copy/paste, track mute/lock, volume, zoom buttons or text tool in the Studio | `studio.html` | read + clicked every page: preview is 1/3 of a 1600x900 window, PINS needs scrolling, drop labels collide (D10D11D12), lane names cover the first clip, no thumbnails at fit zoom | V13-01..04 |
+| F-35 | P2 UX | The fault banner never clears after the cause is fixed | `studio.html:182` | break then repair timeline.json: banner stays | V11-18 |
+| F-36 | P2 | Non-ASCII folders lose pictures | `cv2.imwrite/imread` (`studio.py:682`, `api.py:1247`, `exported.py:218`) | pin look absent in `Łódź 日本` | V11-14 |
+| F-37 | P2 | Unquoted URLs: `take #2.html`, `k.data('a#b.json')` | `project.py:247`, K data() | 404 / "never called Kinetix.edit()" | V11-12 |
+| F-38 | P2 | An edit's own `lib/` or `fonts/` folder is shadowed | `project.py:211` mounts | own `lib/mine.js` never served; a module import from `lib/` fails as "edit.html never called Kinetix.edit()" | V11-12 |
+| F-39 | P2 | `setTimeout`, `setInterval`, `new Date()` are real time | K:60 clock | timer animation fires in wall time; `new Date()` is today, `Date.now()` is the virtual clock | V11-12 |
+| F-40 | P1 look | Compositing is gamma-space, 8-bit, undithered | K:505 | 50 % red over green = (126,128,0), linear light = (188,188,0); a 0-0.12 ramp: 32 levels -> 12 after two inverse posts, flat steps up to 191 px | V12-10 |
+| F-41 | P2 look | No mipmaps: scaled-down layers alias and shimmer | K:496 | 3 px checker at 1/5.6 size: std 98 (should be ~0), 146 levels change for a 0.37 px move | V12-11 |
+| F-42 | P2 | No CSS `mix-blend-mode` / `backdrop-filter` across layers, no blend modes past 4, no groups, no image resource | K:512 | CSS ones render as if absent | V12-11 |
+| F-43 | P2 | `variants` can return a stale sheet | `api.py:1782` | edit.html changed, same values -> the same PNG | V11-12 |
+| F-44 | P2 | Raw exceptions drop Studio sockets | `studio.py` handlers | `{}`, `[]`, `i="x"`, NUL path: "failed to fetch" | V11-14 |
+| F-45 | P2 | Truncated downloads cached as good; `feed` leaks ffmpeg on error; pins watcher keys by index; leading `-` paths; pipe + emoji UnicodeEncodeError | `fetch.py:165`, `proc.py:143`, `pins.py`, `media.py:196`, `cli.py` | each reproduced | V11-14 |
+| F-46 | P1 test | The render tests do not notice broken rendering formulas | `tests/` | 11 mutants of a COPY against 9 render/audio test files (green baseline): **6 survive**: `screen` -> add, `multiply` broken, opacity squared, rotation sign, `contain` = cover, `outCubic` wrong. 4 killed (video frame, LRU, DOM re-upload, shake); the 11th (edge fade) died for a wrong reason. The other 27 test files were not run; `screen`/`multiply` appear in no test at all | V11-11 |
+| F-47 | P2 AX | Docs contradicted each other (punch on every bar vs 2-4 moments; 5+ transitions vs small vocabulary; show vs hide unresolvable lyrics; boxes) and named one house style | EDIT_PLAYBOOK, SKILL | FIXED in docs 2026-11-25 except SKILL.md:292 examples | V11-08 |
+| F-48 | P2 AX | Mandated edit-path docs 42.7K chars (rule: 30K); review sheets up to 1940x2856 px | AGENTS, SKILL, `sheet.py:31` | measured | V11-08 |
+| F-49 | P2 | The draft uses burned-in credit bars and logos, and stretches four 3-9 s clips to 166 s (47 cuts from one clip) | `director.py` | starter-clips-draft frames 0, 200, 650, 750: white credit strip at the bottom edge, logo at the top | V12-18 |
+| F-50 | P3 | Dead code and shape: `captions._s`, `director.WHIP_HALF_FRAMES`; api.py 1,982 lines; `director.plan` CC 45; 42 `dict[str, Any]` | - | - | as touched |
+| F-51 | P1 UX | Rapid keys lose edits: each press posts at once with an index from the old model | `studio.html:292`, `:329-339` | 10 X presses on a 162-cut draft -> **1** cut deleted after 20 s, no message; a split mash behaves the same way (R). An index against a stale model can also hit the wrong cut | V11-14 |
+
+**Held up (do not retest):** path traversal (`../`, `%2f`, `%5c`, drive), plain foreign-Origin POST
+(403), MCP HTTP Origin/Host checks, ffmpeg SSRF (HLS, concat, DASH, SDP), 3 processes exporting one
+edit, unicode/`#`/`%`/emoji media names in `k.video` and `k.audio`, 296-char paths, killed exports,
+3,000-cut timelines (ready 0.5 s, worst long task 215 ms), GIF, VP9, full-range and 8-bit H.264
+colour (error <= 8), 48 clips in one page (+1.0 GB VRAM), keyboard focus after clicking the picture.
+
 ## Version map
 | Version | Theme | Exit gate |
 |---|---|---|
-| **v1.1** | Truth, Blocks, Diet: beats + lyrics you can trust, anchors, the AE core as blocks, agent-token diet | KX-COLD-20 v1.1 targets above, by a fresh agent |
-| **v1.2** | Footage intelligence + fast passes: anime shot cuts, semantic shot search, GPU queue + residency, GPU flow, faster roto/depth, tracking as data | v1.2 targets + KX-LONG (20-min footage) cold passes <= 50 % of v1.1 |
-| **v1.3** | Studio for people: module split, media bin + drag-drop, lanes, block browser + inspector, export suite + OTIO, live co-editing | a person completes the human-UX script with zero docs |
-| **v2.0+** | Frontier: WebGPU compute, packs + registry, CRDT co-editing, taste model, director agent, 4K/HEVC/10-bit, long-form | each item its own spike + ADR |
+| **v1.1 "True"** | Every green light true; instant start; one writer, one clock, a locked door; a Studio that plays; agent diet; anchors | KX-COLD-20 v1.1 targets, mutants >= 80 %, showcase45 plays at 60 fps, all P0 rows FIXED |
+| **v1.2 "One Light"** | Linear-light engine, integrated type/3D/fire, blocks, arc/gaze/shot-match tools; footage intelligence + fast passes | v1.2 targets + a blind A/B the user prefers over SHOWCASE45 + KX-LONG <= 50 % |
+| **v1.3 "The Room"** | Studio for people: media bin, inspector, ghost diffs, perform mode, lyric editing, delivery suite | a person completes the human-UX script with zero docs |
+| **v2.0+ "The Instrument"** | The six-verb agent, relightable footage, generative 2.5D, HDR, an MP4 that is its own project, taste memory | each item its own spike + ADR |
 
-Order inside v1.1, in waves:
-1. **Wave 1:** V11-00 first: a broken export is a P0. Then V11-01, V11-08 and V11-09, in any
-   order or in parallel.
-2. **Wave 2:** V11-02 and V11-03, which use V11-01 to measure.
-3. **Wave 3:** V11-04, which needs the formats from 02 and 03. V11-05 can start in wave 1:
-   it touches only the runtime.
-4. **Wave 4:** V11-06.
-5. **Wave 5:** V11-07.
-6. **Then:** V11-10, the milestone.
+**Every version pairs the four things:**
+| | Speed | New power | Studio leap | Art leap |
+|---|---|---|---|---|
+| v1.1 | 13x less cold-start cost, incremental masters, patches without reload | purity/strict mode, master encodes, buses, declared signals | plays showcases at 60 fps, Export, transport, real sound | correct glows and thin type; impact frames survive the encoder |
+| v1.2 | fused passes, GPU profiler lane, GPU worker | `integrate()`, emissive words, `why()`, look match, shot search | scopes, look wipe, arc lane, pixel picker | one light, one film, one peak |
+| v1.3 | idle rendering: export is already done | ghost diffs, branches, perform mode, dream-cut, foley | a full editing room, generated from schemas | human gesture recorded as keyframes |
+| v2.0 | WebGPU compute where a parity test proves it, whole-edit idle rendering | six verbs, text -> mask -> relight | live multi-author | pictures no AE template can make |
+
+### Chunk order (dependency-ordered; one session each)
+0. **Merge `v1.1/V11-hear`** (user's call; gate-green, touches no runtime file). Finish V11-01..03 after it.
+1. **V11-11** Pixel truth + instant start. 2. **V11-12** Identity closure. 3. **V11-13** Locked door.
+4. **V11-14** One writer. 5. **V11-15** Sound truth. 6. **V11-16** Two encoders. 7. **V11-17** Footage
+truth. 8. **V11-18a/b** Studio that plays. 9. V11-01 -> V11-02 -> V11-03 leftovers, V11-04 anchors.
+10. **V11-08** diet. 11. **V11-10** milestone. Parallel-safe pairs: 13 with 11; 15 with 12; 17 with 14.
+**V11-05..07 (blocks) move to v1.2, after V12-10**: a look tuned on gamma-space 8-bit, un-premultiplied
+pixels has to be tuned twice. V11-09 is absorbed by V11-15.
+
+### V11-11 Pixel truth + instant start (CHUNK 1, P0) · M
+- **Why.** F-01, F-02, F-03, F-06, F-07, F-46: three of these ship wrong pictures with a score of 100,
+  and the fourth makes every fresh export 2x slower than it is.
+- **Do.**
+  1. *Premultiply.* `UNPACK_PREMULTIPLY_ALPHA_WEBGL` true for DOM and canvas uploads (check
+     `texElementSubImage2D`, the fallback image, 2D canvas, WebGL canvas with premultipliedAlpha
+     true AND false, straight-alpha PNG in `<img>`). Never for video. Bump what must re-render.
+     Look at showcase45's glows before/after on a COPY and report what changes; if a look relied
+     on it, say so, do not add a compatibility flag without asking.
+  2. *Context loss.* `webglcontextlost` -> `preventDefault`, fail the export naming the frame and
+     "the GPU was reset"; retry once from the last finished segment in a fresh page.
+  3. *Compile once.* A persistent Chrome profile under `.kinetix-cache/browser/<n>` (one per
+     concurrent process: a profile is locked by its first user, so take the first free slot).
+     After `plan()`, compile every distinct program with `KHR_parallel_shader_compile`, all
+     started before any status is read. Report `compile` ms as its own phase.
+  4. *Watchdog.* Compile time is progress: beat around it. Keep 30 s for real stalls.
+  5. *Artefact check.* After the mux, decode the MP4 once, small (160x90 gray + audio peaks):
+     black runs, frozen runs while commands changed, silent or single-channel audio, first/last
+     frame. Declared ones (the plan says so) pass. `review` gains `black_frames`, `frozen_frames`,
+     `dead_audio` (score 0 / heavy).
+  6. *Canaries and mutants.* Export canary gains a translucent swatch, 4 blend modes, opacity 0.5,
+     rotation, contain-fit: known pixels. `bench/mutants.py` with the F-46 list.
+- **Read.** K 340-560, 940-1150, 1220-1330; `browser.py`, `session.py`, `export.py` `_plan`/`finish`/
+  `canary`, `exported.py`, `taste.py` rule shape, `tests/test_export_timing.py`.
+- **Repro snippets.** F-01: `page: <div id=t style="width:320px;height:180px;background:rgba(255,90,20,.25)">`,
+  scene `s.clear(0,0,0); s.draw(k.html('#t'))`. F-02: in scene, at `s.frame===20 && !s.planning`, once:
+  `document.getElementById('k-stage').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()`.
+- **Known answer.** (64,23,5) +-2 on all four upload paths and in the fallback; white text's AA edge
+  matches Chrome's own screenshot; F-02 raises; F-02's file reviewed -> 0; a declared 1 s black passes;
+  mutants of blend, opacity, rotation, fit, upload are killed.
+- **Bench.** ae_showcase (2,700 frames): 75 s -> **<= 45 s first ever, <= 35 s from the second fresh
+  process on** (estimate; report what it is). wolf warm one-change stays < 1 s; artefact check < 3 %
+  of export time.
+
+### V11-12 Identity closure and purity · M
+- F-04, F-05, F-08, F-09, F-12, F-37, F-38, F-39, F-43. The server records (path -> sha256) of every
+  same-origin byte a page load fetched; DOM/canvas layers bind to the closure of what they can see
+  (img, CSS url, SVG use, @font-face, adopted sheets, open shadow roots, ancestor class+style), keyed
+  canvases to the hash of the edit's scripts. Memo stamp computed once in `_plan`. Purity probe: 3
+  random frames per export rendered in two orders, mismatch = error naming the scene. SDK schema check.
+  Virtual `setTimeout/setInterval/Date`. `/lib`, `/fonts` mounts only where the edit has no such folder.
+- **Known answer.** Each ledger repro as a test; a comment-only change still renders 0 segments.
+- **Feature:** `Kinetix.strict` overlay in the Studio: "this scene is not a function of its frame".
+
+### V11-13 Locked door · S-M
+- F-13, F-14, F-15. Per-server 128-bit token (cookie SameSite=Strict + header on writes), Host
+  allowlist, `close_connection` on every early reply, reject UNC/drive/ADS/dotfile/backslash before
+  any filesystem call, media limited to files the edit declares or lies beside, sink allowlist + size
+  cap, socket timeouts, thread cap. CSP on the Studio page; the edit iframe sandboxed on its own origin
+  (second port) so an edit's code cannot call Studio routes.
+- **Known answer.** Every attack in the ledger as a test, with a real Chrome page on another host name.
+
+### V11-14 One writer · M (split if > 1 session: 14a log + undo, 14b robustness)
+- F-10, F-11, F-16, F-17, F-18, F-19, F-30, F-36, F-44, F-45, F-51 (cuts get stable ids; keys queue in order). `timeline.append(base_rev, ops, author)`
+  under an inter-process file lock; unique temp + replace retry + fsync; log is truth, undo is a cursor,
+  per-author undo; stale `base_rev` rebases when pointers do not overlap, else a conflict naming them.
+  SSE `/__kinetix/studio/events` replaces the 300 ms poll. `kinetix cache` (`--prune 10GB`, LRU by use).
+  Deadlines on ready/plan/snapshots; a hung tab is recycled. One detector per thread.
+- **Known answer.** 4 processes x 100 patches: 400 of 400 present; kill -9 mid-write x 200: always
+  readable, at most one op lost; prune keeps every segment of the current export.
+- **Feature:** authorship on every change ("agent", "you") ready for ghost diffs (V13-09).
+
+### V11-15 Sound truth (absorbs V11-09) · M
+- F-20..24 + V11-09's list. Mix bus fixed at 48 kHz stereo float; sources down/up-mixed by rule; gain
+  curves and placements rendered in numpy blocks (bounded RAM) and streamed to ffmpeg's stdin: no argv,
+  no expression limits. True-peak limiter (-1 dBTP), LUFS in every reply. The player becomes WebAudio
+  with the same curves, `AudioContext` as the master clock (minus `outputLatency`), sfx scheduled ahead.
+- **Known answer.** Mono+stereo keeps the stereo image; 1,000 sfx and 5,000 stops export; a click+flash
+  clip: preview offset <= 8 ms, export <= 1 sample; -1.0 dBTP on 0 dBFS input.
+- **Feature:** buses (music / voice / sfx) with ducking as data, and meters in the Studio.
+
+### V11-16 Two encoders · M (spike first)
+- F-25. (a) IDR at every cut the plan knows (a >= 35 % command change) as well as each second. (b) Spike
+  `bitrateMode:'quantizer'`, `contentHint`, MF vs D3D12 path (log which one Chrome used). (c)
+  `export(quality="master")`: near-lossless content-addressed mezzanine -> NVENC p7/x264/VideoToolbox,
+  H.264 + HEVC Main10. Report VMAF + worst-frame PSNR against the mezzanine.
+- **Known answer.** The impact-frame window: worst frame >= 30 dB draft, >= 35 dB master; masters
+  re-encode only dirty segments. **Bench:** master of showcase45 <= +15 s over draft.
+
+### V11-17 Footage truth · S-M
+- F-26..29. A total tag table (every ffprobe value maps or is refused with a name); PQ/HLG -> BT.709
+  tone map in the proxy pass; alpha as a second proxy (like mattes) drawn automatically; `bwdif` on
+  flagged interlace; SAR applied; ts offsets; tiny sizes; `k.image()` (mips, colour managed).
+- **Known answer.** A 24-file generated matrix (tags x depths x ranges x alpha x SAR x rates) within 6 levels.
+
+### V11-18 Studio that plays · 18a M, 18b M
+- 18a: the Studio opens in Chrome/Edge (`--app`, its own profile), says so if it cannot; patches apply
+  in the page (no reload); transport bar, Export button with progress, resizable panes, big viewer,
+  fault banner that clears, readable labels (F-31..35).
+- 18b: **render-cache playback**: segments play through a `VideoDecoder`; an idle worker renders dirty
+  ones nearest the playhead; a green/yellow lane shows what is ready. Live render remains for scrubbing.
+- **Known answer.** showcase45 plays >= 58 of 60 fps after caching; input -> new pixels < 100 ms on a
+  draft; export right after caching <= 2 s.
 
 ---
 
-## v1.1: Truth, Blocks, Diet
+## v1.1, continued: the earlier cards (V11-00 done; V11-01..03 partly done on `v1.1/V11-hear`)
 
 ### V11-00 Export integrity (CHUNK 1, P0) · S-M · DONE 2026-11-24 (ADR-098)
 - **Result.**
@@ -273,7 +448,7 @@ Order inside v1.1, in waves:
   - Patching a word onset moves its type by exactly that much, and nothing else changes
     (segment keys).
 
-### V11-05 Blocks I: camera, light, buffers · L -> split 05a / 05b (spike first)
+### V11-05 Blocks I: camera, light, buffers · L -> split 05a / 05b (spike first) · MOVED to v1.2, after V12-10
 - **Why.**
   - MONSTERS → hype30 → ae_showcase each re-typed the same mechanisms (forensics,
     BENCHMARKS): camera drift and punch, grades and looks, finish passes, subject over type,
@@ -311,7 +486,7 @@ Order inside v1.1, in waves:
   - A draft's export fps does not drop.
   - The warm one-change re-export stays < 1 s.
 
-### V11-06 Blocks II: transitions, type, overlays · L -> split 06a / 06b
+### V11-06 Blocks II: transitions, type, overlays · L -> split 06a / 06b · MOVED to v1.2
 - **Do.**
   - 06a, transitions as blocks: whip, katana slice, shockwave, ink, zoom-through, glitch
     slice, RGB split, flash cut, spin match, stutter. The cut lands at p = 0.5.
@@ -323,7 +498,7 @@ Order inside v1.1, in waves:
   - Type's first visible frame equals its anchor, exactly.
   - Hashes are seek-safe.
 
-### V11-07 The showcase engine: an edit is data + blocks · L -> split
+### V11-07 The showcase engine: an edit is data + blocks · L -> split · MOVED to v1.2
 - **Do.**
   - `runtime/draft.html` becomes `engine.html`. It renders the full schema (cuts +
     transitions + camera + fx stacks + layers + sections + sfx) from blocks and anchors.
@@ -360,6 +535,12 @@ Order inside v1.1, in waves:
      - `captions` refuses a vocal stem ("has no video stream").
      - `depth` returns no near/far values, so the agent guessed focus 0.18 -> 0.82.
      - Git Bash `/c/...` paths break Python libraries: normalise every path argument.
+  11. Pictures inline: `render_frames`, `inspect_frames`, `review` return MCP image content (29 of
+      SHOWCASE45's turns were a call followed by a Read: ~16M input tokens, est. 10 %).
+  12. Stage checkpoints: an edit's README.md holds its state; the agent restarts under 200K context.
+  13. A `batch` tool (N calls, one turn) and `type_boxes` JSON (every word's box, occlusion, contrast,
+      eye overlap per frame) instead of sheet-gazing.
+  14. SKILL.md: neutral examples (F-47), 13 one-line SDK signatures generated from the schema.
   10. Split the docs for editing agents. An editing job should need <= 10K chars (WORKFLOW +
       the playbook Card + an SDK card). AGENTS.md's engine-dev rules move behind a link.
 - **Known answer.**
@@ -367,7 +548,7 @@ Order inside v1.1, in waves:
   - A 9-clip ingest reply < 4K.
   - Batch results equal sequential results.
 
-### V11-09 Audio master + correctness fixes · S-M · parallel-safe
+### V11-09 Audio master + correctness fixes · ABSORBED by V11-15
 - True-peak limiter in the export mix (oversampled; linear gain + `alimiter` at 192 kHz),
   target -1 dBTP.
 - `_glitch` np.roll wrap fix with an SFX_VERSION bump.
@@ -385,6 +566,38 @@ Order inside v1.1, in waves:
 - Write the ADR, merge into `main` (with the user's OK), and tag `v1.1.0`.
 
 ---
+
+## v1.2 "One Light": the look engine (do these first; blocks V11-05..07 follow V12-11)
+- **V12-10 Linear compositor (M, spike).** RGBA16F targets, sRGB decode on sample, premultiplied linear
+  blends, exact encode + TPDF/blue-noise dither at the end, grain after it. Look-versioned: an edit says
+  `light: 2`; old edits keep light 1 pixel for pixel. Known answer: (188,188,0); ramp steps <= 2 px;
+  parity test with light 1. Bench: <= 1 ms per frame at 1080p (an estimate: the showcases are already shader-bound, so measure first and pair with V12-20).
+- **V12-11 Layers that compose (M).** `s.group(opts, fn)` (off-screen, any blend, mask, adjustment),
+  12 blend modes, mips + anisotropy for video/DOM/images, `k.image`, 3D LUTs (tetrahedral). CSS
+  `mix-blend-mode`/`backdrop-filter` on layers map to groups or are refused by name.
+- **V12-12 Motion blur that is real (M).** Hero: N-subframe accumulation (we own time: any GSAP/CSS/three
+  motion blurs correctly, for free). Draft: tile-max velocity blur. Budget per shot, not per edit.
+- **V12-13 `integrate(layer, plate)` (M, the art card).** Samples the plate's light around a layer
+  (irradiance mips), black level, defocus and noise, then light-wraps, spills, shadows and grains the
+  layer. Returns a *belonging* report (R/B delta, noise ratio, black delta). Target: type noise ratio
+  within 1.5x of the plate (4-7x today).
+- **V12-14 Emissive words (M).** Type, fire and 3D are lights: with depth (and normals from it) BURN
+  relights the face. A signature look no template has.
+- **V12-15 Conform to one film (M).** A per-shot transform to the section's look in OKLab, gamut-safe,
+  with crush/clip meters; shot-match across cuts (median Lab jump 41 today -> report and target).
+- **V12-16 Arc (S-M).** Draw an energy curve (or take the song's); the engine measures motion, luma,
+  saturation and LUFS per section against it; `review` fails an edit whose last drop is not its peak.
+- **V12-17 Gaze cut (M, spike).** Saliency + flow at out/in frames rank candidate in-points for a cut;
+  one key cycles the best 5; `review` reports eye-trace jumps.
+- **V12-18 Plate doctor + originality ledger (S-M).** Bitrate, blockiness, burned-in text/bars/logos,
+  real resolution -> caps on zoom/grade, crop of credit strips (F-49), better-source hint, optional
+  ArtCNN upscale (MIT, GLSL). Fingerprints of type, composition and shots across past edits warn on
+  self-repetition.
+- **V12-19 `why(frame, x, y)` (M).** Pixel provenance from recorded commands; click-to-select in the
+  Studio; agents ask for a pixel instead of reading the engine.
+- **V12-20 GPU frame profiler + pass fusion (M).** Timer queries per pass, a cost lane under the timeline
+  (ms per segment, worst pass named), automatic fusion of per-pixel posts, per-shot shader variants
+  instead of one 290-line branchy shader. Warm ae_showcase: 54 fps, 3D engine at 100 %. Target >= 100 fps.
 
 ## v1.2: Footage intelligence + fast passes (compact cards; expand when started)
 - **V12-01 Anime-grade shot cuts + virtual shots (S-M; low effort, parallel-safe: pull it
@@ -477,10 +690,35 @@ names what is missing.
   - An "ask the agent" box that writes a pin; presence.
 - **V13-07 Guides 2 (S).** A first-run tour, empty-state help, and a "how do I...?" search
   over GUIDES.
+- **V13-09 Ghost diffs and branches (M).** An agent's patch appears as translucent ghost clips over the
+  timeline and as a wipe in the viewer: Enter accepts, X rejects, per op. Branch, compare, merge an edit
+  like code (the log already holds it).
+- **V13-10 Perform mode (M).** Play the song and *perform*: tap keys to drop hits and cuts, push the mouse
+  / gamepad / MIDI for camera, shake, grade; it records eased keyframes snapped to the grid. Human feel
+  no prompt can type.
+- **V13-11 Edit by words (M).** The lyric/transcript is a timeline: drag a line, its shots, type and cuts
+  move (anchors); delete a sentence, the edit ripples; type over a word to restyle it.
+- **V13-12 Dream-cut (M).** While you sleep: the 3 weakest seconds (arc, gaze, belonging, your past pins)
+  get 40 variants at 360p on the idle GPU; the morning shows the best 3 as A/B/C.
+- **V13-13 Foley from picture (M, spike).** Motion peaks + shot labels place material-matched recorded
+  sound, room reverb and pre-laps on the sfx bus, as editable data.
+- **V13-14 Subtract (S).** "Make it quieter": proposes words, hits and effects to remove, as ghost diffs.
+- **V13-15 Time-travel critic (S-M).** A fresh low-context agent sees only clips + JSON and returns the
+  three weakest seconds with patch ops; the author never carries 500K tokens.
 - **V13-08 Milestone.** The human-UX script (import -> split -> draft -> pin -> agent fixes ->
   export matte + SRT + MP4), run by a person with no docs.
 
-## v2.0+: Frontier (each starts with a spike + ADR)
+## v2.0+ "The Instrument": frontier (each starts with a spike + ADR)
+- **Six verbs.** `look`, `change`, `ask`, `make`, `judge`, `deliver` over one document with revisions and
+  handles (MCP 2026-07-28: stateless, tasks extension, deterministic lists, images inline). Target: a
+  KX-COLD-20 edit in <= 1.5M input tokens.
+- **The MP4 is the project.** The master embeds its edit (log, code, hashes; media by reference): open
+  an MP4 in the Studio and keep editing; a receipt proves every byte that made it.
+- **Relightable footage.** Depth + normals + mattes (Depth Anything 3 Apache sizes, ViPE/DA3 cameras):
+  move a light through an anime shot; rain and fire that light it; real parallax with an inpainted plate.
+- **Text -> mask -> effect.** SAM 3.1 on a keyframe, propagated: "the sword" is an address.
+- **HDR and 10-bit master** from the linear float canvas (HEVC Main10 on this 3060; AV1 on 40-series+).
+- **Live room.** Several people and agents in one log, presence, voice notes as pins.
 - **WebGPU effects path.**
   - Compute particles, fluids and flow-warps, with `importExternalTexture` zero-copy.
   - Must pass a parity test with WebGL2.

@@ -99,6 +99,13 @@
 - ADR-096 Sync targets and the lyric method
 - ADR-097 Blocks + anchors: an edit is data that picks seek-safe blocks
 - ADR-098 Export integrity: explicit timestamps, an index-checked grid, encoder-keyed segments, a canary
+- (ADR-099..101 are on branch `v1.1/V11-hear`)
+- ADR-102 A green light must come from the delivered file (audit of 2026-11-25; the twelve laws)
+- ADR-103 Chrome keeps its shaders: persistent browser profile + parallel compile
+- ADR-104 Linear light before blocks; looks are versioned
+- ADR-105 Two encoders: WebCodecs for drafts, a mezzanine + NVENC for masters
+- ADR-106 One writer: a locked, revisioned patch log; SSE; a token on every loopback server
+- ADR-107 The export's segments are the Studio's render cache
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -756,3 +763,49 @@ Why: Chrome auto-updated (158.0.8127.37, 2026-11-24) and silently broke timing a
 the packet-count check passed a 0.83 s file, and review scored it 100.
 
 Revisit: if WebCodecs gains a colour-range option (exports could be limited everywhere again).
+
+**ADR-102 — A green light must come from the delivered file**
+Decision: every pass/score/canary decodes what was delivered. The twelve laws (AGENTS.md) replace the
+older principle list; each has a probe. The ledger in PLAN.md is the only list of known flaws; a row
+leaves it only with a known-answer test.
+Why (measured 2026-11-25): a context loss gave black video and lint 100; stale assets exported as new
+(0 segments rendered); translucent pixels drew at full strength through two review rounds and lint
+88/100; 6 of 11 broken-formula mutants passed the render tests.
+Revisit: never relaxed; a probe that costs more than 3 % of an export gets a cheaper probe.
+
+**ADR-103 — Chrome keeps its shaders (planned, V11-11)**
+Decision: the export browser runs on a persistent profile per slot under `.kinetix-cache/browser/<n>`
+(a profile admits one process at a time), and programs compile in parallel before frame 0.
+Why: 150 ae_showcase frames took 41.2 s fresh and 3.2 s on a kept profile (9.8 MB); one ANGLE link took
+25-30 s, so the 30 s watchdog was one slow PC away from failing healthy exports.
+Revisit: a Chrome or driver update invalidates the cache (expected: one slow run).
+
+**ADR-104 — Linear light before blocks; looks are versioned (planned, V12-10)**
+Decision: RGBA16F linear premultiplied compositing with a dithered encode lands before V11-05..07. An
+edit declares `light: 2`; `light: 1` stays pixel-identical. The premultiply fix (F-01) is a bug fix and
+applies to every edit.
+Why: 50 % red over green is (126,128,0) today, (188,188,0) in linear light; two inverse posts leave 12 of
+32 levels. Blocks tuned on the wrong light would be tuned twice. Cost risk: showcases are shader-bound.
+Revisit: if V12-10's spike exceeds 1 ms/frame at 1080p, use R11F_G11F_B10F where alpha is not needed.
+
+**ADR-105 — Two encoders (planned, V11-16)**
+Decision: WebCodecs stays for drafts (plus an IDR at cuts). Masters come from a near-lossless,
+content-addressed mezzanine through NVENC/x264/VideoToolbox, gated by worst-frame PSNR and VMAF.
+Why: Chrome at "12M" = VMAF 80.4 / worst 16.4 dB, at "40M" = 86.5 / 16.4; `h264_nvenc` p4 = 88.3 / 32.9
+(15.3 Mbps spent), `hevc_nvenc` p7 Main10 = 90.5 / 26.6 (13.2). 120 frames of one edit: one sample.
+Revisit: `bitrateMode: "quantizer"` may fix drafts alone.
+
+**ADR-106 — One writer (planned, V11-13/14)**
+Decision: an edit changes only through an inter-process-locked, revisioned, authored patch log; clients
+follow it by SSE (ADR-057's 300 ms poll goes). Every loopback server needs a token and a Host match;
+ADR-081's Origin check alone is bypassable.
+Why: two processes x 50 patches left 50 of 100; ten quick key presses applied one; a cross-origin page
+wrote a marker; a rebound one read a system file.
+Revisit: a CRDT only when several humans edit offline.
+
+**ADR-107 — The export's segments are the Studio's render cache (planned, V11-18b)**
+Decision: playback decodes the same content-addressed segments export splices; an idle worker renders
+dirty ones near the playhead. Live rendering stays for scrubbing. No preview proxy of the edit.
+Why: live playback showed 17 (showcase45) and 115 (ae_showcase) of 240 frames in 4 s; the segments
+already hold exactly the pixels that ship.
+Revisit: if decode + seek of 1 s H.264 segments cannot hold 60 fps beside the timeline.

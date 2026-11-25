@@ -46,23 +46,45 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 - **Cold agent benchmark (milestones only):** `bench/cold_edit/README.md` (KX-COLD-20).
 
 ## The bar: god-tier is the floor
-- **Best tool first, not the first tool that runs.**
-  - Inventory what is already here: this editor, `models/`, `~/.cache/huggingface`,
-    `.kinetix-cache/`, installed libraries. Pick by measured quality for this job.
-  - If something clearly better is one download away, get it (`resources.md`) and say so.
-  - When two tools disagree, run both and reconcile against known truth.
-- **Verify every claim with a measurement or a picture, at every step.**
-  - Hits come from the audio, words from the vocal stem, loudness from the file.
-  - Look at every frame of anything tracked or timed to a word, using full-size frames for
-    positions.
-  - Run `review` after each build. An unmeasured number is a guess: label it.
-- **Masterclass, not bloat.** The simplest correct approach, done exactly.
+- **Best tool first.** Inventory what is already here (this editor, `models/`,
+  `~/.cache/huggingface`, `.kinetix-cache/`), pick by measured quality, fetch something clearly
+  better (`resources.md`) and say so. When two tools disagree, reconcile against known truth.
 - **The user's ear and eye outrank every model.** When they say a word or a timing is wrong,
-  they are right: find out why the tool missed it and fix the method.
+  find out why the tool missed it and fix the method.
+- **Masterclass, not bloat.** The simplest correct approach, done exactly. An unmeasured number
+  is a guess: label it.
+
+## The twelve laws (each has a probe that can fail it; details: ARCHITECTURE.md "Laws")
+Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.md ledger).
+1. **Judge the artefact, not the process.** A pass, score or "done" comes from decoding the
+   delivered file. (A GPU reset gave black video and `review` scored it 100.)
+2. **Identity is the whole closure.** A cache key covers every input that can reach the output,
+   or the thing is not cached. (Swap a PNG: the export kept the old one.)
+3. **Purity is proven, not promised.** Render a frame two ways and compare bytes. (An impure
+   scene exported 98 where `render_frames` showed the agent 2.)
+4. **Correct or loud; never quietly wrong.** An unknown option, uniform, blend, tag or codec
+   raises and names itself. Nothing degrades in silence.
+5. **One writer, one log, one clock.** Every change to an edit goes through one locked,
+   revisioned log. Sound is the master clock. (Two doors patching at once lost 50 of 100 edits.)
+6. **Mechanical sympathy: know which unit is idle.** Compile once and keep it; never block the
+   frame on the GPU; batch by state; move handles, not bytes. (28-40 s of a
+   71 s showcase render was shader compilation, repeated in every fresh browser.)
+7. **Data before code, one deep door.** Plain arrays, pure functions, small interfaces that hide
+   a lot. A change that adds an interface should delete one.
+8. **Bounded by construction.** Every wait has a deadline, every pool a cap, every cache a
+   budget, every reply a size, every queue backpressure.
+9. **Loopback is a public address.** Token, Host check, declared files only. An edit.html is
+   untrusted code.
+10. **A human's latency is a frame budget.** Input to pixel < 100 ms, playback at real time, and
+    what you see and hear is what exports.
+11. **Tokens are frames.** Cost = context x turns: batch calls, return pictures inline, hand
+    back diffs and handles, keep state in files. Never clone an engine to change a number.
+12. **Anti-fragile tests.** An escaped bug leaves behind a known-answer test, a mutation that
+    test kills, and (if the world can change under us) a canary.
 
 ## Measured invariants (stronger rules: each is checked by a test or by `review`)
-- **Determinism.** A frame is a pure function of (frame, code, cached assets). The same frame
-  gives the same pixels in any render order.
+- **Determinism.** A frame is a pure function of (frame, code, cached assets): the same pixels
+  in any render order, in a warm or a cold page. Not yet enforced: ledger F-04, F-08.
 - **Sync.**
   - Type is visible on its word's vowel onset, ±1 frame.
   - Cuts land within ±1 frame of the edit's measured grid.
@@ -74,7 +96,8 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
   - Originals are never moved, renamed, re-encoded or deleted.
 - **Bounded context.**
   - Capability replies stay under 4K chars.
-  - The docs an agent must read before its first editing call stay under 30K chars.
+  - The docs an agent must read before its first editing call stay under 30K chars
+    (measured 42.7K on 2026-11-25: OVER, V11-08 fixes it).
   - Images are sized for tokens: a 1080p image costs ~2.7K tokens.
 - **Speed claims carry numbers.** The budgets are regression guards: beat them, never lose
   them silently. A rule that only guards a proxy (tool-list size, file length) may be traded
@@ -84,10 +107,9 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 |---|---|---|
 | One-change re-export, warm | < 1 s | 0.63 s (wolf, Chrome 158, V11-00) |
 | Render, simple 1080p edit, one tab | >= 150 fps | 177-245 fps |
-| `review` after one change, 5-min edit, warm | < 3 s | 2.30 s |
-| Draft, warm (60 s, six clips) | < 1 s | 0.33 s |
+| Render, showcase edit, fresh browser (what a user gets) | >= 80 fps | 38 fps: OVER (shader compile, F-03) |
+| Studio playback of a showcase edit | 60 fps | 4-29 fps: OVER (F-31) |
 | Lyrics of an 81 s song, cold / cached | < 60 s / < 0.5 s | 37.8 s / 0.05 s |
-| Rotoscope / depth / flow at 720p | >= 8 / >= 20 / >= 15 fps | 6.2-10 / 17-22 / 19 fps |
 | Any capability reply | < 4K chars | ingest of 7-9 clips 4.7-5.4K: OVER |
 | Full test suite, `-n 3` | < 2.5 min, all green | 1.9 min, 316 green (Chrome 158, V11-00) |
 
@@ -106,22 +128,15 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 7. **Look at frames** and judge taste like an editor.
 8. Gate green, then docs/ADR, then `HANDOFF.md`, then commit with the attribution trailer.
 
-## Engineering principles (each one paid for by a measured bug or win)
-- **Never do work twice.** Decode once, hash once, cache every derived asset by content,
-  re-render only dirty segments, skip the browser when nothing changed.
-- **Pipelines, not round trips.** Keep decoders fed ahead, one encoder per run, stream bytes,
-  overlap independent passes. The GPU should not wait for the agent, and the agent should
-  not wait for the GPU.
-- **Bounded everything.** RAM (stream in blocks), VRAM (log the peak per pass), responses
-  (windows, caps, `truncated`), per-frame work (O(1) or O(log n)).
-- **Hardware has small pools.** Close every `VideoFrame`; NVDEC with `-threads 1`; one encoder
-  per tab.
-- **Own the inputs to get determinism.** The runtime owns time, randomness and animation
-  seeking (ADR-027).
-- **Right structure for the job, named in code**: a content-addressed cache, `bisect` over
-  sorted starts, `heapq` for top-k, rationals for time.
-- **Refactor what you touch.** Split a god module (`api.py`, `kinetix.js` `edit()`,
-  `studio.html`) along the seam you are changing, with no behaviour change first.
+## Engineering habits (measured wins worth repeating)
+- **Never do work twice**: decode once, hash once, cache by content, re-render only dirty
+  segments, skip the browser when nothing changed.
+- **Pipelines, not round trips**: decoders fed ahead, one encoder per run, bytes streamed,
+  independent passes overlapped. Neither the GPU nor the agent waits for the other.
+- **Hardware has small pools**: close every `VideoFrame`; NVDEC with `-threads 1`.
+- **Own the inputs to get determinism** (ADR-027): time, randomness, animation seeking.
+- **Right structure, named in code**: content-addressed cache, `bisect`, `heapq`, rationals.
+- **Refactor what you touch**, along the seam you are changing, with no behaviour change first.
 
 ## One capability, three doors (people and agents are both first-class)
 - Every capability is ONE pure typed function in `kinetix.api`, registered once in
@@ -158,14 +173,16 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 - **Decode** is lookahead, with stale frames closed on arrival.
 - **Export:** one encoder per run, an IDR per 1 s segment, byte concat + `ffmpeg -c copy`
   with explicit timestamps; every frame's slot checked from the MP4 index (ADR-098).
-  Preview and export share one render path: scrubbing equals export frame for frame.
+  Preview and export share one render path, so scrubbing equals export for a pure edit in
+  Chrome >= 157. Other browsers fall back to foreignObject (F-32); sound has two paths (F-24).
 - **Colour:** sources decode in their own colour space (untagged: BT.601 below 720 lines,
   BT.709 above). Exports are tagged BT.709, in the range the encoder reports writing
   (Chrome 158 hardware: full; software and older builds: limited).
 
 ## Serving and hardware (do not relitigate)
 - **Serving:** edits are served on `http://127.0.0.1:<port>`, never `file://`.
-- **Export browser:** system Chrome/Edge, because bundled Chromium has no H.264 encoder.
+- **Export browser:** system Chrome/Edge, because bundled Chromium has no H.264 encoder. The
+  user's default browser may be neither (here: Opera).
 - **Device choice is a real probe**, never assumed:
   - encoders: NVENC -> VideoToolbox -> QSV -> AMF -> libx264;
   - decode: GPU first, software on failure (reported);
@@ -179,6 +196,8 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
   "it ran". Browser and GPU tests are `@pytest.mark.slow` and still run in the gate.
 - Truth that comes from copyrighted media (songs, anime) stays local in `../kinetix-work/`;
   tests that need it skip when it is absent.
+- A test must be able to fail: when it guards a formula, break the formula once and watch it
+  go red. Coverage is not evidence; a killed mutation is.
 - No flaky windows: diff directory listings. Long commands run in the background with a
   monitor; never pipe them through `tail`.
 
@@ -212,6 +231,8 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 - `import mcp` costs ~1.0 s per process.
 
 ## Safety
+- Until V11-13 lands, stop Studio/Home servers when you finish: a web page can read files
+  through a running one (F-13).
 - Never modify or delete anything outside this project folder and `../kinetix-work/`.
   External checkpoint folders and the user's footage drives are read-only.
 - Never kill processes this project did not start.
@@ -219,10 +240,9 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 - AI-tier model licences are non-commercial (ADR-006). Libraries in `[libs]` are MIT or the
   GSAP standard licence.
 
-## END-OF-TURN HANDOFF RULE (MANDATORY)
-At the end of **every** turn, overwrite `HANDOFF.md` in place using its fixed schema (<= 60
-lines, no history) so a fresh session resumes with zero guesswork. Update `PLAN.md` when a
-card's state changes.
-
-An editing job done for the user keeps its state in its edit folder's `README.md`; HANDOFF.md
-gets one line pointing there. A benchmark run touches neither.
+## Handoff rule
+- **Engine work:** at the end of every turn overwrite `HANDOFF.md` in place (fixed schema,
+  <= 60 lines, no history) so a fresh session resumes with zero guesswork. Update `PLAN.md` when
+  a card's state changes.
+- **An editing job:** its state lives in its edit folder's `README.md`; HANDOFF.md gets one line.
+- **A benchmark run** touches neither.

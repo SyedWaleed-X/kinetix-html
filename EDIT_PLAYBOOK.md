@@ -30,7 +30,12 @@ These are floors, not ceilings. If you know a better move, make it. Every rule h
      to the picture.
 5. **Check anything tracked on every frame** (§15). Measure positions on full-size frames, then
    check a sheet of every 2nd-3rd frame across the whole shot.
-6. **Ship test** (§14).
+6. **One film, one light, one peak** (§16).
+   - Draw the energy curve first; the LAST drop is the loudest, brightest, longest-held moment.
+   - Everything added to a shot takes that shot's light, black level, softness and grain, or it
+     reads as a sticker.
+   - Never repeat your own last edit: a different image idea, type pairing and palette each time.
+7. **Ship test** (§14).
    - Run the slop audit and rebuild the 3 weakest seconds.
    - Watch it as a stranger, with sound and then muted.
    - For every lyric moment, render the onset frame and the 2 after, and read the word.
@@ -135,7 +140,7 @@ Slop is any choice made because it was **easy, default or expected** rather than
 - **Sketch the energy curve.** If it's flat, it's wrong.
 - **Pause** after something important lands, before a drop, punchline or reveal, and after an intense run so the next one feels bigger.
 - **Push** when information repeats or a moment has been absorbed.
-- **Holds still breathe.** Keep a slight drift (a 2–4% push-in, grain, particles) so no frame is dead.
+- **Holds still breathe.** Keep a slight drift (a 2–4% push-in, the shot's own motion, grain) so no frame is dead. Not added particles.
 - **Guide:** fast edits 1–4 beats per shot, calm edits 4–8+. Short-form shouldn't go more than about 5 s without a meaningful change; long-form, about 30–60 s.
 
 ---
@@ -169,7 +174,7 @@ Slop is any choice made because it was **easy, default or expected** rather than
 **Text earns its place.** Use it to clarify, emphasise, hook, label or add personality. If the picture or audio already says it, skip it.
 
 **Readability:**
-- High contrast: white text with a dark outline of about 8–10% of the font size, or a backing box. A glow alone isn't enough.
+- High contrast: contrast comes from the plate (darken, defocus or pick a quiet area), else a thin dark edge of about 8–10% of the font size. No boxes over footage (SKILL §3). A glow alone isn't enough.
 - **Safe zones:** keep 5–6% margins. On vertical video, avoid the top ~10%, the bottom ~20% and the right-hand button column.
 - Never put text over faces or the key action.
 - Max 2 fonts (one display, one text). Max 3 sizes on screen at once. ALL CAPS only for 1–3 words.
@@ -206,7 +211,7 @@ Slop is any choice made because it was **easy, default or expected** rather than
 - **Flashy transitions** (glitch, zoom-warp, shatter, dive-into-the-eye) only at peaks and section changes. Never two of the same type in a row, and the same one ~3 times max per piece unless it's a motif.
 - **Length:** 3–8 frames for snappy energy, 12–30+ frames for emotional moments. Both clips should be visible mid-transition.
 - **Every visible transition gets a sound,** or a deliberate silence.
-- **Variety in high-energy edits:** about 5+ transition types, 3+ camera moves and 3+ text styles per 15 s.
+- **Variety comes from pictures, not plugins:** 2-4 transition types in a whole edit, reused with logic; vary shot size, direction, speed and silence instead. (ae_showcase: 31 transition types in 50 cuts read as a catalogue.)
 - **Never:** star, heart or clock wipes, or default dissolves everywhere. A soft dissolve is right for showing that time has passed.
 
 ---
@@ -428,11 +433,11 @@ Then **rebuild the 3 weakest seconds**, and watch it once as a stranger would, f
 **Get the words right before timing them.** Transcribe the isolated vocals with a strong model (whisper large-v3 with word timestamps) and compare it with the published lyrics. Where the person who listened says otherwise, they win. Then time each corrected line with a CTC forced aligner (wav2vec2, the WhisperX method) on a short window. Where the aligners disagree, take the median of the CTC, whisper and pitch-track times. Never paint a lyric you have not confirmed: a guessed word ("I let *it* burn") is worse than no word. Show the whole phrase a viewer hears ("calling out my name", not "calling"), and let it outlive its shot when the line ends on a cut.
 
 **The lyric-truth pipeline (no guessing).**
-1. Get the published lyrics as the reference text.
+1. Get the published lyrics as one hypothesis.
 2. Transcribe the isolated vocals with two independent models, each on short overlapping windows: whisper large-v3-turbo, and Qwen3-ASR (the editor's lyrics model).
-3. Force-align the reference lines with a CTC aligner, one short window per line.
+3. Force-align the winning lines with a CTC aligner, one short window per line.
 
-Where the audio differs from the published text (audio edits cut and repeat lines), show what is *sung*: two models agreeing beat the published text. Where the vocal is too processed for any model to resolve words, show the line *line by line* on its measured phrase onset, never word by word on a guess. Two checks must pass before an export:
+Where the audio differs from the published text (audio edits cut and repeat lines), show what is *sung*: two models agreeing beat the published text. Where the vocal is too processed for any model to resolve words, show nothing (step 3 below: "no words" can win). Two checks must pass before an export:
 - **Coverage:** every span where the vocal stem is voiced and loud has words on screen. A missing sentence between two lyrics is a failure.
 - **Sync:** every on-screen word starts within 1 frame of its onset, and every cut sits on the measured grid.
 
@@ -448,11 +453,7 @@ Where the audio differs from the published text (audio edits cut and repeat line
 - flames and steam rising off its matte;
 - type locked behind it in depth.
 
-**Hits the viewer feels.** Find the pulse that repeats in nearly every bar: measure each eighth-note slot's drum strength across all bars (in half-time trap it is the snare on beat 3, every ~2.6 s). Give that hit a signature, the same every time so the viewer learns to feel it coming:
-- a 4-5 % punch-in;
-- a turbulent shake that decays in about 14 frames;
-- a chroma flick;
-- an exposure pop of 5 % or less.
+**Hits the viewer feels.** Find the pulse that repeats in nearly every bar: measure each eighth-note slot's drum strength across all bars (in half-time trap it is the snare on beat 3, every ~2.6 s). Give that hit ONE small signature, the same every time so the viewer learns to feel it coming (a 4-5 % punch-in, or a shake that decays in about 14 frames, or an exposure pop of 5 % or less; never all of them: that is the full stack).
 
 Give the downbeat a lighter bump. Scale both by section (soft in grief and breathers, full in drops). The full stack stays reserved for the drops. One pop per bar never strobes; still run the strobe rule on the final file.
 
@@ -471,6 +472,43 @@ Give the downbeat a lighter bump. Scale both by section (soft in grief and breat
 **When a line names an action, do it to the picture.** "Let it all *burn*" over a titan means the titan burns: rotoscope it, and make flames rise off its matte and off the word.
 
 **Judge like the viewer.** For every lyric moment, render the frame of the sung onset and the 2 frames after, and check that the word is readable there. Then ask of every shot: "why this shot under this line?" If the answer is "it looked cool", replace it.
+
+---
+
+## 16. ONE FILM, ONE LIGHT, ONE PEAK (measured on our own five finished edits, 2026-11-25)
+
+Engine facts first: until PLAN V11-11 lands, **translucent DOM pixels draw at full strength** (a
+soft glow becomes a hard slab, anti-aliased serif edges turn crunchy). Look at glows and thin type
+at full size, and trust your eye over lint 100.
+
+1. **One peak.** Plan motion, brightness, saturation and loudness per section and make the last
+   drop the maximum of all four. SHOWCASE45's final drop had 45 % less motion than drop 2, and
+   all its drops sat within 1.1 dB of each other: the climax was the weakest moment.
+2. **Withhold.** Keep one word, one colour, one framing or the full low end out until the peak.
+   What was never withheld cannot arrive.
+3. **One light.** Type, 3D, fire and particles take the plate's light direction, colour, black
+   level, depth softness and grain. Measured: type kept the same R/B ratio (1.08) beside a
+   bonfire, a crimson sky and a burning body, with 4-7x less noise than the plate. Bright things
+   light their neighbours; a glowing figure next to an unlit white slab is two pictures.
+4. **The grade serves the figure.** If more than ~2 % of pixels clip in one channel, or the hero
+   turns into a silhouette nobody chose, the grade is broken (one shot had 82 % of pixels at
+   B <= 3). Two palettes in opposition beat one palette everywhere: ours are 43-60 % warm and
+   about 1 % cool.
+5. **Cuts are joined, not only timed.** On the beat is the floor. Match gaze, motion vector, shape
+   or light across the join. Where nothing matches, the mismatch is the idea.
+6. **Respect the source.** A 720p 0.85 Mb/s clip cannot take a 1.25x push, a hard grade and a
+   close-up. Check bitrate and size before casting it as the hero; get a better copy, or use it
+   small, dark, fast or stylised.
+7. **Sound is half the picture.** Foley, air and room under the music; a pre-lap into each section;
+   a real silence before the peak; each drop at least 1-1.5 dB bigger than the one before. Never
+   the same sample more than twice.
+8. **Originality ledger.** List the signature idea, type pairing and palette of the last three
+   edits and use none of them. Four of our five edits put a giant word behind the same titan.
+   Examples in SKILL and here are examples, not the house style.
+9. **Subtract last.** Before shipping, remove one word, one effect and one sound from every
+   section and compare. Keep the quieter version unless the louder one clearly wins.
+10. **Check the layout of type as boxes**: nothing over an iris, no two words overlapping unless
+    stacked on purpose, margins >= 5 %, no ghost of the subject through its own matte.
 
 ---
 

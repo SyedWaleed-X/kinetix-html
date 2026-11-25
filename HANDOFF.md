@@ -1,45 +1,37 @@
-# HANDOFF (Last Updated: 2026-11-24)
+# HANDOFF (Last Updated: 2026-11-25)
 
-- **Phase / Milestone:** v1.1, PLAN.md **V11-00 Export integrity (P0): DONE and merged**:
-  `main`, `v1.1-phase-e1` and `v1.1/V11-00` all at the gate-green V11-00 commit
-  (fast-forwards, refs moved in place). Nothing pushed: origin/main is behind.
-- **Active Goal:** start V11-01 (Sync truth in review) on `v1.1/V11-01` from `v1.1-phase-e1`.
-- **Environment Status:**
-  - Gate GREEN: ruff, format, ty (1 pre-existing bench/ warning), `pytest -n 3`: 316 passed
-    in 1.9 min (308 + 8 new in `tests/test_export_timing.py`). One Studio drag test
-    (`test_the_crop_view_drags_a_vertical_shots_window`) flaked once under -n 3, passes alone.
-  - Chrome 158.0.8127.37. No Kinetix servers running.
-  - Another session committed two EDIT_PLAYBOOK-only commits on this branch (9d427e4, a741338).
-- **Root cause (two Chrome 158 breaks, both measured):**
-  1. Timing: the SPS lost VUI timing_info; ffmpeg's raw h264 demuxer applies `-framerate`
-     only to the ~50 probed packets, then 1 tick each (r_frame_rate = 1/time_base). Export
-     checked packet counts only. Fix: setts timestamps + durations; `mp4.check_grid`.
-  2. Colour: the hardware encoder now writes full-range BT.709 (black Y=0, white 255, red 55)
-     with no colour VUI; the mux tagged limited, crushing darks (the test_motion failure).
-     Fix: tag the range `decoderConfig.colorSpace` reports (software encoder: limited).
-- **Latest (this session):** `mp4.py` (index reader + grid check), export: setts, check on
-  every splice and reuse, segments keyed by "chrome <version>" + resolved encoder config,
-  colour report per encoder (`.kinetix-cache/encoders`), records for inspect_frames,
-  `canary()`; runtime: `encoderConfig`, one 30 s stage-naming watchdog; review
-  `broken_timing` (scores 0); doctor `export canary`; MCP start canary (stderr).
-- **Last Verified Command & Result:** see PLAN.md V11-00 "Result" for every number.
-- **Files Changed This Turn:** src/kinetix/{mp4 (new), export, exported, api, browser,
-  doctor, mcp_server, taste}.py, runtime/kinetix.js, tests/test_export_timing.py (new),
-  tests/test_preview.py (range by truth), tests/test_toolkit.py (grain bar 0.5 -> 0.45,
-  measured), bench/v11_00_mux.py + v11_00_setts.py (new), AGENTS.md, DECISIONS.md
-  (ADR-098), PLAN.md, HANDOFF.md.
-- **Locked Invariants / Gotchas Discovered:**
-  - Segment colour is per encoder: never decode a segment without `_tags(plan.full_range)`.
-  - The 9,314 cached segments (14.5 GB) predate encoder keys: orphaned, safe to prune.
-  - Grain through Chrome 158's encoder keeps 0.487 of its strength (was > 0.5 measured with
-    the wrong range tag stretching levels by 255/219).
-  - A synchronous infinite loop in edit code still freezes an export: the watchdog lives in
-    the page and needs its event loop (Playwright's sync evaluate cannot be interrupted).
-- **Exact Next 1–3 Steps:**
-  1. V11-01 Sync truth in review. V11-08 and V11-09 can run in parallel sessions.
-  2. V11-02 lyrics, then V11-03 beats.
-  3. Push `main` only when the user asks; optionally prune the orphaned segments.
-- **Notes for later:** BS-RoFormer ViperX 1296/1297 weights are MIT (user confirmed).
-  Diarization without an HF login: sherpa-onnx offline diarization (Apache-2.0, 3dspeaker +
-  segmentation) or Silero VAD + WeSpeaker/ECAPA clustering.
-- **Read On Demand:** PLAN.md (protocol + your card) | DECISIONS.md ADR-098 | WORKFLOW.md
+- **Phase / Milestone:** deep audit of `main` @28c8d98 DONE (docs only; src/ and runtime untouched, every
+  flaw still reproduces). Roadmap re-cut to v1.1 -> v2.0+. Not pushed.
+- **Active Goal:** Chunk 1 = **V11-11 Pixel truth + instant start** (PLAN.md).
+- **Branches:** `main` = audit docs. `v1.1-phase-e1`, `v1.1/V11-00` = 28c8d98 (before the docs commit).
+  **`v1.1/V11-hear`** (56388d2, worktree `.claude/worktrees/v11-hear`): gate green per its own HANDOFF,
+  NOT merged, not audited; it owns ADR-099..101 and parts of V11-01..03. It touches neither the runtime
+  nor export, so V11-11 can start before or after it. Expect small doc conflicts (AGENTS budget table,
+  PLAN, DECISIONS index, WORKFLOW).
+- **Environment:** Chrome 158.0.8127.37, RTX 3060, Opera is the user's default browser. No Kinetix
+  server or audit process left running. Suite not re-run (no code changed); last gate: V11-00.
+- **What the audit established (numbers: PLAN ledger F-01..F-51, ARCHITECTURE "Where the ms go"):**
+  - P0 pixels: translucent layers draw at full colour (F-01); GPU reset -> black export (F-02) and review
+    scores it 100 (F-06); stale assets export as new (F-04); ancestor-driven layers freeze (F-05);
+    impure scenes: agent's frame != exported frame (F-08); finish() race (F-09).
+  - P0 data / security / sound: lost concurrent edits (F-10); cross-origin write + file read while a
+    Studio runs (F-13); mono-first mix collapses to mono (F-20).
+  - Speed: fresh showcase export 38 fps, compile-bound (41.2 -> 3.2 s with a kept profile); warm is
+    shader-bound (54 fps, 3D 100 %, more tabs do not help).
+  - Quality: Chrome's encoder starves cuts (worst frame 16.4 dB at any bitrate).
+  - Art: no shared light, weakest final drop, one house style (EDIT_PLAYBOOK section 16).
+  - Tests: 6 of 11 broken-formula mutants survive 9 render/audio files.
+- **Not established:** whether F-01 predates Chrome 158; Opera's real playback speed; encoder result on
+  more than one 120-frame window; every estimate marked as one in PLAN.
+- **Files Changed This Turn:** AGENTS, CLAUDE (one line), ARCHITECTURE, DECISIONS (ADR-102..107),
+  EDIT_PLAYBOOK (contradictions fixed, section 16), PLAN, WORKFLOW, HANDOFF;
+  docs/archive/2026-11-25_pre-deep-audit/ (old versions word for word).
+- **Before any push:** the repo is public and the ledger describes F-13 (web page -> local files). Land
+  V11-13 first, or keep `main` local.
+- **Gotchas:** a Chrome profile admits one process; `pytest -q` twice hides the summary (addopts has -q);
+  stop Studio/Home servers when done (F-13).
+- **Exact Next 1-3 Steps:**
+  1. User: merge `v1.1/V11-hear` (or say to start V11-11 first).
+  2. V11-11 on branch `v1.1/V11-11`, then V11-12, V11-13.
+  3. Cache: ~14 GB of orphaned segments are safe to prune on the user's OK (V11-14 adds the command).
+- **Read On Demand:** PLAN.md protocol + V11-11 card + its ledger rows | ADR-102, ADR-103

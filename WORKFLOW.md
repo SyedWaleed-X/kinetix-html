@@ -36,6 +36,13 @@ always**: never trade one away silently; say what you skipped and why.
    Bind type and cuts to words and beats in data so a correction re-times them (anchors land
    in V11-04).
 5. **Bounded replies** (< 4K chars); full results live in files you name.
+   - **Cost = context x turns.** Send independent calls in one turn (84 % of turns in SHOWCASE45
+     held a single call). Never read a 100K engine to change a number. At each stage's end write
+     the edit's state to its README.md and continue in a fresh context under ~200K tokens
+     (estimated -63 % input tokens on SHOWCASE45).
+   - **A picture you looked at is not the export.** `render_frames` seeks directly; an impure
+     scene shows something else there. Judge frames pulled from `out.mp4` with `inspect_frames`
+     before you say done, and sample frames just after cuts and at the very end (black, frozen).
 6. **Long runs in the background**, waited on with a condition. Never `| tail` a long run.
 7. **Never write into the user's source folders** (ADR-094). Originals are never moved,
    renamed, re-encoded or deleted. Everything derived goes into the edit folder or the cache.
@@ -52,7 +59,7 @@ always**: never trade one away silently; say what you skipped and why.
 | 4 | **Plan the edit as data** | the stage-3 files | story sentence, lyric-to-shot table, grid, sections, type moments, sfx, transitions, written down before building | 0 GPU |
 | 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
 | 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames` | lint + frames that pass the taste bar | review 3-13 s |
-| 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit ~85 fps |
+| 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit: ~85 fps in a warm browser, 38 fps in a fresh one (F-03) |
 
 ## Lyrics you can trust
 - Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: [lyric redacted].
@@ -88,6 +95,15 @@ always**: never trade one away silently; say what you skipped and why.
   - `models/`: weights (`kinetix models`)
   - `bench/`: spikes and the KX-COLD-20 benchmark
   - `../kinetix-work/`: big media, renders, local truth fixtures
+
+## Known traps until their cards land (PLAN ledger)
+- Swapped an image, SVG or font file, or changed the code behind a keyed `k.canvas`? The export
+  keeps old pixels: rename the file, or put a version in the key (F-04).
+- Drive layers on the element itself, never through `:root`, `body` or a stylesheet (F-05).
+- No `setTimeout` / `setInterval` / `new Date()` animation; no own folder called `lib/` or `fonts/`.
+- First audio track mono = the whole mix goes mono at its sample rate (F-20): put a stereo 48 kHz
+  track first. Keep a gain curve under ~90 stops and under ~150 audio tracks.
+- Do not patch one edit from two processes at the same time (F-10).
 
 ## Hand back, every time
 Say what you built (paths), what you measured (seconds, counts, lint, sync numbers), what you

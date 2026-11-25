@@ -1,5 +1,8 @@
 # ARCHITECTURE
 
+> **Read this with the ledger open (PLAN.md "Confirmed flaws").** The 2026-11-25 audit proved that
+> some statements below describe the intent, not yet the behaviour. They are marked *(intent)*.
+
 ## The whole system on one screen
 ```
  clips/ ──► INGEST / ANALYZE (once, cached by content)       ┌── doors: CLI (--json) · MCP (stdio, HTTP)
@@ -20,7 +23,7 @@
          ─► PUT segments ─► byte concat ─► ffmpeg -c copy (+ cached audio mix) ─► ffprobe check
 ```
 Left of `edit.html` is slow, cached, and done once per clip. From `edit.html` rightward a
-frame is a pure function of (frame index, the edit's code, cached assets). Everything is
+frame is a pure function of (frame index, the edit's code, cached assets) *(intent: F-04, F-08)*. Everything is
 served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 
 ## Python package (`src/kinetix/`)
@@ -55,7 +58,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `style` | a reference's look as draft defaults (ADR-070): stats (luma spread, chroma, palette) of small frames; the kx_contrast amount solved against the footage (None where its tones barely respond); saturation and pace as clamped ratios |
 | `serve`, `browser` | loopback server (routes, mounts, GET handlers, POST handlers, PUT sink, Range); Chrome launch/probe |
 | `studio` | the human door (B1): `runtime/studio.html` (edit in an iframe + Canvas2D timeline) over 15 `/__kinetix/studio/*` routes (the route table at the end of `studio.py`); split/roll/delete/marker become `api.patch` ops computed with the director's speed math (ADR-057); notes go to `directives.json`, which `review` reads (ADR-059); E = the cut inspector: speed stops and cubic-bezier handles dragged on the edit's own K.key, effect stack toggles (`speed` / `fx` edits, ADR-060); the last `review` (`.kinetix/review.json`) as finding markers, R reviews (ADR-062); O = click roto on a shot's first source frame (resident SAM2, `roto.click_mask`), Enter bakes /cuts/i/matte (ADR-063); fields a bespoke engine shapes differently go under `own` and every load/runtime error is drawn on the picture (ADR-087); pins: click = point, drag = box, Shift-click timeline = range, the point tracked through its shot (`pin_track`), the look captured from the player canvas, copy-agent-prompt (ADR-088); pages: a bottom page bar (EDIT/PINS/ROTO/WORDS/BEATS/GUIDES) switches the left panel (`runtime/studio_panels.js`, only through `window.studio`), pin modes, lane names, 0.05 s ruler; `python -m kinetix.pins <folder>` streams new pins to an agent's monitor (ADR-090) |
-| `home` | Studio Home (ADR-080): `runtime/home.html` over `/__kinetix/home/{state,browse,poster,compare,open,draft,export,starter}`; lists edits (recent in `.kinetix-cache/home.json`, examples, drafts, code edits), browses folders server-side, calls `api.draft` (takes too) / `export` / `fetch`, and starts one Studio (or player) server per opened edit; every loopback POST refuses a foreign Origin |
+| `home` | Studio Home (ADR-080): `runtime/home.html` over `/__kinetix/home/{state,browse,poster,compare,open,draft,export,starter}`; lists edits (recent in `.kinetix-cache/home.json`, examples, drafts, code edits), browses folders server-side, calls `api.draft` (takes too) / `export` / `fetch`, and starts one Studio (or player) server per opened edit; every loopback POST refuses a foreign Origin *(intent: bypassed by an unread body on keep-alive, F-13)* |
 | `hardware`, `doctor`, `vendor` | encoder probe; machine report; pinned repos, weights and web libraries |
 | `runtime/kinetix.js` | SDK + clock + renderer + live player + export hooks (runs in the page) |
 | `runtime/glsl/*.glsl` | effect toolkit, 26 `kx_*` functions, auto-included by name with `// needs:` deps |
@@ -192,6 +195,31 @@ them is committed.
 
 `kinetix doctor` reports which column a machine actually lands in.
 
+## Where the milliseconds really go (2026-11-25, RTX 3060, Chrome 158)
+| Measured | Number |
+|---|---|
+| ae_showcase / showcase45, 2,700 frames, fresh browser | 75.4 s / 82.3 s wall, **38 fps** (the 84.5 fps on record came from a warm browser) |
+| Of that, `draw` (which is where `linkProgram` blocks) | 10.4 / 14.8 ms per frame = 28 / 40 s |
+| One ANGLE/D3D link of the 290-line shot shader | **25-30 s**. 14 links together: 30-37 s |
+| The same 150 frames: fresh profile -> second run on a persistent profile | **41.2 s -> 3.2 s** (9.8 MB Chrome shader cache on disk) |
+| Warm, compiled, ae_showcase 720 frames: 1 / 2 / 3 browsers | **54 / 52 / 49 fps**, 3D engine at 100 %, NVENC <= 18-27 %; `wait` 11.5 ms is the GPU |
+| GPU during a fresh export: 3D / NVENC / NVDEC (mean) | 34-56 % / **6-7 %** / 6-10 % |
+| CPU during it: GPU process / renderer | 0.7-1.0 / 0.15 cores of 16 |
+| `plan()` of 2,700 heavy frames | 0.3-0.95 s (105-350 us/frame; the 3.4 us on record is a simple edit) |
+| Studio edit: key -> disk -> timeline -> repainted player | 0.12 -> 0.17 -> **0.50 s** (the whole iframe reloads) |
+| Studio playback, 4 s: draft / ae_showcase / showcase45 | 236 / 115 / **17** of 240 frames |
+| Delivered quality, 120 heavy frames, Chrome at "12 Mbps" | VMAF 80.4, worst frame 16.4 dB, 9.1 Mbps spent |
+| The same frames, `h264_nvenc` p4 / p7 hq / `hevc_nvenc` p7 Main10 | 88.3, 32.9 dB (15.3 Mbps) / 86.7, 24.6 dB (12.6) / **90.5**, 26.6 dB (13.2) |
+| Asking Chrome for 40 Mbps | 13.3 Mbps, VMAF 86.5, **worst frame still 16.4 dB** |
+
+Reading. Two different regimes. **Fresh browser: compile-bound**, the silicon idles while one
+program links. **Warm: shader-bound**, the 3D engine is full, the encoder and the CPU idle, and more
+tabs make it slower. The levers are therefore: never compile twice; fewer, fused, specialised passes;
+never re-render what is cached. Not the levers: more browsers, a native host, a faster encoder.
+**Quality** is lost at shot changes inside a 1 s segment: the first P frame of a new picture is
+starved (impact frames, the signature moments, look worst) and the held frames after it are never
+refined, whatever bitrate is asked for.
+
 ## Today's edit data path (verified against the code 2026-11-24)
 - **Two doors, one data file.** The Studio and an agent edit the same `timeline.json` with the
   same RFC 6902 patch ops.
@@ -239,5 +267,54 @@ them is committed.
   stay resident, big ones swap from pinned RAM, and NVDEC -> inference -> NVENC/OFA overlap.
   Speculative passes run for planned ranges. Slow motion becomes RIFE synthesis; OFA is used
   only for motion energy.
+
+## Laws (the twelve of AGENTS.md, as architecture)
+1. **Artefact truth.** `export` ends by decoding what it wrote: per-frame luma, hash of a 16x9
+   thumb, black and frozen runs, audio peak and channel balance. Intended blacks and holds are
+   declared by the plan; anything else fails. `review` scores only decoded files.
+2. **Identity closure.** key = H(runtime, encoder, every same-origin byte the page fetched, the
+   commands). The server already sees every request: it records (path -> content hash) per page
+   load, and a segment whose identity has an opaque part is bound to that closure.
+3. **Purity probe.** Each export renders 3 random frames twice (plan order vs direct seek) and
+   compares. `Kinetix.strict` freezes scene-visible state in development.
+4. **Correct or loud.** One schema per SDK call, checked once per distinct shape at record time
+   (not per frame): unknown keys, uniform names and types, blends, NaN.
+5. **One writer.** `timeline.json` changes only through `log.append(base_rev, ops)` under an
+   inter-process lock; the file is a projection of the log; undo is a cursor; every client
+   follows one SSE stream of revisions. Audio `currentTime` is the playback clock.
+6. **Mechanical sympathy.** Persistent browser profile; programs compiled in parallel
+   (`KHR_parallel_shader_compile`) during `plan()`; GPU time from
+   `EXT_disjoint_timer_query_webgl2`, per pass; program switches sorted; one upload path.
+7. **Deep doors.** Agents: <= 6 verbs over one document (`look`, `change`, `ask`, `make`, `judge`,
+   `deliver`); today's 19 tools become their arguments.
+8. **Bounds.** Deadlines on ready/plan/snapshots/type as well as on export; LRU cache budget with
+   `kinetix cache --prune`; texture and decoder pools capped per page, not per clip.
+9. **Trust.** Per-server random token + Host allowlist + declared files only; early replies
+   close the connection; UNC, drives, ADS and dotfiles rejected before the filesystem is touched.
+10. **Human frame budget.** Patches are applied in the page without a reload; playback reads the
+    render cache.
+11. **Token budget.** Pictures inline, batched verbs, handles, diffs; the author's context is
+    checkpointed per stage.
+12. **Escapes become probes.** `bench/mutants.py` breaks one formula at a time; the kill rate is
+    reported at each milestone.
+
+## Five architecture upgrades the roadmap builds (decisions: ADR-102..107)
+1. **The export is the render cache, and the render cache is the preview.** The 1 s segments are
+   already content-addressed H.264. The Studio plays them with a `VideoDecoder`; an idle worker
+   renders dirty segments as soon as a patch lands. A heavy edit plays at 60 fps, and export is
+   usually a splice (< 1 s) because it already happened. No second renderer, no proxy of the edit.
+2. **One light.** Compositing in linear-light RGBA16F, premultiplied everywhere, sRGB in and out
+   exactly, one dither at the end, grain last. Layers can be groups (off-screen), with mips. Every
+   look built before this has to be re-tuned after it, so it lands BEFORE the blocks (V11-05..07).
+3. **Two encoders, two jobs.** Draft: Chrome's WebCodecs encoder, with an IDR at every cut as well
+   as every second. Master: a near-lossless mezzanine (WebCodecs `quantizer` QP ~12-16, or FFV1
+   over the sink) -> `h264_nvenc`/`hevc_nvenc` p7 + lookahead + AQ, gated by a measured worst-frame
+   PSNR and VMAF. The mezzanine segments stay content-addressed, so a re-master is incremental too.
+4. **Pixel provenance.** The runtime records every draw, so it can answer `why(frame, x, y)`: the
+   commands that touched that pixel, in order, with clip/frame/uniforms and the timeline pointer
+   that set them. People click a pixel and get its layer; agents ask instead of reading 100K chars.
+5. **The log is the product.** One revisioned patch log with authors. Ghost diffs, branches, A/B,
+   per-agent undo, live co-editing and "open the MP4 as a project" are views of it.
+
 - **What does not change:** one render path, the content-addressed cache, pure capability
   functions, the runtime owning time, frame-exact export with the frame count verified.
