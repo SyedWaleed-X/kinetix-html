@@ -27,6 +27,11 @@ from kinetix import cache, codeprint
         ("if (x) /'/.test(y); z = 1 // '", "if (x) /'/.test(y); z = 2 // '", False),
         ("return /'/ // q\n+ 1", "return /'/ // q\n+ 2", False),
         ("if (a) {} /'/.test(b); z = 1 //'", "if (a) {} /'/.test(b); z = 2 //'", False),
+        (
+            r"if (a) {} /x\/*/.test(b); z = 1; /* */",
+            r"if (a) {} /x\/*/.test(b); z = 2; /* */",
+            False,
+        ),
         ("it's broken // a", "it's broken // b", False),  # unsure: every byte counts
         ("a\nb", "a b", False),  # a newline can end a statement
         ("a + +b", "a ++b", False),

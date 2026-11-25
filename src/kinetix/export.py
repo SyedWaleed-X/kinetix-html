@@ -49,7 +49,8 @@ _COPY_CHUNK = 1 << 20
 # loaded without it. Waited for, with a deadline, unless the script already failed.
 _READY = """async () => {
   const module = document.querySelector('script[type=module]');
-  for (let i = 0; i < 500 && module && !window.__kinetix && !(window.__kinetixErrors || []).length; i++) {
+  const waiting = () => module && !window.__kinetix && !(window.__kinetixErrors || []).length;
+  for (let i = 0; i < 500 && waiting(); i++) {
     await new Promise((done) => setTimeout(done, 20));
   }
   if (!window.__kinetix) throw new Error('edit.html never called Kinetix.edit()');

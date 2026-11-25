@@ -21,7 +21,7 @@ IMPURE = {
     "saturated counter": "let n = 0;"  # its pixels clip to white long before the end
     "k.scene('count', 0, 60, (s) => { n++; s.clear(n, n, n); });",
     "first call": "let first = true;"  # planning uses the first call up: frame 0 only
-    "k.scene('count', 0, 60, (s) => { s.clear(first ? 1 : 0.2, 0, 0); first = s.frame < 0; });",
+    "k.scene('count', 0, 60, (s) => { s.clear(first ? 1 : 0.5, 0.5, 0.5); first = s.frame < 0; });",
     "accumulating canvas": """
       const c = document.createElement('canvas'); c.width = 160; c.height = 90;
       const x = c.getContext('2d'), layer = k.canvas(c); let y = 0;
@@ -202,7 +202,7 @@ def test_a_pure_edit_is_never_flagged(
         page.write_text(text, "utf-8")
     made = api.export(str(edit))
     assert made.segments_rendered == 2
-    assert made.ms_per_frame.probe > 0, "taken for rAF-driven code: nothing was probed"
+    assert made.ms_per_frame.probe > 0.1, "taken for rAF-driven code: nothing was probed"
 
 
 # --- F-12: a wrong word is an error --------------------------------------------------------
@@ -356,14 +356,15 @@ def test_a_name_is_not_a_url(tmp_path: Path) -> None:
 def test_the_edits_own_lib_and_fonts_come_first(tmp_path: Path) -> None:
     head = '<script src="/lib/mine.js"></script>'
     head += f'<script src="{_lib("gsap.min.js")}"></script>'
-    body = "k.scene('a', 0, 60, (s) => s.clear(window.gsap ? MINE : 0, 0, 0));"
+    body = "k.scene('a', 0, 60, (s) => s.clear(window.gsap === 'mine' ? MINE : 0, 0, 0));"
     edit = make(tmp_path / "e", body, head=head)
     (edit / "lib").mkdir()
+    (edit / "lib/gsap.min.js").write_text("window.gsap = 'mine';", "utf-8")
     (edit / "lib/mine.js").write_text("export {}; window.MINE = 1;".removeprefix("export {}; "))
     (edit / "fonts").mkdir()
     (edit / "fonts/readme.txt").write_text("mine")
     _, colours = ship(edit)
-    assert near(colours[10], (255, 0, 0)), "own lib/ served, the pinned library still there"
+    assert near(colours[10], (255, 0, 0)), "own lib/ comes first"
 
 
 # --- the Studio's overlay -------------------------------------------------------------------

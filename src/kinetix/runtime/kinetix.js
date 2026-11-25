@@ -1123,24 +1123,7 @@
     }
 
     // ---- what an HTML layer looks like, and which files it can see (F-04, F-05) -----------
-    let sheetsDirty = true, sheets = null;
-    const isStyle = (node) => node.nodeType === 1 && (node.matches('style, link') || node.querySelector('style, link') !== null);
-    const noteMutations = (records) => {
-      for (const { type, target, addedNodes, removedNodes } of records) {
-        const el = target.nodeType === 1 ? target : target.parentElement;
-        if (el && el.closest('style, link')) sheetsDirty = true;
-        if (type !== 'childList') continue;
-        for (const node of addedNodes) {
-          if (isStyle(node)) sheetsDirty = true;
-          if (node.nodeType === 1 && node.shadowRoot) roots.add(node.shadowRoot);
-        }
-        for (const node of removedNodes) if (isStyle(node)) sheetsDirty = true;
-      }
-    };
-    const mutations = new MutationObserver(noteMutations);
-    mutations.observe(document, { subtree: true, childList: true, characterData: true,
-      attributes: true, attributeFilter: ['media', 'disabled', 'href', 'rel', 'type', 'title'] });
-
+    let sheets = null;
     // Same-origin paths an attribute or a stylesheet names, as the server knows them.
     const CSS_URL = /url\(\s*(?:&quot;|["'])?(.*?)(?:&quot;|["'])?\s*\)/g;
     const ATTRIBUTE = /\b(src|href|poster|data|background|srcset)="([^"]+)"/g;
@@ -1157,12 +1140,11 @@
 
     // The document's stylesheets: one key for all of them, plus the rules that name files.
     function readSheets() {
-      noteMutations(mutations.takeRecords());
       const list = [...document.styleSheets, ...document.adoptedStyleSheets];
       const length = (sheet) => { try { return sheet.cssRules.length; } catch { return sheet.href; } };
       const seen = cssom.version + list.map((s) => `|${s.disabled ? 1 : 0}${length(s)}${s.media.mediaText}`).join('');
-      if (sheets && !sheetsDirty && !cssom.live && seen === sheets.seen && list.every((s, i) => s === sheets.list[i])) return sheets;
-      sheetsDirty = false;
+      // An edited <style> is another sheet object; a rule edited in place is cssom's.
+      if (sheets && !cssom.live && seen === sheets.seen && list.every((s, i) => s === sheets.list[i])) return sheets;
       const out = { seen, list, key: '', rules: [], faces: [], everywhere: [], siblings: false, has: false };
       const texts = [];
       const walk = (sheet) => {
