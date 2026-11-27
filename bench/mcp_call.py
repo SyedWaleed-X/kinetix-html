@@ -18,14 +18,23 @@ import sys
 import time
 from pathlib import Path
 
+import httpx2
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from kinetix.mcp_server import http_token
 
 URL = os.environ.get("KINETIX_MCP_URL", "http://127.0.0.1:8765/mcp")
 LOG = os.environ.get("KINETIX_MCP_LOG", "")
 
 
 async def main() -> int:
-    async with Client(URL) as client:
+    # The server's door (ADR-111): the token from KINETIX_HOME, as the server printed it.
+    headers = {"Authorization": f"Bearer {http_token()}"}
+    async with (
+        httpx2.AsyncClient(headers=headers, timeout=None) as http,
+        Client(streamable_http_client(URL, http_client=http)) as client,
+    ):
         if sys.argv[1] == "--list":
             for tool in (await client.list_tools()).tools:
                 print(f"{tool.name}: {(tool.description or '')[:100]}")

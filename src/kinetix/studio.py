@@ -14,11 +14,14 @@ import base64
 import hashlib
 import json
 import math
+import re
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import cv2
 import numpy as np
@@ -39,7 +42,7 @@ from kinetix import (
 )
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
-from kinetix.serve import LocalServer, Route
+from kinetix.serve import CSP_SCRIPTS, Handler, LocalServer, PostHandler, Route, serve
 
 Json = Any  # parsed timeline.json: user data
 Stop = tuple[int, float, str]  # [edit frame in the shot, speed, ease]
@@ -629,6 +632,17 @@ DRAFT_SIGN = "First draft from `kinetix draft`"  # runtime/draft.html's header c
 LOOK_MAX_BYTES = 400_000
 
 
+PIN_LOOK = re.compile(r"\d{1,7}-[0-9a-f]{10}\.jpg")
+
+
+def look_image(edit: Path, name: str) -> Route:
+    """A pin's look (`save_look`) by its file name: the only hidden files the Studio shows."""
+    file = edit.parent / ".kinetix" / "pins" / name
+    if not PIN_LOOK.fullmatch(name) or not file.is_file():
+        raise KinetixError(f"no pin look {name!r}", fix="pin the frame again")
+    return file.read_bytes(), "image/jpeg"
+
+
 def save_look(edit: Path, frame: int, data_url: str) -> str:
     """The Studio's own picture of the pinned frame (a JPEG data URL, ring drawn by the
     page): exactly what the person saw, whatever the edit's engine does to its picture."""
@@ -874,9 +888,22 @@ def _json(value: Json) -> Route:
     return json.dumps(value, separators=(",", ":")).encode("utf-8"), "application/json"
 
 
+def studio_csp(player: str) -> str:
+    """The Studio page's policy: its own scripts (inline ones by hash), its own server for data,
+    the edit only as a frame from the player's origin, and never framed itself (ADR-111)."""
+    return (
+        f"default-src 'none'; script-src 'self' {CSP_SCRIPTS}; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; media-src 'self'; "
+        f"frame-src {player}; object-src 'none'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
 @contextmanager
 def hosted(edit: Path) -> Generator[LocalServer]:
-    """Serve the edit with the Studio at /__kinetix/studio."""
+    """Serve the Studio at /__kinetix/studio, and the edit on a server of its own (`.player`,
+    another origin): the edit's code cannot call the Studio's routes or read its page; the two
+    talk by postMessage (runtime bridge, ADR-111)."""
     folder = str(edit.parent)
 
     def edit_request(_query: dict[str, str], body: bytes) -> Route:
@@ -945,15 +972,26 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         done = api.undo(folder, redo=query.get("redo") == "1")
         return _json({"done": done.done, "key": data_key(edit)})
 
-    with project.hosted(
-        edit,
-        handlers={
+    with ExitStack() as stack:
+        player = stack.enter_context(project.hosted(edit))
+        studio_origin: list[str] = []  # the player names who may drive it; known once up
+
+        def model_route(_query: dict[str, str]) -> Route:
+            playing = player.url(f"{quote(edit.name)}?studio={studio_origin[0]}")
+            return _json({**model(edit), "player": playing})
+
+        handlers: dict[str, Handler] = {
             "/__kinetix/studio": lambda _q: (STUDIO_PAGE.read_bytes(), "text/html; charset=utf-8"),
             "/__kinetix/studio/panels.js": lambda _q: (
                 PANELS_JS.read_bytes(),
                 "text/javascript; charset=utf-8",
             ),
-            "/__kinetix/studio/model": lambda _q: _json(model(edit)),
+            "/__kinetix/studio/ease.js": lambda _q: (
+                project.EASE_JS.read_bytes(),
+                "text/javascript; charset=utf-8",
+            ),
+            "/__kinetix/studio/model": model_route,
+            "/__kinetix/studio/look": lambda q: look_image(edit, q.get("name", "")),
             "/__kinetix/studio/key": lambda _q: _json({"key": data_key(edit)}),
             "/__kinetix/studio/select": lambda q: _json(
                 {"cuts": selected(edit, q.get("spec", ""))}
@@ -963,8 +1001,8 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             ),
             "/__kinetix/studio/review.png": lambda q: review_image(edit, q.get("which", "sheet")),
             "/__kinetix/studio/roto/frame": lambda q: roto_frame(edit, int(q.get("cut", "0"))),
-        },
-        posts={
+        }
+        posts: dict[str, PostHandler] = {
             "/__kinetix/studio/edit": edit_request,
             "/__kinetix/studio/undo": undo_request,
             "/__kinetix/studio/review": review_request,
@@ -974,9 +1012,12 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             "/__kinetix/studio/roto/mask": lambda _q, body: _json(
                 roto_mask(edit, json.loads(body or b"{}"))
             ),
-        },
-    ) as server:
+        }
+        server = stack.enter_context(
+            serve(handlers=handlers, posts=posts, csp=studio_csp(player.origin))
+        )
+        studio_origin.append(server.origin)
         try:
-            yield server
+            yield replace(server, player=player)
         finally:
             roto.release_clicks()  # the click model is this Studio's; free it with it

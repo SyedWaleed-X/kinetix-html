@@ -149,7 +149,9 @@ let pickTarget = "clips";  // which field the folder picker fills
 
 async function call(path, body) {
   const res = await fetch(HOME + path, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    // The token: the server writes it here as it serves the page (ADR-111).
+    method: "POST", headers: { "Content-Type": "application/json", "X-Kinetix-Token": "%%KX_TOKEN%%" },
+    body: JSON.stringify(body),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(text || res.statusText);

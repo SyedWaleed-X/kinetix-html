@@ -122,7 +122,7 @@
   <button id="redo" title="Ctrl+Y">redo</button>
 </header>
 <div id="work"><aside id="side"></aside>
-<div id="stage"><iframe id="player" title="edit"></iframe>
+<div id="stage"><iframe id="player" title="edit" sandbox="allow-scripts allow-same-origin" allow="autoplay"></iframe>
   <div id="fault" role="alert"></div>
   <div id="overlay"></div><div id="box" class="box"></div><div id="pin"></div>
   <div id="roto"><img id="roto-img" alt="the shot's first source frame"><canvas id="roto-mask"></canvas></div>
@@ -151,10 +151,21 @@
   if (/^http:\/\/127\.0\.0\.1:\d+$/.test(home)) Object.assign(document.getElementById("home"), { href: home + "/", hidden: false });
 }
 </script>
+<script src="/__kinetix/studio/ease.js"></script>
 <script>
 (() => {
   const canvas = document.getElementById('tl'), ctx = canvas.getContext('2d');
   const player = document.getElementById('player');
+  // This server's token: the server writes it here as it serves the page (ADR-111). A write
+  // says it; a page on any other site or port cannot read it.
+  const TOKEN = '%%KX_TOKEN%%';
+  // The edit plays on its own server (another origin): its code cannot call these routes or
+  // read this page. What the Studio knows of it arrives as messages (runtime: the bridge).
+  const ply = { origin: '', loaded: false, frame: -1, playing: false, stage: null, effects: [],
+    snaps: new Map(), next: 0 };
+  const send = (order) => {
+    if (ply.origin && player.contentWindow) player.contentWindow.postMessage({ kinetix: true, ...order }, ply.origin);
+  };
   const statusEl = document.getElementById('status'), whereEl = document.getElementById('where');
   const snapBtn = document.getElementById('snap');
   const ROW = { ruler: [0, 20], cuts: [22, 72], energy: [98, 40], sfx: [140, 32],
@@ -205,15 +216,13 @@
   };
 
   // ---- the player: the edit page's own controls (audio, latest-wins seeking, resume) ----
-  const inPage = (selector) => player.contentDocument && player.contentDocument.querySelector(selector);
   function seek(f) { // the playhead moves even before the player is up; it follows later
     frame = Math.max(0, Math.min(model.frames - 1, Math.round(f)));
-    const scrub = inPage('#k-scrub');
-    if (scrub) { scrub.value = frame; scrub.dispatchEvent(new Event('input')); }
+    send({ type: 'seek', frame });
     draw();
   }
-  const playing = () => (inPage('#k-toggle') || {}).textContent === 'pause';
-  function togglePlay() { stopShuttle(); const t = inPage('#k-toggle'); if (t) t.click(); }
+  const playing = () => ply.playing;
+  function togglePlay() { stopShuttle(); send({ type: 'toggle' }); ply.playing = !ply.playing; }
   // While a reloaded player loads, its scrub bar reads 0: following it then threw the
   // playhead back to 0 (a note written right after an edit landed on frame 0). The
   // Studio's frame is the truth across a reload: the player is sent there once it is ready.
@@ -222,49 +231,76 @@
   strictButton.addEventListener('click', () => {
     strictOn = !strictOn;
     strictButton.classList.toggle('on', strictOn);
-    if (player.contentWindow.Kinetix) player.contentWindow.Kinetix.strict = strictOn;
+    send({ type: 'strict', on: strictOn });
     seek(frame); // checks this frame now, or takes the notice down
   });
   function reloadPlayer() {
-    const page = `/${encodeURIComponent(model.page)}`;
     reloading = true;
-    if (player.contentWindow && player.contentWindow.location.pathname === page) {
-      // The edit page resumes at this frame after a reload (kinetix.js RESUME).
-      player.contentWindow.sessionStorage.setItem(`kinetix:resume:${page}`,
-        JSON.stringify({ frame, playing: false }));
-      player.contentWindow.location.reload();
-    } else {
-      player.src = page;
-    }
+    ply.playing = false;
+    if (ply.loaded) send({ type: 'reload', frame }); // resumes at this frame (kinetix.js RESUME)
+    else player.src = model.player;
   }
+  const started = { resolve: () => {}, reject: () => {} };
+  const playerUp = new Promise((resolve, reject) => Object.assign(started, { resolve, reject }));
+  playerUp.catch(() => {}); // reported by studio.ready
+  let heard = false; // a page without the runtime never says anything
+  const NO_RUNTIME = 'loaded without the runtime: add <script src="/kinetix.js"><\/script> as its first script';
   player.addEventListener('load', () => {
-    const page = player.contentWindow, name = model ? model.page : 'edit';
-    watch(page, name);
-    for (const error of page.__kinetixErrors || []) fault(name, error); // thrown before load
-    if (!page.__kinetix) {
-      fault(name, page.Kinetix ? 'its script stopped before Kinetix.edit(...) ran (the error above)'
-        : 'loaded without the runtime: add <script src="/kinetix.js"><\/script> as its first script');
-      reloading = false;
-      return;
+    heard = false;
+    setTimeout(() => {
+      if (heard || !model) return;
+      fault(model.page, NO_RUNTIME); reloading = false;
+      started.reject(new Error(`${model.page} did not start: ${NO_RUNTIME}`));
+    }, 1500);
+  });
+  window.addEventListener('message', (e) => {
+    if (e.source !== player.contentWindow || e.origin !== ply.origin || !e.data || !e.data.kinetix) return;
+    const m = e.data, name = model ? model.page : 'edit';
+    if (m.type === 'load') {
+      heard = true; ply.loaded = true;
+      for (const error of m.errors) fault(name, error); // thrown before load
+      if (!m.started) {
+        const why = m.runtime ? 'its script stopped before Kinetix.edit(...) ran (the error above)' : NO_RUNTIME;
+        fault(name, why);
+        reloading = false;
+        started.reject(new Error(`${name} did not start: ${m.errors[0] || why}`));
+        return;
+      }
+      send({ type: 'strict', on: strictOn });
+    } else if (m.type === 'ready') {
+      ply.effects = m.effects; reloading = false; seek(frame); started.resolve();
+    } else if (m.type === 'failed') {
+      reloading = false; fault(name, m.text); started.reject(new Error(m.text));
+    } else if (m.type === 'error') {
+      fault(name, m.text);
+    } else if (m.type === 'key') {
+      onKey({ ...m, preventDefault() {}, stopPropagation() {} });
+    } else if (m.type === 'state') {
+      ply.frame = m.frame; ply.playing = m.playing; ply.stage = m.stage;
+    } else if (m.type === 'scrubbed') {
+      frame = m.frame; draw();
+    } else if (m.type === 'snapshot') {
+      const waiting = ply.snaps.get(m.id);
+      ply.snaps.delete(m.id);
+      if (waiting) waiting(m);
     }
-    page.Kinetix.strict = strictOn;
-    page.__kinetix.ready.then(() => { reloading = false; seek(frame); },
-      (error) => { reloading = false; fault(model.page, error); }); // keep following
-    // Keys inside the player are the Studio's (captured before the page's own handler):
-    // one owner of the playhead, so nothing steps twice.
-    player.contentWindow.addEventListener('keydown', (e) => { e.stopImmediatePropagation(); onKey(e); }, true);
-    // A person dragging the player's own slider moves the playhead; the Studio's seeks
-    // dispatch untrusted input events and are already the playhead.
-    const scrub = inPage('#k-scrub');
-    if (scrub) scrub.addEventListener('input', (e) => { if (e.isTrusted) { frame = Number(scrub.value); draw(); } });
+  });
+  // The edit's picture at a frame, `width` wide, as an image (null if it is not ready).
+  const pictureAt = (f, width) => new Promise((resolve) => {
+    const id = ++ply.next;
+    ply.snaps.set(id, (m) => {
+      if (m.error) { resolve(null); return; }
+      const img = new Image();
+      img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = m.url;
+    });
+    send({ type: 'snapshot', id, frame: f, width });
   });
   // The playhead follows the player only while it plays: a seek's latest-wins loop writes
   // the frames it passes through into the slider (0 on the way to 12), and following those
   // let a note written right after an edit land on frame 0.
   function follow() {
-    const scrub = inPage('#k-scrub');
-    if (scrub && playing() && !shuttle && !reloading && Number(scrub.value) !== frame) {
-      frame = Number(scrub.value); draw();
+    if (ply.frame >= 0 && playing() && !shuttle && !reloading && ply.frame !== frame) {
+      frame = ply.frame; draw();
     }
     requestAnimationFrame(follow);
   }
@@ -290,7 +326,8 @@
   // ---- edits: POST -> patch ops on timeline.json (logged, undoable) ----
   async function post(path, body) {
     try {
-      const response = await fetch(path, { method: 'POST', body: body ? JSON.stringify(body) : '' });
+      const response = await fetch(path, { method: 'POST', headers: { 'X-Kinetix-Token': TOKEN },
+        body: body ? JSON.stringify(body) : '' });
       const text = await response.text();
       if (!response.ok) { say(text, true); return null; }
       const answer = JSON.parse(text);
@@ -770,9 +807,9 @@
   modeEl.addEventListener('click', (e) => { if (e.target.dataset.mode) setMode(e.target.dataset.mode); });
   const pinEl = document.getElementById('pin');
   function frameRect() { // the edit's picture on this page, in page pixels
-    const stage = inPage('#k-stage');
-    if (!stage) return null;
-    const outer = player.getBoundingClientRect(), inner = stage.getBoundingClientRect();
+    const inner = ply.stage;
+    if (!inner) return null;
+    const outer = player.getBoundingClientRect();
     const host = document.getElementById('stage').getBoundingClientRect();
     return { left: outer.left + inner.left - host.left, top: outer.top + inner.top - host.top,
       width: inner.width, height: inner.height };
@@ -854,13 +891,12 @@
   // footage), 480 px wide, the pin drawn on it. Read right after seekFrame resolves, in the
   // same task, as savePng does: the WebGL buffer is not preserved past compositing.
   async function snapshot() {
-    const kx = player.contentWindow && player.contentWindow.__kinetix, stage = inPage('#k-stage');
-    if (!kx || !stage) { say('pin: no picture to keep (the edit is not ready)', true); return undefined; }
-    await kx.seekFrame(frame);
+    const picture = await pictureAt(frame, 480);
+    if (!picture) { say('pin: no picture to keep (the edit is not ready)', true); return undefined; }
     const c = document.createElement('canvas');
-    c.width = 480; c.height = Math.round(480 * stage.height / stage.width);
+    c.width = picture.width; c.height = picture.height;
     const g = c.getContext('2d');
-    g.drawImage(stage, 0, 0, c.width, c.height);
+    g.drawImage(picture, 0, 0);
     g.strokeStyle = '#ffd228'; g.lineWidth = 3; g.shadowColor = '#000'; g.shadowBlur = 3;
     if (region) g.strokeRect(region[0] * c.width, region[1] * c.height, region[2] * c.width, region[3] * c.height);
     if (point) { g.beginPath(); g.arc(point[0] * c.width, point[1] * c.height, 12, 0, Math.PI * 2); g.stroke(); }
@@ -923,7 +959,7 @@
     return m ? m[1].split(',').map(Number) : BEZIERS[ease || 'linear'] || null;
   };
   let edited = null; // { i, stops, vmax, drag } while a curve is being dragged
-  const pageK = () => (player.contentWindow && player.contentWindow.Kinetix) || null;
+  const pageK = () => window.KinetixEase; // the runtime's own keyframe math (ease.js)
   const inspected = () => (selected.size === 1 ? model.cuts.find((c) => selected.has(c.i)) : null) || cutAt(frame);
   const shotFrames = (c) => Math.round(c.end * model.fps) - Math.round(c.at * model.fps);
   function toggleInspect() {
@@ -1077,7 +1113,7 @@
   // ("fx/0/amount=0.2" for the selected cut).
   function drawFx(c) {
     // The menu lists the edit's own effects (the draft engine's FX), once its page is up.
-    const names = Object.keys((player.contentWindow && player.contentWindow.kxEffects) || {});
+    const names = ply.effects;
     const key = JSON.stringify([c.i, c.fx, names.length]);
     if (fxEl.dataset.key === key) return; // unchanged: keep focus and the open menu
     fxEl.dataset.key = key;
@@ -1194,7 +1230,7 @@
     const ticket = ++rotoTicket, st = rotoState;
     if (!st.include.length) { st.mask = null; drawRoto(); return; }
     try {
-      const response = await fetch('/__kinetix/studio/roto/mask', { method: 'POST',
+      const response = await fetch('/__kinetix/studio/roto/mask', { method: 'POST', headers: { 'X-Kinetix-Token': TOKEN },
         body: JSON.stringify({ cut: st.cut, include: st.include, exclude: st.exclude }) });
       const text = await response.text();
       if (ticket !== rotoTicket || st !== rotoState) return; // a newer click owns the picture
@@ -1357,15 +1393,12 @@
         handles: c.speed.map((_, n) => (n ? (handlePoints(c.speed, n) || []).map((p) => at(...p)) : [])) };
     },
     // Ready = the model drawn and the edit's own player ready (its frame shows on seek).
-    ready: refresh(false).then(() => new Promise((resolve, reject) => {
+    ready: refresh(false).then(() => {
       stage = `${model.page} to load (its own runtime's ready)`;
-      player.addEventListener('load', () => {
-        const kx = player.contentWindow.__kinetix;
-        if (kx) kx.ready.then(resolve, reject);
-        else reject(new Error(`${model.page} did not start: ${(player.contentWindow.__kinetixErrors || [])[0] || 'no kinetix.js runtime'}`));
-      }, { once: true });
-      player.src = `/${encodeURIComponent(model.page)}`;
-    })).then(() => { stage = ''; poll(); follow(); seek(frame); say('ready'); },
+      ply.origin = new URL(model.player).origin;
+      player.src = model.player;
+      return playerUp;
+    }).then(() => { stage = ''; poll(); follow(); seek(frame); say('ready'); },
       (error) => { stage = ''; poll(); fault('load', error); throw error; }),
   };
 })();

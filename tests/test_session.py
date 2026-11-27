@@ -38,16 +38,21 @@ def put(url: str, body: bytes) -> int:
         return exc.code
 
 
-def test_sink_accepts_one_existing_subfolder_only(tmp_path: Path) -> None:
-    (tmp_path / "segments").mkdir()
+def test_sink_accepts_only_the_names_a_page_uploads(tmp_path: Path) -> None:
+    """Segments, frames and lint plates, in their existing folders; nothing else (F-15)."""
+    for sub in ("segments", "frames", "index"):
+        (tmp_path / sub).mkdir()
+    segment = f"segments/{'0' * 16}.h264"
     with serve(sink=tmp_path) as server:
-        assert put(server.url("__sink/segments/a.h264"), b"x") == 204
-        assert (tmp_path / "segments" / "a.h264").read_bytes() == b"x"
-        assert put(server.url("__sink/top.bin"), b"x") == 204
-        assert put(server.url("__sink/missing/a.h264"), b"x") == 404
-        assert put(server.url("__sink/segments/deep/a.h264"), b"x") == 404
-        assert put(server.url("__sink/%2e%2e/escape.bin"), b"x") == 404
+        assert put(server.url(f"__sink/{segment}"), b"x") == 204
+        assert (tmp_path / segment).read_bytes() == b"x"
+        assert put(server.url(f"__sink/frames/{'a' * 16}.png"), b"x") == 204
+        assert put(server.url(f"__sink/lint-plates/{'b' * 16}-f12.jpg"), b"x") == 404  # no folder
+        for refused in ("top.bin", "segments/a.mp4", "index/sha256.json",
+                        f"segments/deep/{'0' * 16}.h264", "%2e%2e/escape.bin"):  # fmt: skip
+            assert put(server.url(f"__sink/{refused}"), b"x") == 404, refused
     assert not (tmp_path.parent / "escape.bin").exists()
+    assert not (tmp_path / "index" / "sha256.json").exists()
 
 
 def test_feed_streams_bytes_into_a_child() -> None:

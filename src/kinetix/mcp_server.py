@@ -6,16 +6,21 @@ A tool returns exactly the JSON the CLI prints with `--json`.
 
 from __future__ import annotations
 
+import hmac
 import json
+import os
+import secrets
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, MutableMapping
+from pathlib import Path
+from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent
 
-from kinetix import __version__, session
+from kinetix import __version__, paths, session
 from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
 from kinetix.errors import KinetixError
 
@@ -88,6 +93,82 @@ def _canary() -> None:
     )
 
 
+TOKEN_FILE = "mcp-http.token"  # noqa: S105 (a file name)
+MAX_CONNECTIONS = 32  # uvicorn refuses past this (503): a bound, not a queue (law 8)
+IDLE_S = 15  # a kept-alive connection that says nothing is closed (slowloris)
+
+Scope = MutableMapping[str, Any]
+Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
+Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
+App = Callable[[Scope, Receive, Send], Awaitable[None]]
+
+
+def token_file() -> Path:
+    """The MCP HTTP server's token, made once per KINETIX_HOME (owner-only where POSIX
+    allows): an agent's client config names it once, e.g. a header in .mcp.json."""
+    return paths.cache_dir() / TOKEN_FILE
+
+
+def http_token() -> str:
+    file = token_file()
+    if not file.is_file():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as out:
+            out.write(secrets.token_hex(16))
+    return file.read_text(encoding="ascii").strip()
+
+
+def locked(app: App, token: str, hosts: frozenset[str]) -> App:
+    """The MCP app behind the same door as every other server of ours (ADR-111): the Host
+    must name this server (DNS rebinding) and the token must come as `Authorization: Bearer`
+    or `X-Kinetix-Token`. Anything else is answered at once and the connection closed."""
+    want = token.encode()
+
+    async def door(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        headers = {k.decode("latin-1").lower(): v for k, v in scope["headers"]}
+        host = headers.get("host", b"").decode("latin-1").lower()
+        bearer = headers.get("authorization", b"").removeprefix(b"Bearer ").strip()
+        given = headers.get("x-kinetix-token", b"") or bearer
+        status, why = (
+            (421, b"unknown Host")
+            if host not in hosts
+            else (401, b"token required: Authorization: Bearer <" + TOKEN_FILE.encode() + b">")
+            if not hmac.compare_digest(given, want)
+            else (0, b"")
+        )
+        if not status:
+            await app(scope, receive, send)
+            return
+        await send({"type": "http.response.start", "status": status, "headers": [
+            (b"content-type", b"text/plain"), (b"connection", b"close"),
+            (b"content-length", str(len(why)).encode())]})  # fmt: skip
+        await send({"type": "http.response.body", "body": why})
+
+    return door
+
+
+def _serve_http(server: MCPServer, host: str, port: int) -> None:
+    import uvicorn
+
+    token = http_token()
+    hosts = frozenset({f"{host}:{port}", f"127.0.0.1:{port}", f"localhost:{port}"})
+    app = locked(server.streamable_http_app(host=host), token, hosts)
+    print(
+        f"kinetix: MCP over HTTP at http://{host}:{port}/mcp; send the header "
+        f'"Authorization: Bearer <token>", token in {token_file()}',
+        file=sys.stderr,
+    )
+    config = uvicorn.Config(
+        app, host=host, port=port, log_level="warning",
+        limit_concurrency=MAX_CONNECTIONS, timeout_keep_alive=IDLE_S,
+    )  # fmt: skip
+    uvicorn.Server(config).run()
+
+
 def serve(*, http: bool, host: str, port: int) -> None:
     """Block serving MCP. stdio by default (stdout is the wire); ``http`` listens on a port."""
     server = build()
@@ -100,6 +181,6 @@ def serve(*, http: bool, host: str, port: int) -> None:
         # is the log channel under stdio (stdout is the wire).
         threading.Thread(target=_canary, name="kinetix-canary", daemon=True).start()
         if http:
-            server.run(transport="streamable-http", host=host, port=port)
+            _serve_http(server, host, port)
         else:
             server.run()

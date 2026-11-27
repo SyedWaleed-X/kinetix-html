@@ -27,6 +27,8 @@
   // Errors the edit's own scripts throw, kept for hosts (the Studio shows them on the
   // picture): a script that stops before Kinetix.edit() leaves no __kinetix to ask.
   const thrown = window.__kinetixErrors = [];
+  // The server writes its token here as it serves this file: an upload says it (ADR-111).
+  const SINK = { 'X-Kinetix-Token': '%%KX_TOKEN%%' };
   window.addEventListener('error', (e) => thrown.push(String((e.error && e.error.stack)
     || `${e.message} (${e.filename}:${e.lineno})`)));
   window.addEventListener('unhandledrejection', (e) => thrown.push(String((e.reason && e.reason.stack) || e.reason)));
@@ -205,80 +207,9 @@
   }
 
   // ---- pure helpers (exposed on Kinetix) ----------------------------------------------
-  const ease = {
-    linear: (t) => t,
-    inQuad: (t) => t * t,
-    outQuad: (t) => 1 - (1 - t) ** 2,
-    inCubic: (t) => t ** 3,
-    outCubic: (t) => 1 - (1 - t) ** 3,
-    inOutCubic: (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2),
-    inQuint: (t) => t ** 5,
-    outQuint: (t) => 1 - (1 - t) ** 5,
-    inExpo: (t) => (t <= 0 ? 0 : 2 ** (10 * t - 10)),
-    outExpo: (t) => (t >= 1 ? 1 : 1 - 2 ** (-10 * t)),
-    outBack: (t) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2,
-    outElastic: (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * 2.0944) + 1),
-  };
-  const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
-  const lerp = (a, b, t) => (typeof a === 'number' ? a + (b - a) * t : a.map((v, i) => v + (b[i] - v) * t));
-  const remap = (x, a, b, c, d) => c + (d - c) * clamp((x - a) / (b - a));
-
-  // CSS cubic-bezier(x1, y1, x2, y2) as an ease name (ADR-060). director.py's `bezier` does
-  // the same operations in the same order, so Python's speed math gets the page's doubles.
-  // Newton from t = u (8 steps), bisection where the slope is too flat for it.
-  function bezier(x1, y1, x2, y2, u) {
-    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
-    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
-    let t = u;
-    for (let i = 0; i < 8; i++) {
-      const x = ((ax * t + bx) * t + cx) * t - u;
-      if (Math.abs(x) < 1e-12) return ((ay * t + by) * t + cy) * t;
-      const d = (3 * ax * t + 2 * bx) * t + cx;
-      if (Math.abs(d) < 1e-6) break;
-      t -= x / d;
-    }
-    let lo = 0, hi = 1;
-    t = u;
-    for (let i = 0; i < 60; i++) {
-      const x = ((ax * t + bx) * t + cx) * t;
-      if (Math.abs(x - u) < 1e-12) break;
-      if (x < u) lo = t; else hi = t;
-      t = (lo + hi) / 2;
-    }
-    return ((ay * t + by) * t + cy) * t;
-  }
-  const NUM = '\\s*(-?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)\\s*';
-  const BEZIER = new RegExp(`^cubic-bezier\\(${NUM},${NUM},${NUM},${NUM}\\)$`);
-  const parsedEases = new Map(); // name -> function: parsed once, not per frame
-  function easeOf(name) {
-    if (Object.hasOwn(ease, name)) return ease[name]; // not ease["toString"]
-    if (typeof name !== 'string') return ease.linear;
-    let fn = parsedEases.get(name);
-    if (!fn) {
-      const m = BEZIER.exec(name);
-      const [x1, y1, x2, y2] = m ? m.slice(1).map(Number) : [];
-      fn = m && x1 >= 0 && x1 <= 1 && x2 >= 0 && x2 <= 1
-        ? (u) => bezier(x1, y1, x2, y2, u) : ease.linear;
-      parsedEases.set(name, fn);
-    }
-    return fn;
-  }
-
-  // key(f, [[frame, value, ease?], ...]): keyframes. The ease names the move ARRIVING at its
-  // stop, so [30, 1, 'outExpo'] reads "decelerate into 1 by frame 30". An ease is a name in
-  // `ease` or 'cubic-bezier(x1, y1, x2, y2)' as in CSS (x1, x2 in 0..1); others are linear.
-  function key(f, stops) {
-    if (f <= stops[0][0]) return stops[0][1];
-    const last = stops[stops.length - 1];
-    if (f >= last[0]) return last[1];
-    let lo = 0, hi = stops.length - 1; // invariant: stops[lo][0] <= f < stops[hi][0]
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (stops[mid][0] <= f) lo = mid; else hi = mid;
-    }
-    const [fa, va] = stops[lo], [fb, vb, name] = stops[hi];
-    return lerp(va, vb, easeOf(name)((f - fa) / (fb - fa)));
-  }
+  // The keyframe math lives in ease.js (served first, in this very file): the Studio's curve
+  // editor runs the same functions without running an edit's code (ADR-111).
+  const { ease, clamp, lerp, remap, key } = window.KinetixEase;
 
   // Deterministic noise in [0, 1): same inputs, same value, on every machine and run.
   function random(...seed) {
@@ -1760,7 +1691,7 @@
         let open = 0, failure = null, colorSpace = null;
         const upload = (i) => {
           const { name } = ordered[i];
-          uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', body: new Blob(parts[i]) }).then((response) => {
+          uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', headers: SINK, body: new Blob(parts[i]) }).then((response) => {
             if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
           }));
           parts[i] = null;
@@ -1933,7 +1864,7 @@
           const small = new OffscreenCanvas(bitmap.width, bitmap.height);
           small.getContext('2d').drawImage(bitmap, 0, 0);
           const blob = await small.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
-          const response = await fetch(`/__sink/${plateFile}`, { method: 'PUT', body: blob });
+          const response = await fetch(`/__sink/${plateFile}`, { method: 'PUT', headers: SINK, body: blob });
           if (!response.ok) throw new Error(`sink rejected ${plateFile}: HTTP ${response.status}`);
         }
         results.push({
@@ -2050,7 +1981,7 @@
         await seek(f);
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
         gpuConfirmed(f);
-        const response = await fetch(`/__sink/${name}`, { method: 'PUT', body: blob });
+        const response = await fetch(`/__sink/${name}`, { method: 'PUT', headers: SINK, body: blob });
         if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
       }),
     };
@@ -2271,6 +2202,87 @@
     (document.head || document.documentElement).append(style);
     fonts.push(...faces);
   }
+  // ---- the Studio's player (ADR-111): the Studio frames this page from ANOTHER origin, so an
+  // edit's code can never call the Studio's routes or read its page. It drives the player
+  // through these messages only, from the origin named in `?studio=` and nowhere else.
+  const STUDIO = new URLSearchParams(location.search).get('studio') || '';
+  if (window.parent !== window && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(STUDIO)) {
+    const tell = (message) => window.parent.postMessage({ kinetix: true, ...message }, STUDIO);
+    const $ = (selector) => document.querySelector(selector);
+    const text = (error) => String((error && error.stack) || error);
+    const typing = (el) => el && (el.isContentEditable || el.tagName === 'TEXTAREA'
+      || (el.tagName === 'INPUT' && !['range', 'button', 'checkbox'].includes(el.type)));
+    // Keys inside the player are the Studio's (captured before the page's own handlers): one
+    // owner of the playhead, so nothing steps twice.
+    window.addEventListener('keydown', (e) => {
+      if (typing(e.target)) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      const { key, code, ctrlKey, metaKey, shiftKey, altKey, repeat } = e;
+      tell({ type: 'key', key, code, ctrlKey, metaKey, shiftKey, altKey, repeat });
+    }, true);
+    let last = '';
+    const report = () => { // what the Studio follows: the player's frame, play state, picture box
+      const scrub = $('#k-scrub'), stage = $('#k-stage');
+      const box = stage ? stage.getBoundingClientRect() : null;
+      const state = {
+        frame: scrub ? Number(scrub.value) : -1,
+        playing: ($('#k-toggle') || {}).textContent === 'pause',
+        stage: box && { left: box.left, top: box.top, width: box.width, height: box.height,
+          pixels: [stage.width, stage.height] },
+      };
+      const now = JSON.stringify(state);
+      if (now !== last) { last = now; tell({ type: 'state', ...state }); }
+      real.raf(report);
+    };
+    window.addEventListener('load', () => {
+      window.addEventListener('error', (e) => tell({ type: 'error',
+        text: text(e.error || `${e.message} (${e.filename}:${e.lineno})`) }));
+      window.addEventListener('unhandledrejection', (e) => tell({ type: 'error', text: text(e.reason) }));
+      const kx = window.__kinetix;
+      tell({ type: 'load', errors: thrown.slice(), started: Boolean(kx), runtime: Boolean(window.Kinetix) });
+      if (!kx) return;
+      const scrub = $('#k-scrub');
+      // A person dragging the player's own slider moves the playhead; the Studio's seeks
+      // dispatch untrusted input events and are already the playhead.
+      if (scrub) scrub.addEventListener('input', (e) => { if (e.isTrusted) tell({ type: 'scrubbed', frame: Number(scrub.value) }); });
+      kx.ready.then(() => { tell({ type: 'ready', effects: Object.keys(window.kxEffects || {}) }); report(); },
+        (error) => tell({ type: 'failed', text: text(error) }));
+    });
+    window.addEventListener('message', async (e) => {
+      if (e.source !== window.parent || e.origin !== STUDIO || !e.data || !e.data.kinetix) return;
+      const order = e.data;
+      if (order.type === 'seek') {
+        const scrub = $('#k-scrub');
+        if (scrub) { scrub.value = order.frame; scrub.dispatchEvent(new Event('input')); }
+      } else if (order.type === 'toggle') {
+        const toggle = $('#k-toggle');
+        if (toggle) toggle.click();
+      } else if (order.type === 'strict') {
+        window.Kinetix.strict = Boolean(order.on);
+      } else if (order.type === 'reload') {
+        // The page resumes at this frame after the reload (RESUME, in the live player).
+        sessionStorage.setItem(`kinetix:resume:${location.pathname}`,
+          JSON.stringify({ frame: order.frame, playing: false }));
+        location.reload();
+      } else if (order.type === 'snapshot') {
+        // The edit's own picture at a frame, `width` wide: read in the same task seekFrame
+        // resolves in, since a WebGL drawing buffer is cleared once it is composited.
+        const kx = window.__kinetix, stage = $('#k-stage');
+        try {
+          if (!kx || !stage) throw new Error('the edit is not ready');
+          await kx.seekFrame(order.frame);
+          const c = document.createElement('canvas');
+          c.width = order.width; c.height = Math.round(order.width * stage.height / stage.width);
+          c.getContext('2d').drawImage(stage, 0, 0, c.width, c.height);
+          tell({ type: 'snapshot', id: order.id, url: c.toDataURL('image/png') });
+        } catch (error) {
+          tell({ type: 'snapshot', id: order.id, error: text(error) });
+        }
+      }
+    });
+  }
+
   window.Kinetix = {
     strict: false, // the Studio sets it: see strictCheck
     edit, ease, key, lerp, clamp, remap, random, pulse, beat, caption, captionInto, shake, toFrame, time,

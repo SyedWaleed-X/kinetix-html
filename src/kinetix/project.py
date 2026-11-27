@@ -8,8 +8,11 @@ stream an original media file for audio preview.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import mimetypes
+import posixpath
 import re
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
@@ -21,10 +24,20 @@ from urllib.parse import unquote
 from kinetix import cache, codeprint, media, sfx, vendor
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
-from kinetix.serve import Fetched, Handler, LocalServer, PostHandler, Route, serve
+from kinetix.serve import (
+    Fetched,
+    Handler,
+    LocalServer,
+    PostHandler,
+    Route,
+    clean_parts,
+    inside,
+    serve,
+)
 from kinetix.timeline import HIDDEN
 
 RUNTIME_JS = Path(__file__).parent / "runtime" / "kinetix.js"
+EASE_JS = Path(__file__).parent / "runtime" / "ease.js"  # first: kinetix.js reads it
 GLSL_DIR = Path(__file__).parent / "runtime" / "glsl"
 # A library function is any top-level `<type> kx_name(` definition in a .glsl file.
 _GLSL_DEF = re.compile(r"^\s*(?:float|vec[234]|int|bool|mat[234])\s+(kx_\w+)\s*\(", re.M)
@@ -94,7 +107,8 @@ def runtime_source(named: Iterable[str] = ()) -> bytes:
     faces = json.dumps(font_faces(), separators=(",", ":")).replace("</", "<\\/")
     families = json.dumps(sorted(set(named)))
     declare = f"window.Kinetix.declareFonts({faces}, {families});"
-    return RUNTIME_JS.read_bytes() + (f"\nwindow.Kinetix.glsl = {library};\n{declare}\n").encode()
+    runtime = EASE_JS.read_bytes() + RUNTIME_JS.read_bytes()
+    return runtime + (f"\nwindow.Kinetix.glsl = {library};\n{declare}\n").encode()
 
 
 def runtime_hash() -> str:
@@ -227,15 +241,89 @@ def _pinned(file: Path | None) -> bool:
     return file is not None and vendor.fonts_dir().resolve() in file.parents
 
 
+def _declares(edit: Path, name: str) -> bool:
+    """Every string the edit's own data and code could name a file by: the JSON values of its
+    top-level .json files, and its .html/.js text (searched, not parsed). Memoised by state."""
+    files = sorted(
+        f for f in edit.parent.iterdir() if f.suffix in (".json", ".html", ".js") and f.is_file()
+    )
+    values, code = _declared_in(tuple((f, cache.file_state(f)) for f in files))
+    # In code a path is a string literal: its backslashes are written twice.
+    written = (name, json.dumps(name)[1:-1])
+    return name in values or any(form in text for text in code for form in written)
+
+
+@functools.lru_cache(maxsize=64)
+def _declared_in(
+    files: tuple[tuple[Path, tuple[int, int, int]], ...],
+) -> tuple[frozenset[str], tuple[str, ...]]:
+    names: set[str] = set()
+    code: list[str] = []
+    for file, _state in files:
+        text = file.read_bytes().decode("utf-8", "replace")
+        if file.suffix != ".json":
+            code.append(text)  # a name is declared if it appears in the code
+            continue
+        try:
+            stack: list[object] = [json.loads(text)]
+        except json.JSONDecodeError:
+            continue  # a broken data file declares nothing (its own reader says why)
+        while stack:
+            value = stack.pop()
+            if isinstance(value, str):
+                names.add(value)
+            elif isinstance(value, dict):
+                stack.extend(value.values())
+            elif isinstance(value, list):
+                stack.extend(value)
+    return frozenset(names), tuple(code)
+
+
+# A local absolute path (a drive or POSIX root, never `//host` or `\\host`): allowed only for
+# media the edit itself names, with the rest of the path as clean as a relative one.
+_ABSOLUTE = re.compile(r"[A-Za-z]:[/\\](?![/\\])|/(?!/)")
+
+
+def _is_media(name: str) -> bool:
+    kind = mimetypes.guess_type(name)[0] or ""
+    return kind.startswith(("video/", "audio/", "image/"))
+
+
 def _source(edit: Path, query: dict[str, str]) -> Path:
+    """The media file a page asks for. Paths in an edit are relative to its folder, so a
+    project can be moved or shared. A page's code is untrusted (law 9): it gets files that lie
+    beside the edit, and media outside it only when the edit's own data or code names that
+    exact path (an absolute local path too). UNC, ADS, dotfile and alias paths are refused as
+    text, before any file system call (F-13, F-14)."""
     name = query.get("src", "")
     if sfx.is_sfx(name):  # a synthesised effect (C2): the same WAV the export mixes
         return sfx.path(name)
-    # Paths in an edit are relative to its folder, so a project can be moved or shared.
-    source = (edit.parent / name).resolve()
-    if not name or not source.is_file():
+    root = edit.parent.resolve()
+    absolute = _ABSOLUTE.match(name)
+    parts = (
+        clean_parts(name[absolute.end() :].replace("\\", "/"))
+        if absolute
+        else clean_parts(name, parents=True)
+    )
+    if parts is None:
         raise KinetixError(
-            f"media file not found: {name!r} (looked at {source})",
+            f"media path refused: {name!r} (UNC, stream, dotfile or alias)",
+            fix="use a path relative to the edit's folder, e.g. clips/a.mp4",
+        )
+    relative = posixpath.normpath("/".join(parts))
+    if not absolute and relative.split("/")[0] != "..":
+        source = inside(root, relative.split("/"))  # beside it; links followed stay inside
+    elif _is_media(name) and _declares(edit, name):
+        source = (Path(absolute.group(0)) / relative if absolute else root / relative).resolve()
+        source = source if source.is_file() else None
+    else:
+        raise KinetixError(
+            f"media path refused: {name!r} is outside the edit and the edit never names it",
+            fix="name the file in timeline.json or edit.html, or copy it beside the edit",
+        )
+    if source is None:
+        raise KinetixError(
+            f"media file not found: {name!r} (looked under {root})",
             fix="use a path relative to the edit's folder",
         )
     return source
@@ -341,8 +429,9 @@ def json_script(edit: Path, src: str, name: str) -> Route:
     `k.data` only resolves before frame 0. Re-read on every load: patches show at once."""
     if not _IDENTIFIER.match(name):
         raise KinetixError(f"as={name!r} is not a JS identifier", fix="e.g. as=TIMELINE")
-    file = (edit.parent / src).resolve()
-    if not src or edit.parent.resolve() not in file.parents or not file.is_file():
+    parts = clean_parts(src)
+    file = inside(edit.parent.resolve(), parts) if parts else None
+    if file is None:
         raise KinetixError(f"data file not found: {src!r}", fix="a path relative to edit.html")
     text = file.read_bytes().decode("utf-8")
     try:

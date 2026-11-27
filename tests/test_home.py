@@ -25,6 +25,8 @@ def _edit(folder: Path, size: list[int] | None = None, frames: int = 0) -> Path:
 
 
 def test_the_home_lists_recent_then_examples_drafts_and_code(tmp_path: Path) -> None:
+    # The recents are the worker's: another Home test may have drafted (and remembered) first.
+    home.recent_path().unlink(missing_ok=True)
     root = tmp_path / "work"
     opener = _edit(root / "examples" / "opener")
     _edit(root / "drafts" / "tall", [1080, 1920], 1800)
@@ -104,7 +106,7 @@ def test_the_home_drafts_opens_and_exports_through_its_buttons(clip: Path, tmp_p
         folder = Path(made["edit"])
         assert folder == (tmp_path / "trip" / "clips-draft").resolve() and made["cuts"] >= 1
         # The Studio of that edit, which links back here.
-        assert made["url"].endswith(f"/__kinetix/studio?home={server.origin}")
+        assert made["url"].split("&kx=")[0].endswith(f"/__kinetix/studio?home={server.origin}")
         assert _post(server.url("__kinetix/home/open"), {"edit": str(folder)})["url"] == made["url"]
         with urllib.request.urlopen(server.url("__kinetix/home/state"), timeout=30) as reply:
             state = json.loads(reply.read())

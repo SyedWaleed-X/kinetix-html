@@ -109,6 +109,7 @@
 - ADR-108 The artefact check: background watch, byte-proof after the mux, second look on suspicion
 - ADR-109 Identity closure: segments are bound to the bytes they can see, as served
 - ADR-110 Purity is probed on every export; a wrong word raises; timers and dates are virtual
+- ADR-111 Locked door: one gate on every loopback server; the edit plays on its own origin
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -860,3 +861,30 @@ timer and a pinned library's timers while loading, and timers no page script ask
 Why: the probe found three bugs no test had (F-55, F-56, uniforms kept between draws). It costs 0.4 s
 of 45 s (ae_showcase, 1.0 %).
 Revisit: if a probe ever flags a pure edit, fix the runtime first (it was right three times of four).
+
+**ADR-111 — Locked door (V11-13)**
+Decision: every server we start (Studio, its player, Home, export, MCP HTTP) passes each request
+through one gate before any route: the Host must name the server (`127.0.0.1:port`/`localhost:port`),
+a per-server 128-bit token must come along (`?kx=` or `X-Kinetix-Token`, which set a
+`kx<port>` SameSite=Strict HttpOnly cookie for the page's own sub-requests; MCP: `Authorization:
+Bearer`, token in `.kinetix-cache/mcp-http.token`), a write must say the token explicitly and carry no
+foreign Origin, a read from another port's page (Sec-Fetch-Site same-site, not a navigation) needs it
+explicitly too, and every reply >= 400 closes the connection. `LocalServer.url()` carries the token,
+pages we make get it written in (`%%KX_TOKEN%%`). Paths are judged as text before any file system
+call (no `\`, `:`, dotfile, 8.3 alias, trailing dot, device name; links followed must stay inside);
+media outside the edit only when the edit's own data or code names that exact path. The sink takes
+`segments/`, `frames/`, `lint-plates/` names only, 256 MB each; sockets time out after 15 s; 64 requests
+at once, the next connection is closed. The Studio frames the edit from a second server, sandboxed,
+under a hash-based CSP (`frame-src` the player only, `connect-src 'self'`, no unsafe-inline script);
+seek/play/strict/reload/snapshot/keys/errors go by postMessage, and the ease math is shared (`ease.js`).
+Why (measured 2026-11-27 on main 536846e, tests/test_locked_door.py red): Chrome on `evil.test` wrote
+a marker into a running Studio by a no-cors POST whose body smuggled a second request; a rebound name
+read any file; the sink took a foreign-Origin `index/sha256.json`; 150 half-open sockets held 150
+threads; the edit's own code ran on the Studio's origin. Edit documents say CORP cross-origin and
+`frame-ancestors` loopback: Chrome refuses a cross-port frame under COEP otherwise (ERR_BLOCKED_BY_RESPONSE).
+Limit (measured in the Chrome test): "declared" includes the edit's own code, so a hostile edit.html can
+still play media files it spells out (never non-media, never by UNC/stream/alias); an edit page has no
+CSP of its own yet, so what it reads it could send on.
+Revisit: if the Studio is ever served beyond loopback (then TLS and real sign-in), or a browser stops
+sending Sec-Fetch-Site (then reads from another port need the explicit token always), or edits from
+strangers become a use case (then a connect-src CSP on edit pages).

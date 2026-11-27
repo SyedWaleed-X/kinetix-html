@@ -111,7 +111,7 @@ Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.
 | Studio playback of a showcase edit | 60 fps | 4-29 fps: OVER (F-31) |
 | Lyrics of an 81 s song, cold / cached | < 60 s / < 0.5 s | 37.8 s / 0.05 s |
 | Any capability reply | < 4K chars | ingest of 7-9 clips 4.7-5.4K: OVER |
-| Full test suite, `-n 3` | < 2.5 min, all green | 2.4-2.7 min, 446 green, last 152 s; mutants 61 of 61 (Chrome 158, V11-12): OVER at times (main 2.0-2.3 the same hour) |
+| Full test suite, `-n 3` | < 2.5 min, all green | 2.6 min, 455 green (V11-13, 157 s; main 160 s the same day): OVER; mutants 78 of 78 |
 
 ## How we work (this loop produced every win so far)
 1. **Understand.** Read the code. Search primary sources for fast-moving APIs: WebCodecs, MCP,
@@ -231,8 +231,9 @@ Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.
 - `import mcp` costs ~1.0 s per process.
 
 ## Safety
-- Until V11-13 lands, stop Studio/Home servers when you finish: a web page can read files
-  through a running one (F-13).
+- Stop the Studio/Home servers you start when you finish. Every server needs its token
+  (ADR-111): open the URL it prints, never strip its `kx=`; MCP HTTP takes
+  `Authorization: Bearer` + `.kinetix-cache/mcp-http.token` (`bench/mcp_call.py` sends it).
 - Never modify or delete anything outside this project folder and `../kinetix-work/`.
   External checkpoint folders and the user's footage drives are read-only.
 - Never kill processes this project did not start.

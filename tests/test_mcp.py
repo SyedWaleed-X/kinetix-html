@@ -7,8 +7,10 @@ import sys
 import time
 from pathlib import Path
 
+import httpx2
 import pytest
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from kinetix import mcp_server
 from kinetix.capabilities import CAPABILITIES, call, native_path
@@ -49,15 +51,32 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _status(port: int, host: str, token: str) -> int:
+    """One raw POST to /mcp: no client library, no browser between us and the door."""
+    lines = ["POST /mcp HTTP/1.1", f"Host: {host}", "Content-Type: application/json",
+             "Accept: application/json, text/event-stream", "Content-Length: 2"]  # fmt: skip
+    lines += [f"Authorization: Bearer {token}"] if token else []
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n{}").encode())
+        return int(sock.recv(64).split(b" ")[1])
+
+
 @pytest.mark.slow
-def test_streamable_http_transport_serves_the_same_tools() -> None:
+def test_streamable_http_transport_serves_the_same_tools_behind_its_token() -> None:
+    """ADR-111: a web page (or a rebound name) reaching the port gets nothing without the
+    token and the server's own Host."""
     port = _free_port()
     command = [sys.executable, "-m", "kinetix.cli", "mcp", "--http", "--port", str(port)]
     server = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    token = mcp_server.http_token()
 
     async def names() -> set[str]:
-        async with Client(f"http://127.0.0.1:{port}/mcp") as client:
-            return {tool.name for tool in (await client.list_tools()).tools}
+        headers = {"Authorization": f"Bearer {token}"}
+        async with (
+            httpx2.AsyncClient(headers=headers) as http,
+            Client(streamable_http_client(f"http://127.0.0.1:{port}/mcp", http_client=http)) as c,
+        ):
+            return {tool.name for tool in (await c.list_tools()).tools}
 
     try:
         deadline = time.monotonic() + 30
@@ -68,6 +87,9 @@ def test_streamable_http_transport_serves_the_same_tools() -> None:
             except OSError:
                 assert server.poll() is None, "mcp server exited during start-up"
                 assert time.monotonic() < deadline, "mcp server did not start listening"
+        assert _status(port, f"127.0.0.1:{port}", "") == 401
+        assert _status(port, f"127.0.0.1:{port}", "0" * 32) == 401
+        assert _status(port, f"rebind.test:{port}", token) == 421
         assert asyncio.run(names()) == {capability.name for capability in CAPABILITIES}
     finally:
         server.terminate()

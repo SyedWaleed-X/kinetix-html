@@ -31,6 +31,10 @@ SWAP = f"{IDENTITY}::test_a_swapped_file_renders_exactly_the_segments_that_see_i
 MOVES = f"{IDENTITY}::test_a_layer_driven_from_outside_its_markup_moves"
 STALE = "a stale picture was exported as new"
 CONTROL = f"{PIXELS}::test_the_export_holds_the_picture_render_frames_shows"
+DOOR = "tests/test_locked_door.py"
+SERVE = "kinetix/serve.py"
+COOKIE = "test_a_cookie_alone_never_writes_and_never_reads_from_another_port"
+PATHS = "test_paths_outside_the_edit_are_refused_before_any_filesystem_call"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +62,8 @@ MUTANTS = [
            "fit === 'contain' ? Math.max(sx, sy)", f"{PIXELS}::test_fit[contain]", r"array\(\["),
     Mutant("outCubic squared", "outCubic: (t) => 1 - (1 - t) ** 3",
            "outCubic: (t) => 1 - (1 - t) ** 2",
-           f"{PIXELS}::test_easings_have_their_published_values", r"0\.578125"),
+           f"{PIXELS}::test_easings_have_their_published_values", r"0\.578125",
+           file="kinetix/runtime/ease.js"),  # the ease math moved there (V11-13)
     # The five that died then (the edge fade for a wrong reason).
     Mutant("video frame off by one", "const k = start + Math.floor((localFrame",
            "const k = start + 1 + Math.floor((localFrame",
@@ -190,6 +195,52 @@ MUTANTS = [
            f"{PURITY}::test_a_name_is_not_a_url", "ERR|Error|edit.html", "kinetix/serve.py"),
     Mutant("mounts shadow the edit", "places.append((folder", "places.insert(0, (folder",
            f"{PURITY}::test_the_edits_own_lib_and_fonts_come_first", "own lib", "kinetix/serve.py"),
+    # V11-13's door (ADR-111): token, Host, Origin, the closed connection, paths, the sink, bounds.
+    Mutant("host not checked", 'if (self.headers.get("Host") or "").lower() not in app.hosts:',
+           "if False:", f"{DOOR}::test_a_foreign_host_is_refused_even_with_the_token",
+           "rebind.test", file=SERVE),
+    Mutant("any token passes", "proved = hmac.compare_digest(explicit.encode(), app.token.encode())",
+           "proved = bool(explicit)", f"{DOOR}::{COOKIE}", r"assert \[200\] == \[401\]", file=SERVE),
+    Mutant("a cookie writes", "if not proved and (write or not held or sideways):",
+           "if not proved and (not held or sideways):", f"{DOOR}::{COOKIE}",
+           r"assert \(\[200\] == \[401\]", file=SERVE),
+    Mutant("a cookie reads sideways", "if not proved and (write or not held or sideways):",
+           "if not proved and (write or not held):", f"{DOOR}::{COOKIE}",
+           r"assert \[200\] == \[401\]", file=SERVE),
+    Mutant("no token at all", "        if not proved and (write or not held or sideways):\n",
+           "        if False:\n", f"{DOOR}::test_every_route_of_every_server_refuses_without_the_token",
+           "answered without a token", file=SERVE),
+    Mutant("origin not checked", "if write and origin is not None and origin not in app.origins:",
+           "if False:", f"{DOOR}::test_the_sink_takes_only_its_own_names_from_its_own_origin",
+           r"\[204\] == \[403\]", file=SERVE),
+    Mutant("early reply keeps the connection", "            self.close_connection = True\n            self.send_header(\"Connection\", \"close\")",
+           "            pass",  # both: http.server closes on its own when it sends Connection: close
+           f"{DOOR}::test_an_unread_body_never_becomes_the_next_request",
+           r"2 == 1|unread body|smuggled request ran", file=SERVE),
+    Mutant("UNC and streams pass as text", 'if not name or "\\\\" in name or ":" in name or',
+           "if not name or", f"{DOOR}::{PATHS}", "touched the network path|served outside", file=SERVE),
+    Mutant("dotfiles served", 'if not part or part.startswith(".") or _ALIAS.search(part):',
+           "if not part or _ALIAS.search(part):", f"{DOOR}::{PATHS}", "kinetix/history", file=SERVE),
+    Mutant("aliases served", 'if not part or part.startswith(".") or _ALIAS.search(part):',
+           'if not part or part.startswith("."):', f"{DOOR}::{PATHS}", r"edit\.html", file=SERVE),
+    Mutant("a link leads out", "return target if root in target.parents and target.is_file() else None",
+           "return target if target.is_file() else None", f"{DOOR}::{PATHS}", "secret.txt", file=SERVE),
+    Mutant("undeclared media outside", "elif _is_media(name) and _declares(edit, name):",
+           "elif _is_media(name):", f"{DOOR}::{PATHS}", "song.mp3", file="kinetix/project.py"),
+    Mutant("sink takes any name", "and _SINK_NAME.fullmatch(name)\n", "and bool(name)\n",
+           f"{DOOR}::test_the_sink_takes_only_its_own_names_from_its_own_origin",
+           r"\[204\] in", file=SERVE),
+    Mutant("sink has no cap", "if length > MAX_SINK:", "if False:",
+           f"{DOOR}::test_the_sink_takes_only_its_own_names_from_its_own_origin",
+           r"\[\] == \[413\]", file=SERVE),
+    Mutant("no thread cap", "if not self.slots.acquire(blocking=False):", "if False:",
+           f"{DOOR}::test_half_open_sockets_cannot_hold_every_thread", "threads for 100", file=SERVE),
+    Mutant("no socket timeout", "self.connection.settimeout(SOCKET_TIMEOUT_S)", "pass",
+           f"{DOOR}::test_half_open_sockets_cannot_hold_every_thread", "never timed out",
+           file=SERVE),
+    Mutant("mcp token ignored", "if not hmac.compare_digest(given, want)", "if False",
+           "tests/test_mcp.py::test_streamable_http_transport_serves_the_same_tools_behind_its_token",
+           "assert 200 == 401|assert 202 == 401|assert 406 == 401|== 401", file="kinetix/mcp_server.py"),
 ]  # fmt: skip
 
 

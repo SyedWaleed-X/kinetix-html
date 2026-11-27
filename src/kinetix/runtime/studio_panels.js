@@ -80,7 +80,7 @@
       const shape = n.point ? '● spot' : n.region ? '▭ area' : 'whole picture';
       const span = n.until ? ` → ${clock(n.until / m.fps)}` : '';
       return `<div class="item" data-seek="${n.frame}" data-pin="${n.i}">
-        ${n.look ? `<img loading="lazy" src="/${esc(n.look)}" alt="">` : ''}
+        ${n.look ? `<img loading="lazy" src="/__kinetix/studio/look?name=${encodeURIComponent(n.look.split('/').pop())}" alt="">` : ''}
         <div class="t"><b>#${n.i}</b> ${clock(n.frame / m.fps)}${span} · ${shape} ${kinds}
           <div>${esc(n.show ? `“${n.show}” on screen` : n.text)}</div>
           <div class="${n.done ? 'done' : 'wait'}">${n.done ? `✓ done${n.reply ? `: ${esc(n.reply)}` : ''}` : '⏳ waiting for the agent'}</div>

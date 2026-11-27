@@ -22,7 +22,7 @@ import cv2
 
 from kinetix import api, cache, director, fetch, paths, project, studio, timeline
 from kinetix.errors import KinetixError
-from kinetix.serve import LocalServer, Route, serve
+from kinetix.serve import CSP_SCRIPTS, LocalServer, Route, serve
 
 HOME_PAGE = Path(__file__).parent / "runtime" / "home.html"
 RECENT_FILE = "home.json"  # in the cache: edits drafted or opened here, newest first
@@ -271,6 +271,14 @@ def _edit_folder(request: dict[str, object]) -> Path:
     return folder.resolve()
 
 
+# The Home page's policy (ADR-111): its own scripts by hash, its own server for data and pictures.
+HOME_CSP = (
+    f"default-src 'none'; script-src 'self' {CSP_SCRIPTS}; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; connect-src 'self'; media-src 'self'; object-src 'none'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+
 @contextmanager
 def hosted(root: Path) -> Generator[LocalServer]:
     """Serve the Home. Each edit opened from it gets its own Studio (or player) server,
@@ -342,8 +350,10 @@ def hosted(root: Path) -> Generator[LocalServer]:
             folder = _edit_folder(request)
             done = api.export(str(folder))
             out = Path(done.path)
+            opened = server_for(folder)
+            files = opened.player or opened  # a Studio serves the edit's files on its player
             return {"path": str(out), "seconds": done.seconds, "frames": done.frames,
-                    "url": server_for(folder).url(out.name)}  # fmt: skip
+                    "url": files.url(out.name)}  # fmt: skip
 
         def start_pack(request: dict[str, object]) -> dict[str, object]:
             return starter(str(request.get("folder", "")), str(request.get("words", "")))
@@ -390,6 +400,7 @@ def hosted(root: Path) -> Generator[LocalServer]:
                     "/__kinetix/home/export": post(export),
                     "/__kinetix/home/starter": post(start_pack),
                 },
+                csp=HOME_CSP,
             )
         )
         home_origin = server.origin

@@ -7,15 +7,26 @@ cross-origin isolated. With a ``sink`` directory it also accepts `PUT /__sink/<n
 which is how the export page hands encoded segments back to Python. ``handlers`` are
 small GET endpoints (path -> function of the query) for things only Python can do, such
 as building a video proxy the moment an edit asks for it.
+
+Loopback is a public address (law 9, ADR-111): any web page can make a browser send requests
+here, and a DNS-rebound name reaches this port as its own origin. So every request passes one
+gate before any route runs: the Host must name this server, a per-server 128-bit token must
+come with it (the `kx` query or `X-Kinetix-Token` header, which set a SameSite=Strict HttpOnly
+cookie for the page's own sub-requests), a write must carry the token explicitly and no foreign
+Origin, and every refusal closes the connection (an unread body must never become the next
+request). URL and media paths are checked as text before the file system sees them.
 """
 
 from __future__ import annotations
 
+import base64
 import functools
 import hashlib
+import hmac
 import io
 import mimetypes
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -23,6 +34,7 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast
@@ -35,9 +47,60 @@ LOOPBACK = "127.0.0.1"
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 _CHUNK = 1 << 16
 SINK_PREFIX = "/__sink/"
-# A file name, optionally inside ONE existing sub-folder of the sink ("segments/x.h264"):
-# no "..", no absolute paths, no deeper nesting.
-_SINK_NAME = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$")
+# What a page may upload, and nothing else: an export's segments, a rendered frame, lint's
+# type plates (runtime: segment upload, savePng, measureType). A free name let any page rewrite
+# the cache's own files, such as the memo of file identities `index/sha256.json` (F-15).
+_SINK_NAME = re.compile(
+    r"(?:segments/[\w-]{1,96}\.h264|frames/[\w-]{1,96}\.png|lint-plates/[\w-]{1,96}\.jpg)",
+    re.ASCII,
+)
+MAX_SINK = 256 << 20  # one upload: a 1 s segment at 400 Mbps is 50 MB, a 4K PNG ~25 MB
+TOKEN_QUERY = "kx"  # noqa: S105 (names, not secrets)
+TOKEN_HEADER = "X-Kinetix-Token"  # noqa: S105
+TOKEN_SLOT = "%%KX_TOKEN%%"  # noqa: S105 (becomes the token in pages and scripts we make)
+CSP_SCRIPTS = "%%SCRIPTS%%"  # replaced by the hashes of a page's inline scripts
+# Every socket read or write waits at most this long: a half-open socket (slowloris) or a
+# silent keep-alive connection lets its thread go (F-15: 400 such sockets held 402 threads).
+SOCKET_TIMEOUT_S = 15.0
+# At most this many requests are served at once; the next connection is closed at once. A
+# page opens 6 connections per host, the Studio's player 6 more.
+MAX_THREADS = 64
+_INLINE_SCRIPT = re.compile(rb"<script>(.*?)</script>", re.S)
+# Windows names a file many ways besides its own: an 8.3 alias (EDIT~1.HTM), a trailing dot
+# or space, a device (NUL, COM1). Each is refused as text, before any file system call.
+_ALIAS = re.compile(r"~\d|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)", re.I)
+
+
+# The hidden files we write and a page must load: a variant page and its data (api.variants).
+# Every other dotfile stays refused (history, .git, .env).
+_OURS = re.compile(
+    r"\.kinetix-variant-[0-9a-f]{8,64}\.html|\.kinetix/variants/[0-9a-f]{8,64}\.json"
+)
+
+
+def clean_parts(name: str, *, parents: bool = False) -> list[str] | None:
+    """The segments of a relative path, or None if it could name anything but a file under its
+    folder: absolute, drive (`C:`), UNC (`//host`, `\\\\host`), ADS (`a::$DATA`), backslash,
+    dotfile, alias. ``parents``: `..` segments allowed (a media path an edit declares).
+    Pure text: a UNC path must never reach the file system (F-14: an SMB connect)."""
+    if not name or "\\" in name or ":" in name or "\0" in name or name.startswith("/"):
+        return None
+    parts = name.split("/")
+    if _OURS.fullmatch(name):
+        return parts
+    for part in parts:
+        if part == ".." and parents:
+            continue
+        if not part or part.startswith(".") or _ALIAS.search(part):
+            return None
+    return parts
+
+
+def inside(root: Path, parts: list[str]) -> Path | None:
+    """The file ``parts`` names under ``root`` if, links followed, it is still under it."""
+    target = root.joinpath(*parts).resolve()
+    return target if root in target.parents and target.is_file() else None
+
 
 Route = tuple[bytes, str]  # (body, content-type)
 # A handler answers GET <path>?<query>. It returns a body, or a file to stream (with
@@ -107,6 +170,9 @@ SHUTDOWN_POLL_S = 0.05  # how long closing a server may wait for its loop
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    # A page opens many connections at once; at the default backlog of 5 the rest wait out
+    # TCP's SYN retries (1 s, 2 s, ...): 150 connections took 11.6 s under a loaded gate.
+    request_queue_size = 128
 
     def __init__(
         self,
@@ -116,6 +182,7 @@ class _Server(ThreadingHTTPServer):
         mounts: Mapping[str, Path],
         handlers: Mapping[str, Handler],
         posts: Mapping[str, PostHandler],
+        csp: str,
     ) -> None:
         super().__init__((LOOPBACK, 0), _Handler)
         self.routes = dict(routes)
@@ -125,22 +192,53 @@ class _Server(ThreadingHTTPServer):
         self.sink = sink.resolve() if sink else None
         self.mounts = {f"/{name.strip('/')}/": folder.resolve() for name, folder in mounts.items()}
         self.record = Record()
+        self.csp = csp
+        self.token = secrets.token_hex(16)  # 128 bits, this server's lifetime only
+        port = self.server_address[1]
+        self.cookie = f"kx{port}"  # cookies ignore ports: one name per server
+        self.hosts = frozenset({f"{LOOPBACK}:{port}", f"localhost:{port}"})
+        self.origins = frozenset(f"http://{host}" for host in self.hosts)
+        self.slots = threading.BoundedSemaphore(MAX_THREADS)
+
+    def table(self) -> tuple[tuple[str, str], ...]:
+        """Every (method, path) this server answers: a route nobody listed cannot exist."""
+        rows = [("GET", path) for path in [*self.routes, *self.handlers]]
+        rows += [("POST", path) for path in self.posts]
+        rows += [("GET", f"{prefix}<file>") for prefix in self.mounts]
+        rows += [("GET", "/<file>")] if self.root else []
+        return (*rows, *([("PUT", f"{SINK_PREFIX}<name>")] if self.sink else []))
 
     def find(self, url_path: str) -> Path | None:
         """The file an (unquoted) URL path names: the edit's own first, then a mount's. An
         edit with its own `lib/` or `fonts/` folder was shadowed by ours (F-38)."""
-        places = [(self.root, url_path.lstrip("/"))]
+        places = [(self.root, url_path.removeprefix("/"))]
         for prefix, folder in self.mounts.items():
             if url_path.startswith(prefix):
                 places.append((folder, url_path[len(prefix) :]))
         for root, relative in places:
-            if root is None:
+            parts = clean_parts(relative)
+            if root is None or parts is None:
                 continue
-            target = (root / relative).resolve()
-            inside = target == root or root in target.parents  # blocks ../ traversal
-            if inside and target.is_file():
-                return target
+            found = inside(root, parts)
+            if found:
+                return found
         return None
+
+    def process_request(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
+    ) -> None:
+        if not self.slots.acquire(blocking=False):  # full: refuse rather than queue (F-15)
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(
+        self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
+    ) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
     def handle_error(
         self, request: socket.socket | tuple[bytes, socket.socket], client_address: object
@@ -158,35 +256,91 @@ class _Server(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    fresh_cookie = False  # this request proved the token explicitly: hand the page its cookie
+    unread = 0  # body bytes of this request nobody has read yet
+
     def log_message(self, format: str, *args: object) -> None:
         return  # quiet by design; failures surface as HTTP status codes to the caller
+
+    def setup(self) -> None:
+        super().setup()
+        self.connection.settimeout(SOCKET_TIMEOUT_S)  # read at connect time: tests shorten it
 
     @property
     def _app(self) -> _Server:
         return cast(_Server, self.server)
 
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        self.close_connection = True  # a malformed or unknown request: its body is unread
+        super().send_error(code, message, explain)
+
+    def _length(self) -> int | None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return None
+        return length if length >= 0 else None
+
+    def _admitted(self, *, write: bool) -> bool:
+        """The gate every request passes before any route runs (ADR-111). Refuses (and closes
+        the connection) unless the Host names this server and the token comes along: as the
+        `kx` query or header, or (reads only) the cookie those set. A write also needs the
+        token explicitly and no foreign Origin: a cookie is sent by the browser on its own."""
+        app = self._app
+        self.unread = self._length() or 0
+        if (self.headers.get("Host") or "").lower() not in app.hosts:
+            # DNS rebinding: a page on rebind.test:port is same-origin with this port.
+            self._send_text(HTTPStatus.MISDIRECTED_REQUEST, "unknown Host", send_body=True)
+            return False
+        query = parse_qs(urlsplit(self.path).query).get(TOKEN_QUERY, [""])[-1]
+        explicit = self.headers.get(TOKEN_HEADER) or query
+        proved = hmac.compare_digest(explicit.encode(), app.token.encode())
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie") or "")
+        except CookieError:
+            jar.clear()
+        held = app.cookie in jar and hmac.compare_digest(
+            jar[app.cookie].value.encode(), app.token.encode()
+        )
+        origin = self.headers.get("Origin")
+        if write and origin is not None and origin not in app.origins:
+            self._send_text(HTTPStatus.FORBIDDEN, "foreign origin", send_body=True)
+            return False
+        # Another port of this address is the same site: a page there (the Studio's player)
+        # carries our cookie on its sub-requests. Only navigations may lean on the cookie.
+        site = self.headers.get("Sec-Fetch-Site", "")
+        sideways = site in ("same-site", "cross-site") and (
+            self.headers.get("Sec-Fetch-Mode") != "navigate"
+        )
+        if not proved and (write or not held or sideways):
+            self._send_text(HTTPStatus.UNAUTHORIZED, "token required", send_body=True)
+            return False
+        self.fresh_cookie = proved and not held
+        return True
+
     def do_GET(self) -> None:
-        self._respond(send_body=True)
+        if self._admitted(write=False):
+            self._respond(send_body=True)
 
     def do_HEAD(self) -> None:
-        self._respond(send_body=False)
+        if self._admitted(write=False):
+            self._respond(send_body=False)
 
     def do_POST(self) -> None:
+        if not self._admitted(write=True):
+            return
         split = urlsplit(self.path)
         handler = self._app.posts.get(unquote(split.path))
-        length = int(self.headers.get("Content-Length") or 0)
-        if handler is None or not 0 <= length <= _MAX_POST:
+        length = self._length()
+        if handler is None:
             self._send_text(HTTPStatus.NOT_FOUND, "not found", send_body=True)
             return
-        # A web page on any other origin can POST to a loopback port (no CORS preflight for
-        # text/plain). Our pages are served by this server: a foreign Origin is refused, so a
-        # website can never draft, export or patch through a Studio left open. Tools without
-        # an Origin header (urllib, curl, tests) are local processes, already trusted.
-        origin = self.headers.get("Origin")
-        if origin is not None and origin != f"http://{LOOPBACK}:{self._app.server_port}":
-            self._send_text(HTTPStatus.FORBIDDEN, "foreign origin", send_body=True)
+        if length is None or length > _MAX_POST:
+            self._send_text(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too large", send_body=True)
             return
         body = self.rfile.read(length)
+        self.unread = 0
         query = {k: v[-1] for k, v in parse_qs(split.query).items()}
         try:
             payload, ctype = handler(query, body)
@@ -203,16 +357,21 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_PUT(self) -> None:
+        if not self._admitted(write=True):
+            return
         url_path = unquote(urlsplit(self.path).path)
         name = url_path.removeprefix(SINK_PREFIX)
         sink = self._app.sink
-        length = int(self.headers.get("Content-Length") or -1)
-        valid = sink is not None and url_path.startswith(SINK_PREFIX) and _SINK_NAME.match(name)
+        valid = sink is not None and url_path.startswith(SINK_PREFIX) and _SINK_NAME.fullmatch(name)
         if not valid or sink is None or not (sink / name).parent.is_dir():
             self._head(HTTPStatus.NOT_FOUND, "text/plain", 0, {})
             return
-        if length < 0:
+        if "Content-Length" not in self.headers or self._length() is None:
             self._head(HTTPStatus.LENGTH_REQUIRED, "text/plain", 0, {})
+            return
+        length = self._length() or 0
+        if length > MAX_SINK:  # refused before a byte of it is read
+            self._head(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "text/plain", 0, {})
             return
         # Write-then-rename: a reader must never see a partially received segment under
         # its final name, because a present file is trusted as a finished cache entry.
@@ -225,6 +384,7 @@ class _Handler(BaseHTTPRequestHandler):
                     break
                 out.write(chunk)
                 remaining -= len(chunk)
+        self.unread = 0
         if remaining:
             partial.unlink(missing_ok=True)
             self._head(HTTPStatus.BAD_REQUEST, "text/plain", 0, {})
@@ -233,6 +393,11 @@ class _Handler(BaseHTTPRequestHandler):
         self._head(HTTPStatus.NO_CONTENT, "text/plain", 0, {})
 
     def _head(self, status: HTTPStatus, ctype: str, length: int, extra: Mapping[str, str]) -> None:
+        if status >= 400 and 0 < self.unread <= _MAX_POST:
+            # Read (never parse) a small refused body before closing: a socket closed with
+            # bytes still unread is reset, and the client sees an abort, not our answer.
+            self.rfile.read(self.unread)
+            self.unread = 0
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(length))
@@ -240,7 +405,20 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if "Cross-Origin-Resource-Policy" not in extra:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")  # the token rides in page URLs
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if self.fresh_cookie and status < 400:
+            app = self._app
+            self.send_header(
+                "Set-Cookie", f"{app.cookie}={app.token}; Path=/; HttpOnly; SameSite=Strict"
+            )
+        if status >= 400:
+            # An early reply leaves the body unread: on a kept-alive connection those bytes
+            # would be parsed as the next request (F-13: a smuggled patch ran without Origin).
+            self.close_connection = True
+            self.send_header("Connection", "close")
         for key, value in extra.items():
             self.send_header(key, value)
         self.end_headers()
@@ -272,12 +450,20 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_file(answer, send_body=send_body)
             else:
                 body, ctype = answer
+                extra: dict[str, str] = {}
+                ours = ctype.startswith(("text/html", "text/javascript"))
+                if ours and TOKEN_SLOT.encode() in body:
+                    # Our own pages and the runtime say the token on their writes (the Studio's
+                    # edits, the export's uploads): it is in them, never in a file on disk.
+                    body = body.replace(TOKEN_SLOT.encode(), self._app.token.encode())
+                if ctype.startswith("text/html") and self._app.csp:
+                    extra["Content-Security-Policy"] = csp_for(self._app.csp, body)
                 # A script we make is data (timeline.json); the runtime is in every key already.
                 made = self.headers.get("Sec-Fetch-Dest") == "script" and url_path != "/kinetix.js"
                 if made:  # data made into a script
                     sha = hashlib.sha256(body).hexdigest()
                     self._app.record.add(unquote(self.path), Fetched("script", sha, None, b""))
-                self._head(HTTPStatus.OK, ctype, len(body), {})
+                self._head(HTTPStatus.OK, ctype, len(body), extra)
                 if send_body:
                     self.wfile.write(body)
             return
@@ -320,10 +506,10 @@ class _Handler(BaseHTTPRequestHandler):
         start, end = span if span else (0, size - 1)
         length = end - start + 1 if size else 0
         if span:
-            content_range = {"Content-Range": f"bytes {start}-{end}/{size}"}
+            content_range = {"Content-Range": f"bytes {start}-{end}/{size}", **_framable(ctype)}
             self._head(HTTPStatus.PARTIAL_CONTENT, ctype, length, content_range)
         else:
-            self._head(HTTPStatus.OK, ctype, length, {})
+            self._head(HTTPStatus.OK, ctype, length, _framable(ctype))
         if not send_body:
             return
         with file.open("rb") if data is None else io.BytesIO(data) as handle:
@@ -342,18 +528,48 @@ class _Handler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
 
 
+def csp_for(template: str, page: bytes) -> str:
+    """A page's Content-Security-Policy: ``template`` with its inline scripts allowed by hash
+    (no 'unsafe-inline': a script injected into the page does not run)."""
+    hashes = " ".join(
+        f"'sha256-{base64.b64encode(hashlib.sha256(code).digest()).decode()}'"
+        for code in _INLINE_SCRIPT.findall(page)
+    )
+    return template.replace(CSP_SCRIPTS, hashes)
+
+
+def _framable(ctype: str) -> dict[str, str]:
+    """An edit's page may be framed by the Studio, which is on another port of loopback (and
+    nothing else: a rebound name is not loopback). Chrome refuses to frame a document from
+    another port under COEP unless it says CORP cross-origin (measured: ERR_BLOCKED_BY_RESPONSE
+    with same-site). Reading it still needs this server's token."""
+    if not ctype.startswith("text/html"):
+        return {}
+    return {
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Content-Security-Policy": f"frame-ancestors 'self' http://{LOOPBACK}:* http://localhost:*",
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class LocalServer:
     port: int
     record: Record  # what the page it serves fetched
     find: Callable[[str], Path | None]  # the file an unquoted URL path names
+    token: str  # this server's secret: `url()` carries it, so a page we open is let in
+    table: tuple[tuple[str, str], ...]  # every (method, path) it answers
+    player: LocalServer | None = None  # the Studio's: the server its edit plays on
 
     @property
     def origin(self) -> str:
         return f"http://{LOOPBACK}:{self.port}"
 
     def url(self, path: str = "/") -> str:
-        return f"{self.origin}/{path.lstrip('/')}"
+        """A URL that is let in: the token rides in the query (the server answers with a
+        SameSite=Strict cookie for the page's own sub-requests)."""
+        path, hash_, fragment = path.lstrip("/").partition("#")
+        joiner = "&" if "?" in path else "?"
+        return f"{self.origin}/{path}{joiner}{TOKEN_QUERY}={self.token}{hash_}{fragment}"
 
     def page(self, name: str) -> str:
         """The URL of a file by its name: `take #2.html` is not a path and a fragment (F-37)."""
@@ -369,6 +585,7 @@ def serve(
     mounts: Mapping[str, Path] | None = None,
     handlers: Mapping[str, Handler] | None = None,
     posts: Mapping[str, PostHandler] | None = None,
+    csp: str = "",
 ) -> Generator[LocalServer]:
     """Serve ``routes`` and/or files under ``root`` on an ephemeral loopback port.
 
@@ -376,8 +593,10 @@ def serve(
     ``mounts``: URL prefix -> directory, e.g. {"assets": proxy_dir} serves /assets/<file>.
     ``handlers``: exact path -> function(query) for dynamic GET endpoints.
     ``posts``: exact path -> function(query, body) for POST endpoints (Studio edits).
+    ``csp``: Content-Security-Policy of the HTML pages handlers make (`CSP_SCRIPTS` in it
+    becomes the hashes of the page's inline scripts).
     """
-    server = _Server(routes or {}, root, sink, mounts or {}, handlers or {}, posts or {})
+    server = _Server(routes or {}, root, sink, mounts or {}, handlers or {}, posts or {}, csp)
     # shutdown() waits for serve_forever's next poll: at the default 0.5 s every closed tab
     # (a session keeps 4, so each new edit closes one) cost ~0.25 s on average, measured
     # 290 -> 513-800 ms per look at a fresh edit (bench/bench_look.py). An idle wake-up
@@ -388,7 +607,9 @@ def serve(
     )  # fmt: skip
     thread.start()
     try:
-        yield LocalServer(server.server_address[1], server.record, server.find)
+        yield LocalServer(
+            server.server_address[1], server.record, server.find, server.token, server.table()
+        )
     finally:
         server.shutdown()
         server.server_close()
