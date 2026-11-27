@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import soxr
-from beat_this.inference import Audio2Beats  # ty: ignore[import-not-found]
+from beat_this.inference import Audio2Beats  # ty: ignore[import-not-found, unused-ignore-comment]
 
 from kinetix import ears, taste
 

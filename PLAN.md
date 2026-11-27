@@ -239,7 +239,8 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   - A comment re-rendered 2 ae_showcase segments at first: the first load of a fresh browser let the edit
     measure type before its typeface came. Families an edit names now load first; 18 loads in 6 browsers
     plan alike, and a comment renders 0.
-  - Gate: 446 green in **142-160 s** (limit 150: MISSED at times; main took 120-137 s the same hour). Mutants: 61 of 61. Showcase look unchanged: 70 + 70
+  - Gate: 446 green in **142-160 s**, final run 11-27 **152 s** (limit 150: MISSED by 2 s; main took 120-137 s
+    the same hour). Mutants: **61 of 61** killed for the right reason (642 s, 11-27). Showcase look unchanged: 70 + 70
     rendered frames equal to main's.
 - F-04, F-05, F-08, F-09, F-12, F-37, F-38, F-39, F-43. The server records (path -> sha256) of every
   same-origin byte a page load fetched; DOM/canvas layers bind to the closure of what they can see

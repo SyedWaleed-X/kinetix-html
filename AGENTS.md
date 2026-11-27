@@ -111,7 +111,7 @@ Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.
 | Studio playback of a showcase edit | 60 fps | 4-29 fps: OVER (F-31) |
 | Lyrics of an 81 s song, cold / cached | < 60 s / < 0.5 s | 37.8 s / 0.05 s |
 | Any capability reply | < 4K chars | ingest of 7-9 clips 4.7-5.4K: OVER |
-| Full test suite, `-n 3` | < 2.5 min, all green | 2.4-2.7 min, 446 green (Chrome 158, V11-12): OVER at times (main 2.0-2.3 the same hour) |
+| Full test suite, `-n 3` | < 2.5 min, all green | 2.4-2.7 min, 446 green, last 152 s; mutants 61 of 61 (Chrome 158, V11-12): OVER at times (main 2.0-2.3 the same hour) |
 
 ## How we work (this loop produced every win so far)
 1. **Understand.** Read the code. Search primary sources for fast-moving APIs: WebCodecs, MCP,
