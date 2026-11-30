@@ -110,6 +110,8 @@
 - ADR-109 Identity closure: segments are bound to the bytes they can see, as served
 - ADR-110 Purity is probed on every export; a wrong word raises; timers and dates are virtual
 - ADR-111 Locked door: one gate on every loopback server; the edit plays on its own origin
+- ADR-112 Gemini hearing: the vocal stem to Gemini when keyed; two clocks fused; stdlib HTTP, no SDK
+- ADR-113 Standards by evidence: SECURITY.md and the living EDIT_PLAN.md in; Hypothesis, CI and a trace deferred
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -888,3 +890,58 @@ CSP of its own yet, so what it reads it could send on.
 Revisit: if the Studio is ever served beyond loopback (then TLS and real sign-in), or a browser stops
 sending Sec-Fetch-Site (then reads from another port need the explicit token always), or edits from
 strangers become a use case (then a connect-src CSP on edit pages).
+
+**ADR-112: Gemini hearing (2026-11-30, branch v1.1/gemini-hearing)**
+Decision: when `GEMINI_API_KEY` is set, `lyrics.transcribe` (so `captions(song=true)` and the
+Studio's WORDS) sends our vocal stem (16 kHz mono MP3) to Gemini 3.5 Transcribe with word
+timestamps. Its words are shared out to our sung spans and timed by our aligner. Then `fuse`
+keeps the aligner's time where Gemini's own time agrees within 0.15 s, and takes Gemini's where
+they disagree. Models are tried in `gemini.MODELS` order; a 429, 5xx, timeout or unreadable
+answer moves on and is named. With no key, or every model failing, we use the local Qwen3-ASR
+and the note says what it fell back from. The cache key is (stem sha via song sha + VERSION,
+model, PROMPT_VERSION), words only. The memo names the hearer. The key goes only in the
+`x-goog-api-key` header. The request is stdlib `urllib` (no google-genai SDK, no dependency).
+`gemini-api-cli` 0.5.0 (sha256-checked, in gitignored `tools/`) is for people and probes; the
+editor never runs it. `doctor` lists the key's live models.
+Why (BENCHMARKS "Gemini hearing", 44-word key):
+- Fused: p90 22.0 -> 11.4 frames and worst word 53.6 -> 16.8. Qwen3-ForcedAligner, which is
+  speech-only, slipped whole sung segments by 1-4 s.
+- Text tied (WER 0.23-0.30).
+- The stem beat the mix (0.25 vs 0.52).
+- Cold 12.6 s vs 14.3 s.
+- Snapping and a fixed bias did not hold out of sample.
+- Free tier: neon/argon/carbon/Pro had 0 quota, and hydrogen and the Flash models answered 503
+  all day, so only transcribe and flash-lite heard audio. The SDK and CLI would add a
+  dependency or a subprocess for one POST.
+Revisit: when V11-02's CTC aligner lands (Gemini becomes its slip guard and text proposal),
+when hydrogen/neon answer on the key (rerun the bench), when a song with a second answer key
+exists (one song is one song), or when Google changes the Interactions wire shape (the
+loopback test pins it).
+
+**ADR-113: Engineering standards by evidence, not by fashion (2026-11-30)**
+Decision:
+- **In:** SECURITY.md (threat model, reporting, data that leaves the machine); the living
+  `EDIT_PLAN.md` with a `review` note when it is missing or older than edit.html /
+  timeline.json; `tools/` gitignored.
+- **Out for now:**
+  - Hypothesis (no dependency): 5 properties x 2,000 cases over assign, tidy, segments,
+    caption phrases and NMS found 0 bugs (`../kinetix-work/_gemini/fuzz_spike.py`, run with
+    `uv run --with hypothesis`).
+  - A GitHub CI workflow: the gate needs a GPU and Chrome; a lint-only CI cannot be proven
+    green here.
+  - A unified Chrome-trace waterfall: real value (stalls and overlap that `ms_per_frame`
+    averages hide), but it touches `kinetix.js` and export. It goes with V12-20's profiler
+    lane, spike first.
+Why: AGENTS "masterclass, not bloat". A practice earns a file only with a measurement or a
+real risk behind it.
+- SECURITY.md: a public repo with a real loopback threat model, and now audio that leaves
+  the machine.
+- EDIT_PLAN.md: the KX-COLD-20 and SHOWCASE45 forensics show plans held in context and then
+  lost.
+- The consult (asked of hydrogen; served by gemini-3.6-flash after hydrogen's 503s), checked
+  against our code: 4 of 8 suggestions already exist (parallel shader compile, zero-copy
+  `VideoFrame(canvas)`, changed-layer snapshots, batched patch). One would weaken law 3
+  (static checks instead of the purity probe). Its "+-1 frame" lyric recipe measured 25 %.
+  Kept: R11F_G11F_B10F and half-resolution intermediates as V12-20 candidates to measure.
+Revisit: when a bug escapes that a property test would have caught (then add Hypothesis with
+that test), when a Linux runner can run the slow tier (then CI), or at V12-20.

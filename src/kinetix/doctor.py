@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-from kinetix import ears, hardware, vendor
+from kinetix import ears, gemini, hardware, vendor
 from kinetix.browser import probe_browser
 from kinetix.proc import run, which
 
@@ -240,6 +240,28 @@ def check_audio() -> list[Check]:
     return checks
 
 
+def check_gemini(*, quick: bool) -> Check:
+    """Song lyrics are heard by Gemini when a key is set (ADR-112), else locally. Full doctor
+    asks the key's live model list (one GET, no quota) so a retired model shows up here."""
+    api_key = gemini.key()
+    if not api_key:
+        return Check("audio", "gemini hearing", "off", "optional: local Qwen3-ASR hears songs",
+                     gemini.KEY_FIX)  # fmt: skip
+    if quick:
+        return Check("audio", "gemini hearing", "ok", "key set (not checked with --quick)")
+    try:
+        live = set(gemini.live_models(api_key))
+    except gemini.GeminiError as err:
+        return Check("audio", "gemini hearing", "warn", f"key not usable: {err}", gemini.KEY_FIX)
+    gone = [m for m in gemini.MODELS if m not in live]
+    if len(gone) == len(gemini.MODELS):
+        why = f"none of {', '.join(gone)} listed: songs fall back to local hearing"
+        return Check("audio", "gemini hearing", "warn", why, "update kinetix (gemini.MODELS)")
+    detail = f"first: {next(m for m in gemini.MODELS if m in live)}"
+    return Check("audio", "gemini hearing", "warn" if gone else "ok",
+                 detail + (f"; not listed: {', '.join(gone)}" if gone else ""))  # fmt: skip
+
+
 def _whisper_device() -> Check:
     """Where whisper will run: CUDA needs a device and (Windows) CUDA 12 cuBLAS (ADR-045)."""
     why = ears.whisper_off_gpu()
@@ -279,6 +301,7 @@ def run_checks(*, quick: bool = False) -> list[Check]:
         check_gpu,
         check_vendor,
         check_audio,
+        lambda: check_gemini(quick=quick),
     ]
     if not quick:
         probes += [check_browser, check_export_canary, check_torch]

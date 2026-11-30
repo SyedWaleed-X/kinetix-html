@@ -242,6 +242,51 @@ skipped ("0.34 of onsets on the beat grid"): the ears call the 168 BPM track 112
 octave error); cuts are on the grid by construction (make_plan.py), not by lint.
 Loudness: -13.9 LUFS integrated, the limiter's -0.1 dBFS ceiling on the biggest hits.
 
+## Gemini hearing: lyrics shootout on the KX-COLD-20 song (2026-11-30, ADR-112)
+`bench/gemini_lyrics_bench.py` (+ `--rescore`) against the KX-COLD-20 answer key (44 words,
+song 19.53-40.70 s, 60 fps; local in `../kinetix-work/kx-cold-20/`). The key's onsets are
+themselves CTC-aligned, and its own notes put truth noise at +-2 (high), +-4 (medium) and +-6
+(low) frames. So "+-1 frame" can only be checked on the 9 high-confidence words.
+Scoring: a word matches only if it is the same word within 1 s. `wer` counts a word more than
+1 s off as wrong; `wer text` scores the words alone. Errors are |onset - truth| in frames at
+60 fps. Bias < 0 means early. Free-tier key, gemini-api-cli 0.5.0 wire shape (Interactions
+API, `store: false`).
+
+**Models on the key (live `models.list`, 65 models).** Docs: gemini-2.5-flash and -pro shut
+down 2026-12-01; omni-1.2-flash is video generation, not hearing.
+- gemini-4-neon, -argon, -carbon and every Pro model: 429 "limit: 0 input tokens per minute
+  on Free Tier" (Retry-After ~67 500 s).
+- gemini-4-hydrogen, 3.8/3.7/3.6/3.5-flash and flash-latest: 503 "high demand"
+  (Retry-After 30 s). Each failed 4 of 4 tries, 30 s apart, for both inputs.
+- Only gemini-3.5-transcribe and gemini-3.5-flash-lite answered audio.
+
+| Hearer (input) | timing | s | wer text | wer | median f | p90 f | max f | <= 1 f | bias f |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-ASR, local (stem) | Qwen3 aligner | 9.6 + 2.9 | **0.227** | 0.341 | 4.14 | 21.96 | 53.6 | 16 % | -3.5 |
+| gemini-3.5-transcribe (mix) | its own | 4.5 | 0.523 | 0.568 | 8.85 | 28.27 | 46.4 | 4 % | -8.9 |
+| gemini-3.5-transcribe (stem) | its own | 4.9 | 0.250 | 0.250 | 6.69 | **11.22** | **13.6** | 11 % | -6.6 |
+| gemini-3.5-transcribe (stem) | Qwen3 aligner | 4.9 + 3.1 | 0.273 | 0.318 | 7.29 | 25.25 | 35.3 | 9 % | -6.5 |
+| gemini-3.5-flash-lite (mix) | its own | 8.8 | 0.477 | 0.545 | 28.05 | 51.91 | 55.2 | 5 % | +28 |
+| gemini-3.5-flash-lite (stem) | its own | 13.5 | **0.205** | 0.295 | 19.32 | 38.60 | 58.3 | 0 % | +19 |
+| **gemini-3.5-transcribe (stem) + aligner, fused (shipped)** | both clocks, agree 0.15 s | 4.9 + 3.1 | 0.295 | 0.318 | **3.48** | **11.38** | 16.8 | 15 % | -3.4 |
+| Qwen3-ASR + aligner, fused with Gemini's clock | both clocks | 9.6 + 2.9 + 4.9 | 0.227 | 0.295 | 3.54 | 13.14 | 19.4 | 18 % | -3.4 |
+
+- **Gemini on the stem, not the mix:** WER 0.25 vs 0.52 (transcribe), 0.21 vs 0.48 (flash-lite).
+- **Text is a tie** (one or two words of 44). Gemini's measurable gain is a second,
+  independent clock. Qwen3-ForcedAligner is speech-only and slips whole sung segments by
+  1-4 s. Fusing the two clocks halves p90 (22.0 -> 11.4 f) and the worst word (53.6 ->
+  16.8 f). On the high-confidence words the median is 2.8 f (local 1.05).
+- **Integrated door, measured end to end:** `kinetix captions <song> --song` reproduces the
+  fused row exactly: 12.6 s cold with the stem cached (local 14.3 s), 0.1 s cached. No key
+  bytes in the cache (grep).
+- **Snap to vocal onsets** (librosa onset peaks, +-60 ms): raw 11 % -> 14 % within 1 f, p90
+  unchanged; hybrid no better. **Bias shift** (the -7 f median): in-sample median 6.7 ->
+  3.8 f, but a bias learned on the first half moves the second half only 7.0 -> 4.4 f. The
+  bias is not a constant, so we do not ship one.
+- **+-1 frame: not reached** by any method (best 25 % of words). The key's own noise is
+  +-2-6 f. The path there is V11-02's CTC aligner on known text, with this clock as its
+  slip guard.
+
 ## KinetixHTML's own budgets (regression guards; moved from AGENTS.md 2026-11-24)
 Beat them, never silently lose them. AGENTS.md keeps the eight that matter most; the decisions
 behind each number are in DECISIONS.md (ADR-042 review loop, ADR-044 proxies, ADR-045 GPU whisper).

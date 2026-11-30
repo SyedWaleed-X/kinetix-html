@@ -14,6 +14,7 @@ aligner 2.5 GB, each freed before the next loads.
 
 from __future__ import annotations
 
+import difflib
 import gc
 import importlib.util
 import json
@@ -24,18 +25,19 @@ from typing import Any
 
 import numpy as np
 
-from kinetix import cache, media, paths
+from kinetix import cache, gemini, media, paths
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
 
 LYRICS_FIX = "uv sync --extra lyrics"
-VERSION = 1  # bump when the words this module returns change
+VERSION = 2  # bump when the words this module returns change (2: the hearer is in the key)
 SR_SEP, SR_ASR = 44100, 16000
 CHUNK = 352800  # 8 s at 44.1 kHz: the checkpoint's training chunk
 OVERLAP = 2.0  # every sample separated twice: 1 s overlap halved the time but let one
 # false phrase through on an instrumental (DnB, 110.7 s); 2x gave 0 words on all three.
 SEP_BATCH = 4  # 8 measured no faster and 5.8 GB
+FUSE_AGREE_S = 0.15  # measured: 0.15-0.25 s best (median 3.5 f, p90 11.4 f); 0.4 s lets slips in
 SEGMENT_MAX_S = 12.0  # the aligner mis-times a window that starts long before the singing
 ASR_BATCH = 16  # decoding is CPU-bound (~2000 kernel launches/token): 16 cost about one
 CHECKPOINT = "lyrics/model_bs_roformer_ep_317_sdr_12.9755.ckpt"  # vendor.toml models.bs_roformer
@@ -62,6 +64,7 @@ class Heard:
     language: str
     vocals: str  # the cached vocal stem (WAV, 44.1 kHz stereo): reusable, exportable
     seconds: dict[str, float]  # per stage: separate / transcribe / align (0 = cached)
+    heard_by: str = "qwen3-asr"  # who heard the words; a fallback names what it fell back from
 
 
 def available() -> bool:
@@ -231,85 +234,183 @@ def _load(kind: str, where: tuple[str, str]) -> tuple[Any, Any]:
     return processor, cls.from_pretrained(name, dtype=torch.bfloat16).to("cuda").eval()
 
 
+def _asr(clips: list[np.ndarray]) -> list[tuple[str, str]]:
+    """(text, language) per clip from Qwen3-ASR, batched; one model resident."""
+    import torch
+
+    texts: list[tuple[str, str]] = []
+    if not clips:
+        return texts
+    processor, model = _load("Qwen3ASRForConditionalGeneration", ASR)
+    try:
+        with torch.inference_mode():
+            for i in range(0, len(clips), ASR_BATCH):
+                group = clips[i : i + ASR_BATCH]
+                inputs = processor.apply_transcription_request(audio=group, language=None)
+                inputs = inputs.to(model.device, model.dtype)
+                # <= 8 tokens per second of singing: a repetition loop cannot run to 512
+                # tokens (41 s for 2 words before this cap).
+                cap = int(8 * max(len(c) for c in group) / SR_ASR) + 16
+                ids = model.generate(**inputs, max_new_tokens=cap, do_sample=False)
+                for parsed in processor.decode(
+                    ids[:, inputs["input_ids"].shape[1] :], return_format="parsed"
+                ):
+                    texts.append((parsed["transcription"].strip(), parsed["language"] or "English"))
+    finally:
+        del model
+        _free()
+    return texts
+
+
+def align(
+    clips: list[np.ndarray], spans: list[tuple[float, float]], texts: list[tuple[str, str]]
+) -> list[tuple[float, float, str]]:
+    """Word times in song seconds: each clip's text forced-aligned on its own audio
+    (Qwen3-ForcedAligner, batched), repaired by `tidy`. An empty text aligns to nothing."""
+    import torch
+
+    words: list[tuple[float, float, str]] = []
+    todo = [k for k, (t, _) in enumerate(texts) if t]
+    if not todo:
+        return words
+    processor, model = _load("Qwen3ASRForTokenClassification", ALIGNER)
+    try:
+        with torch.inference_mode():
+            for i in range(0, len(todo), ASR_BATCH):
+                ks = [
+                    k
+                    for k in todo[i : i + ASR_BATCH]
+                    if processor.split_words_for_alignment(texts[k][0])
+                ]
+                if not ks:
+                    continue
+                inputs, lists = processor.prepare_forced_aligner_inputs(
+                    audio=[clips[k] for k in ks], transcript=[texts[k][0] for k in ks],
+                    language=[texts[k][1] or None for k in ks],
+                )  # fmt: skip
+                inputs = inputs.to(model.device, model.dtype)
+                stamps = processor.decode_forced_alignment(
+                    logits=model(**inputs).logits,
+                    input_ids=inputs["input_ids"],
+                    word_lists=lists,
+                    timestamp_token_id=model.config.timestamp_token_id,
+                )
+                for k, st in zip(ks, stamps, strict=True):
+                    off = spans[k][0]
+                    aligned = [(off + x["start_time"], off + x["end_time"], x["text"]) for x in st]
+                    words += tidy(aligned, first=True)
+    finally:
+        del model
+        _free()
+    return sorted(words)
+
+
+def assign(heard: list[tuple[float, float, str]], spans: list[tuple[float, float]]) -> list[str]:
+    """Another hearer's words shared out to our sung spans, as one text per span: each word
+    goes to the span holding its start (0.4 s slack: Gemini's own times run up to ~0.3 s off),
+    else to the nearest span. Order within a span is the hearer's order."""
+    texts: list[list[str]] = [[] for _ in spans]
+    if not spans:
+        return []
+    for start, _, word in heard:
+        inside = [k for k, (a, b) in enumerate(spans) if a - 0.4 <= start <= b + 0.4]
+        k = (
+            inside[0]
+            if inside
+            else min(
+                range(len(spans)),
+                key=lambda j: min(abs(start - spans[j][0]), abs(start - spans[j][1])),
+            )
+        )
+        texts[k].append(word)
+    return [" ".join(t) for t in texts]
+
+
+def fuse(
+    aligned: list[tuple[float, float, str]],
+    heard: list[tuple[float, float, str]],
+    agree_s: float = 0.15,
+) -> list[tuple[float, float, str]]:
+    """Two independent clocks, reconciled per word. Words are paired by an order-preserving
+    sequence match (never by nearest time: a chorus repeats its words), then a pair keeps the
+    aligner's time when Gemini's own time is within `agree_s` (the aligner is sharper when it
+    holds) and takes Gemini's when they disagree (Qwen3-ForcedAligner is speech-only and can
+    slip a sung segment by 1-4 s). Words and their order never change; starts stay sorted."""
+
+    def norm(w: str) -> str:
+        return w.casefold().strip('.,!?;:"')
+
+    match = difflib.SequenceMatcher(
+        None, [norm(w) for *_, w in aligned], [norm(w) for *_, w in heard], autojunk=False
+    )
+    clock = {i: heard[j][0] for blk in match.get_matching_blocks()
+             for i, j in zip(range(blk.a, blk.a + blk.size), range(blk.b, blk.b + blk.size),
+                             strict=True)}  # fmt: skip
+    out: list[tuple[float, float, str]] = []
+    floor = 0.0
+    for i, (a, b, w) in enumerate(aligned):
+        g = clock.get(i, a)
+        start = max(floor, a if abs(g - a) <= agree_s else g)
+        out.append((round(start, 3), round(max(b - a + start, start + 0.05), 3), w))
+        floor = start
+    return out
+
+
+def _gemini_audio(vocals: Path, sha: str) -> Path:
+    """What Gemini hears: our vocal stem as 16 kHz mono 48 kb/s MP3 (cached), ~0.4 MB a minute,
+    so a whole song fits one inline request (the API caps a request at 20 MB). Measured on the
+    benchmark song: Gemini 3.5 Transcribe got WER 0.25 on the stem and 0.52 on the mix."""
+    out = cache.entry("stems", cache.key_of("gemini-in", VERSION, sha), ".16k.mp3")
+    if not out.is_file():
+        ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+        with cache.atomic_output(out) as tmp:
+            run_bytes([ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(vocals),
+                       "-ac", "1", "-ar", "16000", "-b:a", "48k", "-f", "mp3", "-y", str(tmp)],
+                      timeout=300.0)  # fmt: skip
+    return out
+
+
+def _gemini(vocals: Path, sha: str) -> tuple[gemini.Heard | None, str]:
+    """Gemini's words (cached answer first, the network only when a key is set) or None and
+    why not. No key and nothing cached: None, "" (the local path, nothing to report)."""
+    if not (gemini.key() or gemini.cached(sha)):
+        return None, ""
+    try:
+        audio = Path() if gemini.cached(sha) else _gemini_audio(vocals, sha)
+        return gemini.hear(audio, sha), ""
+    except gemini.GeminiError as err:
+        return None, f" (gemini fell back: {err})"
+
+
 def transcribe(src: Path) -> Heard:
-    """Word-timed lyrics of `src` (cached by content). First run: separation ~14 s per
-    minute + model loads ~15 s; then the words come from the cache."""
+    """Word-timed lyrics of `src`, cached by content and by who heard it. Gemini hears the
+    words when GEMINI_API_KEY is set (ADR-112), else Qwen3-ASR; our aligner times them either
+    way. First run: separation ~14 s per minute + model loads ~15 s; then from the cache."""
     info = media.probe(src)
-    memo = cache.entry("analysis", cache.key_of("lyrics", VERSION, info.sha256), ".lyrics.json")
     vocals, sep_s = separate(src)
+    started = time.perf_counter()
+    got, why = _gemini(vocals, info.sha256)
+    heard_by = f"{got.model}/p{gemini.PROMPT_VERSION}" if got else "qwen3-asr"
+    memo = cache.entry(
+        "analysis", cache.key_of("lyrics", VERSION, info.sha256, heard_by), ".lyrics.json"
+    )
+    heard_by += why
     if memo.is_file():
         body = json.loads(memo.read_text(encoding="utf-8"))
         words = [(float(a), float(b), str(w)) for a, b, w in body["words"]]
-        return Heard(
-            words,
-            body["language"],
-            str(vocals),
-            {"separate": sep_s, "transcribe": 0.0, "align": 0.0},
-        )
-    import torch
-
+        stages = {"separate": sep_s, "transcribe": 0.0, "align": 0.0}
+        return Heard(words, body["language"], str(vocals), stages, heard_by)
     voc = _decode(vocals, SR_ASR, 1)[0]
     spans = segments(voc)
     clips = [voc[int(a * SR_ASR) : int(b * SR_ASR)] for a, b in spans]
-    started = time.perf_counter()
-    texts: list[tuple[str, str]] = []
-    if clips:
-        processor, model = _load("Qwen3ASRForConditionalGeneration", ASR)
-        try:
-            with torch.inference_mode():
-                for i in range(0, len(clips), ASR_BATCH):
-                    group = clips[i : i + ASR_BATCH]
-                    inputs = processor.apply_transcription_request(audio=group, language=None)
-                    inputs = inputs.to(model.device, model.dtype)
-                    # <= 8 tokens per second of singing: a repetition loop cannot run to 512
-                    # tokens (41 s for 2 words before this cap).
-                    cap = int(8 * max(len(c) for c in group) / SR_ASR) + 16
-                    ids = model.generate(**inputs, max_new_tokens=cap, do_sample=False)
-                    for p in processor.decode(
-                        ids[:, inputs["input_ids"].shape[1] :], return_format="parsed"
-                    ):
-                        texts.append((p["transcription"].strip(), p["language"] or "English"))
-        finally:
-            del model
-            _free()
+    texts = [(t, "") for t in assign(got.words, spans)] if got else _asr(clips)
     asr_s = time.perf_counter() - started
     started = time.perf_counter()
-    words: list[tuple[float, float, str]] = []
-    todo = [k for k, (t, _) in enumerate(texts) if t]
-    if todo:
-        processor, model = _load("Qwen3ASRForTokenClassification", ALIGNER)
-        try:
-            with torch.inference_mode():
-                for i in range(0, len(todo), ASR_BATCH):
-                    ks = [
-                        k
-                        for k in todo[i : i + ASR_BATCH]
-                        if processor.split_words_for_alignment(texts[k][0])
-                    ]
-                    if not ks:
-                        continue
-                    inputs, lists = processor.prepare_forced_aligner_inputs(
-                        audio=[clips[k] for k in ks], transcript=[texts[k][0] for k in ks],
-                        language=[texts[k][1] for k in ks],
-                    )  # fmt: skip
-                    inputs = inputs.to(model.device, model.dtype)
-                    stamps = processor.decode_forced_alignment(
-                        logits=model(**inputs).logits,
-                        input_ids=inputs["input_ids"],
-                        word_lists=lists,
-                        timestamp_token_id=model.config.timestamp_token_id,
-                    )
-                    for k, st in zip(ks, stamps, strict=True):
-                        off = spans[k][0]
-                        aligned = [
-                            (off + x["start_time"], off + x["end_time"], x["text"]) for x in st
-                        ]
-                        words += tidy(aligned, first=True)
-        finally:
-            del model
-            _free()
-    words.sort()
-    language = max((lang for _, lang in texts), key=[lang for _, lang in texts].count, default="")
+    words = align(clips, spans, texts)
+    if got:  # a second, independent clock: catches the aligner's slipped segments
+        words = fuse(words, got.words, FUSE_AGREE_S)
+    langs = [lang for _, lang in texts if lang]
+    language = max(langs, key=langs.count, default="auto")
     with cache.atomic_output(memo) as tmp:
         tmp.write_text(json.dumps({"words": words, "language": language}), encoding="utf-8")
     return Heard(
@@ -317,4 +418,5 @@ def transcribe(src: Path) -> Heard:
         language,
         str(vocals),
         {"separate": sep_s, "transcribe": asr_s, "align": time.perf_counter() - started},
+        heard_by,
     )

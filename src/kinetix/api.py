@@ -1552,6 +1552,8 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     notes = list(judged.lint.notes)
     if not before:
         notes.append("first review of this edit: `changed_s` starts with the next one")
+    if stale := review_pass.plan_note(source.parent):
+        notes.append(stale)
     _keep_review(source, judged_state, judged.lint, moments, fps, str(sheet_path), str(map_path))
     return Review(
         score=judged.lint.score,
@@ -1832,7 +1834,8 @@ def captions(
     no line ending on "and"/"the"), each word timed in clip SECONDS. All phrases go to a
     JSON file (`out`, e.g. "my-edit/captions.json"); the reply previews a few. start/end:
     clip frames. Cost: whisper, ~1 min of speech/s on the GPU, then cached. song=true: lyrics
-    of music, even loud (vocals separated, Qwen3-ASR; ~14 s/min first). In the edit:
+    of music, even loud (vocals separated; heard by Gemini when GEMINI_API_KEY is set, else
+    Qwen3-ASR; ~14 s/min first; `notes` says who heard them). In the edit:
     `const lines = k.data('captions.json')`; per frame `K.captionInto(el, K.caption(seconds,
     lines.value))`.
     """
@@ -1846,6 +1849,9 @@ def captions(
                  for a, b, w in heard.words]  # fmt: skip
         frames, stamp = round(info.duration_s * fps), f"{info.sha256}-lyrics"
         notes.append(f"lyrics of {Path(src).name} ({heard.language}); vocals stem: {heard.vocals}")
+        remote = heard.heard_by.startswith("gemini")
+        sent = "; its vocals went to Google, not stored" if remote else ""
+        notes.append(f"heard by {heard.heard_by}{sent}: confirm the words before painting them")
     else:
         seen = analyze(src, words=True)
         full = json.loads(Path(seen.path).read_text(encoding="utf-8"))

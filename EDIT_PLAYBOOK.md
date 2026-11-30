@@ -4,6 +4,11 @@
 These are floors, not ceilings. If you know a better move, make it. Every rule has a reason, so break it when the reason points the other way, and do it on purpose. The user's instructions and assets always win.
 
 ## THE CARD (read this first; open a section when your plan touches it)
+0. **Plan before pixels; every choice has a why** (WORKFLOW "EDIT_PLAN.md").
+   - Write `<edit>/EDIT_PLAN.md` first: the arc, one palette and type pairing, the signature
+     motif, and a moments table (frame, lyric or beat, what happens, why there, what it makes
+     the viewer feel).
+   - It is a living plan: every fix after a look at frames updates its row in the same step.
 1. **Story first** (§1, §15).
    - Finish "the viewer should feel ___".
    - Write the one-sentence story (who the song's "I" is and what happens to them) and a

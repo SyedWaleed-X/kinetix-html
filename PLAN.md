@@ -315,6 +315,24 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 - **Known answer.** showcase45 plays >= 58 of 60 fps after caching; input -> new pixels < 100 ms on a
   draft; export right after caching <= 2 s.
 
+### V11-19 Gemini hearing + living plan · S-M · DONE 2026-11-30 (branch `v1.1/gemini-hearing`, not merged; ADR-112, 113)
+- **Done.**
+  - `kinetix.gemini`: stdlib HTTP, model fallback with reasons, a cache by (sha, model,
+    prompt version).
+  - `lyrics.transcribe`: the stem goes to Gemini when keyed; `fuse` reconciles two clocks.
+  - `doctor`: live model list.
+  - `captions` notes name the hearer and what left the machine.
+  - SECURITY.md; EDIT_PLAN.md in WORKFLOW, PLAYBOOK Card 0 and SKILL; a `review` note.
+  - `bench/gemini_lyrics_bench.py`.
+- **Numbers (BENCHMARKS "Gemini hearing"):**
+  - Fused p90 22.0 -> 11.4 frames, max 53.6 -> 16.8, median 4.1 -> 3.5.
+  - Text tied; +-1 frame not reached (best 25 %).
+  - 7 new tests, 2 s.
+- **Left:**
+  - Rerun the bench when hydrogen/neon answer the key (503 / 0 quota all day).
+  - A second answer-key song.
+  - Gemini as V11-02's text proposal and slip guard.
+
 ---
 
 ## v1.1, continued: the earlier cards (V11-00 done; V11-01..03 partly done on `v1.1/V11-hear`)
@@ -646,7 +664,9 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   self-repetition.
 - **V12-19 `why(frame, x, y)` (M).** Pixel provenance from recorded commands; click-to-select in the
   Studio; agents ask for a pixel instead of reading the engine.
-- **V12-20 GPU frame profiler + pass fusion (M).** Timer queries per pass, a cost lane under the timeline
+- **V12-20 GPU frame profiler + pass fusion (M).** Spike first: one Chrome-trace `trace.json` (Python
+  passes, ffmpeg, decode, record/prepare/draw/capture per segment) to show stalls the `ms_per_frame`
+  averages hide; measure R11F_G11F_B10F and half-resolution intermediates (ADR-113). Timer queries per pass, a cost lane under the timeline
   (ms per segment, worst pass named), automatic fusion of per-pixel posts, per-shot shader variants
   instead of one 290-line branchy shader. Warm ae_showcase: 54 fps, 3D engine at 100 %. Target >= 100 fps.
 

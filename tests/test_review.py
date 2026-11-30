@@ -214,3 +214,17 @@ def test_notes_come_first_and_notes_on_one_frame_share_a_tile() -> None:
     notes = [(m.frame, m.why) for m in picked if m.why.startswith("note")]
     assert notes == [(400, "note #0 #1: bigger title"), (900, "note #2: slower")]
     assert all(m.frame != 401 for m in picked), "a finding a frame from a note adds no tile"
+
+
+def test_the_living_plan_is_checked_against_the_code_it_explains(tmp_path: Path) -> None:
+    import os
+
+    (tmp_path / "edit.html").write_text("<p>", encoding="utf-8")
+    assert review.plan_note(tmp_path).startswith("no EDIT_PLAN.md")
+    plan = tmp_path / review.PLAN_FILE
+    plan.write_text("# arc", encoding="utf-8")
+    old = plan.stat().st_mtime - 60
+    os.utime(plan, (old, old))
+    assert "older than edit.html" in review.plan_note(tmp_path)
+    plan.write_text("# arc, updated with the fix", encoding="utf-8")
+    assert review.plan_note(tmp_path) == ""

@@ -57,3 +57,6 @@ starter-clips*/
 
 # Per-edit state (patch history, last review with local paths): never shared
 .kinetix/
+
+# Local tool binaries (gemini-api-cli etc.): fetched per machine, never committed (ADR-112)
+tools/

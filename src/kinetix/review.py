@@ -12,10 +12,12 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
+from pathlib import Path
 
 import cv2
 import numpy as np
 
+PLAN_FILE = "EDIT_PLAN.md"  # the edit's living plan: arc, look, motif, every moment's why
 MAX_MOMENTS = 24  # tiles in one sheet: 6 x 4 at 320 px reads at 1600 px wide
 MAP_WIDTH = 1600
 PER_RULE = 4  # sheet tiles per lint rule; the map shows every finding
@@ -273,3 +275,18 @@ def cut_at(frame: int, starts: list[tuple[int, int]]) -> int:
     there are none or the frame is before the first."""
     i = bisect_right([f for f, _ in starts], frame) - 1
     return starts[i][1] if i >= 0 else -1
+
+
+def plan_note(folder: Path) -> str:
+    """A review note when the edit's living plan is missing or older than the code and data
+    it explains (EDIT_PLAYBOOK Card 0): intent and pixels must not drift apart. "" = in step."""
+    plan = folder / PLAN_FILE
+    if not plan.is_file():
+        return (f"no {PLAN_FILE}: write the arc, look, motif and each moment's why before "
+                "building (WORKFLOW stage 4)")  # fmt: skip
+    built = [folder / n for n in ("edit.html", "timeline.json") if (folder / n).is_file()]
+    newer = [f.name for f in built if f.stat().st_mtime > plan.stat().st_mtime + 1.0]
+    if newer:
+        return (f"{PLAN_FILE} is older than {' and '.join(newer)}: update the moments you "
+                "changed and why (living plan)")  # fmt: skip
+    return ""

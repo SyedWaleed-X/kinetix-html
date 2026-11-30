@@ -125,8 +125,10 @@ exists before `K.edit`, so it can size the edit).
    "[0, 0.5, 1]"`), a GSAP title. It lints 100.
    Export it (~10 s from clips to MP4), look, then rewrite what is generic: the idea, the
    title, the footage choices, the look. A draft is a floor.
-2. Plan the contrast before the effects: where it breathes, where it hits (drops, impacts).
-   Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
+2. Write `EDIT_PLAN.md` in the edit folder first (WORKFLOW: arc, look, motif, a moments table
+   with each moment's why). Plan the contrast before the effects: where it breathes, where it
+   hits. Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
+   When a frame check changes a cut or shader, change its EDIT_PLAN.md row in the same step.
 3. Write `edit.html`. `render-frames` the frames that matter; for motion and timing,
    `export` then `inspect-frames out.mp4 "<hit-6>-<hit+20>:2"` and **look**.
 4. Re-export after every change: only the 1-second segments whose draw commands changed
