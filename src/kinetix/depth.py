@@ -23,7 +23,7 @@ import json
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -31,7 +31,8 @@ import numpy as np
 
 from kinetix import cache, media, paths, proxy, vendor
 from kinetix.errors import KinetixError
-from kinetix.proc import feed
+from kinetix.media import FFMPEG_FIX
+from kinetix.proc import feed, require, run_bytes
 
 if TYPE_CHECKING:
     import torch
@@ -48,8 +49,23 @@ OVERLAP = 10  # leading slots of each window refilled with the previous window's
 KEYFRAMES = (0, 12, 24, 25, 26, 27, 28, 29, 30, 31)  # 0 = shot anchor, 12 = scale ref, 24.. = tail
 BLEND = 8  # trailing frames cross-faded between consecutive windows
 RANGE_RADIUS = 15  # frames each side over which the 2nd/98th percentile range is averaged
+LEVEL_SAMPLES = 8  # frames whose depth levels the reply lists (evenly spaced in the range)
+LEVEL_WIDTH = 160  # px: a percentile does not need the full picture
 MEAN = (0.485, 0.456, 0.406)
 STD = (0.229, 0.224, 0.225)
+
+
+@dataclass(frozen=True, slots=True)
+class Level:
+    """Depth values (0..1, 1 = near) of one frame of the depth video, read back from the
+    file: a focus or fog value is chosen from these, not guessed (KX-COLD-20 guessed 0.18,
+    then 0.82)."""
+
+    frame: int  # clip frame
+    far: float  # 10th percentile: the background
+    mid: float  # median
+    near: float  # 90th percentile: the closest things
+    center: float  # median of the middle third of the picture: usually the subject
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +85,9 @@ class Depth:
     processing_fps: float
     peak_vram_mb: int
     cache_hit: bool
+    # Sampled from the written video, cached or fresh. focus = levels[i].center keeps the
+    # subject sharp; fog between far and mid hazes the background only.
+    levels: list[Level] = field(default_factory=list)
 
 
 def model_size(width: int, height: int) -> tuple[int, int]:
@@ -261,6 +280,31 @@ def _load_model() -> torch.nn.Module:
     return model.cuda().eval()
 
 
+def levels(video: Path, start: int, frames: int, size: tuple[int, int]) -> list[Level]:
+    """Far/mid/near/center depth of LEVEL_SAMPLES frames of a depth video whose frame k is
+    clip frame ``start + k``: one ffmpeg call decodes them, small and gray."""
+    picks = sorted({round(i * (frames - 1) / max(LEVEL_SAMPLES - 1, 1)) for i in range(
+        min(LEVEL_SAMPLES, frames))})  # fmt: skip
+    width = LEVEL_WIDTH
+    height = max(2, round(width * size[1] / size[0] / 2) * 2)
+    chosen = "+".join(rf"eq(n\,{k})" for k in picks)  # a filtergraph comma, escaped
+    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video), "-vf",
+           f"select={chosen},scale={width}:{height}:flags=area", "-fps_mode", "passthrough",
+           "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]  # fmt: skip
+    raw = run_bytes(cmd, timeout=120.0)
+    if len(raw) != len(picks) * width * height:
+        raise KinetixError(f"decoded {len(raw)} bytes of {video.name}, wanted {len(picks)} frames")
+    grays = np.frombuffer(raw, np.uint8).reshape(len(picks), height, width)
+    found: list[Level] = []
+    for k, gray in zip(picks, grays, strict=True):
+        far, mid, near = np.quantile(gray, (0.1, 0.5, 0.9))
+        box = gray[height // 3 : 2 * height // 3, width // 3 : 2 * width // 3]
+        values = (float(far), float(mid), float(near), float(np.median(box)))
+        found.append(Level(start + k, *(round(v / 255, 2) for v in values)))
+    return found
+
+
 def depth(src: Path, start: int, end: int, cuts: list[int]) -> Depth:
     """Depth video for clip frames [start, end) of ``src``; ``cuts`` from the analysis."""
     info = media.probe(src)
@@ -280,7 +324,9 @@ def depth(src: Path, start: int, end: int, cuts: list[int]) -> Depth:
     out, meta = cache.entry("depth", key, ".mp4"), cache.entry("depth", key, ".json")
     if out.is_file() and meta.is_file():
         saved = json.loads(meta.read_text(encoding="utf-8"))
-        return replace(Depth(**saved, cache_hit=False), cache_hit=True)
+        saved.pop("levels", None)  # always read back from the video itself
+        found = levels(out, start, end - start, (built.width, built.height))
+        return replace(Depth(**saved, cache_hit=False), cache_hit=True, levels=found)
 
     vendor.require_tier(REPOS, MODEL_FILES, DEPTH_FIX)
     import torch
@@ -321,4 +367,5 @@ def depth(src: Path, start: int, end: int, cuts: list[int]) -> Depth:
     with cache.atomic_output(meta) as tmp_meta:
         saved = {k: v for k, v in asdict(result_depth).items() if k != "cache_hit"}
         tmp_meta.write_text(json.dumps(saved), encoding="utf-8")
-    return result_depth
+    found = levels(out, start, end - start, (built.width, built.height))
+    return replace(result_depth, levels=found)

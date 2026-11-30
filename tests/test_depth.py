@@ -94,4 +94,31 @@ def test_depth_pass_writes_a_cached_frame_exact_video(clip: Path, tmp_path: Path
     stream = json.loads(probe.stdout)["streams"][0]
     assert int(stream["nb_read_frames"]) == 60
     assert (stream["width"], stream["height"]) == (result.width, result.height)
-    assert api.depth_pass(str(clip), start=30, end=90).cache_hit
+    again = api.depth_pass(str(clip), start=30, end=90)
+    assert again.cache_hit and again.levels == result.levels and len(result.levels) == 8
+    assert all(0 <= lv.far <= lv.mid <= lv.near <= 1 for lv in result.levels)
+
+
+def test_levels_read_back_far_near_and_the_subject(tmp_path: Path) -> None:
+    """V11-08b: KX-COLD-20's agent had no depth values and guessed focus 0.18, then 0.82.
+    Known answer: a depth video whose left 30 % is 0.2 (far), right 30 % 0.8 (near) and
+    middle 0.5 (the subject) reads back as exactly that, at the requested clip frames."""
+    import numpy as np
+
+    from kinetix.proc import feed
+    from kinetix.proxy import Proxy, gray_video_command
+
+    w, h, frames = 320, 180, 40
+    plate = np.full((h, w), 0.5)
+    plate[:, : round(w * 0.3)], plate[:, round(w * 0.7) :] = 0.2, 0.8
+    gray = (plate * 255).round().astype(np.uint8).tobytes()
+    fake = Proxy(path="", index="", thumb="", audio="", codec="", width=w, height=h,
+                 fps_num=30, fps_den=1, frames=frames, encoder="", decode="", seconds=0.0,
+                 speed_x=0.0, note="", cache_hit=False)  # fmt: skip
+    out = tmp_path / "depth.mp4"
+    assert feed(gray_video_command(fake, out), iter([gray] * frames)).ok
+    found = depth.levels(out, 100, frames, (w, h))
+    assert [lv.frame for lv in found] == [100, 106, 111, 117, 122, 128, 133, 139]
+    for lv in found:
+        assert abs(lv.far - 0.2) <= 0.02 and abs(lv.near - 0.8) <= 0.02, lv
+        assert abs(lv.center - 0.5) <= 0.02 and abs(lv.mid - 0.5) <= 0.02, lv

@@ -624,7 +624,8 @@ def depth_pass(src: str, start: int = 0, end: int = 0, out: str = "") -> Depth:
     layers. start/end: clip frames (end 0 = to the end). Cost: ~22 fps at 720p (GPU),
     cached. out: copy next to edit.html. In a draft: patch /cuts/i/depth = {"src": out,
     "start": start, "focus": 0.8, "blur": 12, "fog": 0.5} (focus may be k.key stops: a rack
-    focus). Own code: k.video(depth) and `textures: { depth: [d, f - start] }`.
+    focus). `levels`: far/mid/near/center (0..1) of 8 frames: focus = center keeps the
+    subject sharp. Own code: k.video(depth) and `textures: { depth: [d, f - start] }`.
     """
     analysis = analyze(src)
     cuts = [shot.start for shot in analysis.shots[1:]]
