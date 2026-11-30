@@ -199,3 +199,32 @@ def test_tools_list_order_is_the_registry_order_every_time() -> None:
     first = [str(tool["name"]) for tool in once]
     assert first == [capability.name for capability in CAPABILITIES]
     assert first[:3] == ["probe", "analyze", "ingest"], "a new tool goes at the end"
+
+
+def test_a_sheet_comes_back_inline_as_the_same_png(clip: Path) -> None:
+    """V11-08b item 11: no Read turn after a look. The image content is the file's bytes."""
+    import base64
+
+    async def look() -> tuple[dict[str, object], list[bytes]]:
+        async with Client(mcp_server.build()) as client:
+            result = await client.call_tool(
+                "inspect_frames", {"src": str(clip), "frames": "0-60:20"}
+            )
+            images = [base64.b64decode(c.data) for c in result.content if c.type == "image"]
+            return dict(result.structured_content or {}), images
+
+    body, images = asyncio.run(look())
+    assert images == [Path(str(body["path"])).read_bytes()]
+    assert images[0][:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_every_inline_image_field_exists_on_its_result() -> None:
+    import dataclasses
+    import inspect
+
+    for capability in CAPABILITIES:
+        returned = inspect.signature(capability.func, eval_str=True).return_annotation
+        fields = {f.name for f in dataclasses.fields(returned)}
+        assert set(capability.images) <= fields, (capability.name, capability.images)
+    assert {c.name for c in CAPABILITIES if c.images} == {
+        "inspect_frames", "render_frames", "review", "variants"}  # fmt: skip

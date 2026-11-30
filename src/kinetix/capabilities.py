@@ -22,6 +22,9 @@ from kinetix import api, inventory
 class Capability:
     name: str  # snake_case: the MCP tool name; the CLI command is the kebab-case form
     func: Callable[..., Any]
+    # Result fields holding a PNG the agent is meant to look at: MCP returns them inline as
+    # image content (V11-08b), saving the Read turn that followed every such call.
+    images: tuple[str, ...] = ()
 
     @property
     def cli_name(self) -> str:
@@ -36,19 +39,19 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("probe", api.probe),
     Capability("analyze", api.analyze),
     Capability("ingest", inventory.ingest),
-    Capability("inspect_frames", api.inspect_frames),
+    Capability("inspect_frames", api.inspect_frames, images=("path",)),
     Capability("rotoscope", api.rotoscope),
     Capability("depth", api.depth_pass),
     Capability("flow", api.flow),
     Capability("draft", api.draft),
     Capability("match_cuts", api.match_cuts),
     Capability("new_edit", api.new_edit),
-    Capability("render_frames", api.render_frames),
+    Capability("render_frames", api.render_frames, images=("path",)),
     Capability("export", api.export),
-    Capability("review", api.review),
+    Capability("review", api.review, images=("sheet", "map")),
     Capability("patch", api.patch),
     Capability("undo", api.undo),
-    Capability("variants", api.variants),
+    Capability("variants", api.variants, images=("sheet",)),
     Capability("captions", api.captions),
     Capability("faces", api.faces),
     Capability("fetch", api.fetch),

@@ -47,10 +47,11 @@ async def run_calls(url: str, calls: list[tuple[str, dict[str, Any]]]) -> list[d
         for tool, arguments in calls:
             wall, started = time.time(), time.perf_counter()
             result = await client.call_tool(tool, arguments)
-            text = " ".join(str(getattr(c, "text", c)) for c in result.content)
+            text = " ".join(str(c.text) for c in result.content if c.type == "text")
+            images = sum(c.type == "image" for c in result.content)
             rows.append({"tool": tool, "args": arguments, "error": result.is_error, "text": text,
-                         "structured": result.structured_content, "start": wall,
-                         "seconds": time.perf_counter() - started})  # fmt: skip
+                         "images": images, "structured": result.structured_content,
+                         "start": wall, "seconds": time.perf_counter() - started})  # fmt: skip
     return rows
 
 
@@ -68,7 +69,8 @@ def _show(row: dict[str, Any], full: bool) -> None:
         cut = f"\n[CUT at {SHOWN} of {len(body)} chars: --json prints all]"
         body = body[:SHOWN] + cut
     print(body)
-    print(f"[{row['tool']} via MCP: {row['seconds']:.2f} s, {len(row['text'])} chars]")
+    pictures = f", {row['images']} image(s) inline" if row.get("images") else ""
+    print(f"[{row['tool']} via MCP: {row['seconds']:.2f} s, {len(row['text'])} chars{pictures}]")
     if LOG:
         entry = {"tool": row["tool"], "args": row["args"], "start": round(row["start"], 3),
                  "end": round(row["start"] + row["seconds"], 3),

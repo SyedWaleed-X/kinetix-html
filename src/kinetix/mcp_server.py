@@ -6,16 +6,18 @@ A tool returns exactly the JSON the CLI prints with `--json`.
 
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import sys
 import threading
 from collections.abc import Awaitable, Callable, MutableMapping
+from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ImageContent, TextContent
 
 from kinetix import __version__, session
 from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
@@ -57,6 +59,13 @@ def _failed(error: KinetixError) -> CallToolResult:
     )
 
 
+def _png(path: str) -> ImageContent:
+    """A PNG the capability wrote, inline. 29 of SHOWCASE45's turns were a call followed by
+    a Read of its sheet: each a full turn of context (~16M input tokens in all, est. 10 %)."""
+    data = base64.b64encode(Path(path).read_bytes()).decode("ascii")
+    return ImageContent(type="image", data=data, mime_type="image/png")
+
+
 def _tool(capability: Capability) -> Callable[..., CallToolResult]:
     def tool(**arguments: object) -> CallToolResult:
         try:
@@ -69,9 +78,9 @@ def _tool(capability: Capability) -> Callable[..., CallToolResult]:
         # Compact text: the SDK's default text copy is indented JSON, 1.5x the structured
         # result, and the text is what most clients put in the model's context.
         text = json.dumps(result, separators=(",", ":"))
-        return CallToolResult(
-            content=[TextContent(type="text", text=text)], structured_content=result
-        )
+        content: list[TextContent | ImageContent] = [TextContent(type="text", text=text)]
+        content += [_png(str(result[k])) for k in capability.images if result.get(k)]
+        return CallToolResult(content=content, structured_content=result)
 
     mirror_signature(tool, capability, returns=dict[str, object])
     return tool
