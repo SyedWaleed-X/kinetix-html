@@ -78,6 +78,8 @@ def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> N
     first = api.review(str(edit))
     assert first.changed_s == [] and any("first review" in n for n in first.notes)
     rows = json.loads(Path(first.type).read_text(encoding="utf-8"))
+    state = (edit / "README.md").read_text(encoding="utf-8")
+    assert review.STATE_BEGIN in state and f"score {first.score}" in state
     assert isinstance(rows, list) and all({"frame", "box", "contrast"} <= set(r) for r in rows)
     why = {m.frame: m.why for m in first.moments}
     assert why.get(45) == "cut #2" and why.get(75) == "cut #3", why
@@ -243,3 +245,22 @@ def test_type_boxes_bound_the_cells_the_type_covers() -> None:
     assert row["box"] == [0.094, 0.5, 0.125, 0.111] and row["s"] == 0.5
     assert row["contrast"] == 6.67 and row["face_cover"] == 0.25
     assert api.type_boxes([{**sample, "cells": []}], 60.0)[0]["box"] is None
+
+
+def test_the_state_block_is_rewritten_in_place_and_the_rest_kept(tmp_path: Path) -> None:
+    """V11-08b item 12: README.md holds the edit's state for a fresh agent. Known answer: two
+    checkpoints leave one block (the second's lines) and every line the person wrote."""
+    from kinetix import project
+
+    (tmp_path / "edit.html").write_text("<html></html>", encoding="utf-8")
+    readme = tmp_path / "README.md"
+    readme.write_text("# My edit\nkeep this line\n", encoding="utf-8")
+    before = project.fingerprint(tmp_path / "edit.html")
+    review.checkpoint(tmp_path, ["- score 80"])
+    readme.write_text(readme.read_text(encoding="utf-8") + "and this one\n", encoding="utf-8")
+    review.checkpoint(tmp_path, ["- score 95", "- next: none"])
+    text = readme.read_text(encoding="utf-8")
+    assert text.count(review.STATE_BEGIN) == 1 and "score 80" not in text
+    assert "- score 95\n- next: none" in text
+    assert "keep this line" in text and "and this one" in text and "\r" not in text
+    assert project.fingerprint(tmp_path / "edit.html") == before, "notes are not inputs"

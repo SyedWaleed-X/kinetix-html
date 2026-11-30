@@ -290,3 +290,23 @@ def plan_note(folder: Path) -> str:
         return (f"{PLAN_FILE} is older than {' and '.join(newer)}: update the moments you "
                 "changed and why (living plan)")  # fmt: skip
     return ""
+
+
+STATE_BEGIN = "<!-- kinetix:state (written by review; edit outside these markers) -->"
+STATE_END = "<!-- /kinetix:state -->"
+
+
+def checkpoint(folder: Path, lines: list[str]) -> Path:
+    """Write the edit's state into its README.md between the STATE markers, keeping every
+    other line as the person or agent wrote it. A fresh agent resumes from this file under
+    ~200K context instead of replaying a long session (WORKFLOW rule 5)."""
+    readme = folder / "README.md"
+    block = "\n".join([STATE_BEGIN, *lines, STATE_END])
+    text = readme.read_text(encoding="utf-8") if readme.is_file() else f"# {folder.name}\n"
+    if STATE_BEGIN in text and STATE_END in text:
+        head, rest = text.split(STATE_BEGIN, 1)
+        text = head + block + rest.split(STATE_END, 1)[1]
+    else:
+        text = text.rstrip("\n") + "\n\n## State\n" + block + "\n"
+    readme.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
+    return readme

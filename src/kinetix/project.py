@@ -118,6 +118,12 @@ def runtime_hash() -> str:
     return hashlib.sha256(runtime_source()).hexdigest()[:16]
 
 
+# Notes about the edit, beside it, never its input: review writes its state into README.md
+# after every look (V11-08b), and counting them made the next export load the page again
+# for nothing (a one-change re-export is < 1 s). An edit must not k.data() these two.
+NOTES = frozenset({"README.md", "EDIT_PLAN.md"})
+
+
 def _files(edit: Path, exclude: Path | None) -> list[Path]:
     root = edit.parent
     skip = exclude.resolve() if exclude is not None else None
@@ -126,6 +132,7 @@ def _files(edit: Path, exclude: Path | None) -> list[Path]:
         for file in sorted(root.rglob("*"))
         # .kinetix* (edit history, variant pages) never changes what edit.html draws.
         if not file.relative_to(root).parts[0].startswith(HIDDEN)
+        and not (file.parent == root and file.name in NOTES)
         and file.is_file()
         and not (skip is not None and file.name == skip.name and file.resolve() == skip)
     ]

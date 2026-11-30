@@ -1612,6 +1612,15 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     if stale := review_pass.plan_note(source.parent):
         notes.append(stale)
     _keep_review(source, judged_state, judged.lint, moments, fps, str(sheet_path), str(map_path))
+    worst = inside[0] if inside else None
+    review_pass.checkpoint(source.parent, [
+        f"- reviewed {time.strftime('%Y-%m-%d %H:%M')}: score {judged.lint.score}, "
+        f"{sum(judged.lint.counts.values())} findings {dict(judged.lint.counts)}",
+        f"- export: {judged.lint.export} ({frames} frames, {judged.lint.cuts} cuts)",
+        f"- open notes from the Studio: {len(asked)}",
+        f"- next: {worst.message} (fix: {worst.fix})" if worst else "- next: no findings",
+        *(f"- {n}" for n in notes if n.startswith(("no EDIT_PLAN", "EDIT_PLAN"))),
+    ])  # fmt: skip
     boxes = type_boxes(judged.samples, fps)
     type_path = cache.entry("lint", cache.key_of("type-boxes", boxes), ".json")
     if not type_path.is_file():
