@@ -1,12 +1,10 @@
 # KX-COLD-20 brief (frozen)
 
 ## Inputs (copies in the run's `footage/`; originals are never touched)
-- `clip-A (5).mp4` (10.1 s) and `(15).mp4` (5.5 s): H.264 1080p, 23.976 fps.
-- `clip-B (100).mp4` (6.5 s), `(120).mp4` (5.8 s, ~6 hard cuts) and `(32).mp4`
-  (3.0 s): H.264 1080p, 23.976 fps.
-- `clip-C.mp4`: 52.9 s, AV1 720p60, Twixtor-blended cuts; the name says 4K, but it is
-  720p.
-- `song.mp3`: 81.1 s.
+Seven files: one 81.1 s song and six anime clips (H.264 1080p 23.976 fps, and one AV1 720p60
+Twixtor clip). Their names and paths are the user's library, so they live beside the answer
+key: `../kinetix-work/kx-cold-20/inputs.local.json` and `BRIEF.inputs.md` (read it into the
+agent's brief there). `inputs.json` here pins each one by sha256.
 
 ## The request, as the user types it
 > Make a 16:9 1080p60 edit to this song, from 19.53 s to 40.70 s (the build into the first
@@ -27,3 +25,5 @@
 - A fresh agent with no prior context, following the repo's own docs.
 - The OS file cache is not flushed (that needs admin). Footage copied just before the run
   reads warm.
+- **v1.1 brief, 2026-11-30.** Same footage (same sha256). The input list and file names moved to
+  `../kinetix-work/kx-cold-20/` because they name the user's library; nothing else changed.

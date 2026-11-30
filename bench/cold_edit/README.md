@@ -4,8 +4,9 @@ A fresh agent makes the same ~21 s lyric edit from cold footage. Run it at versi
 only: it costs ~150K agent output tokens and ~30 minutes. Results go in `BENCHMARKS.md`.
 
 ## What is frozen
-- **Inputs:** `inputs.json` lists 7 files by sha256, with paths relative to the user's arsenal
-  root.
+- **Inputs:** `inputs.json` pins 7 files by sha256 and size. Their names and paths under the
+  user's arsenal root live in `../kinetix-work/kx-cold-20/inputs.local.json` (the user's library
+  stays off GitHub).
 - **The brief:** `BRIEF.md`.
 - **The agent's prompt and the two scripted user notes:** `AGENT_PROMPT.md`.
 - **The answer key:** `truth.json`, in song seconds: the user-corrected word onsets, the

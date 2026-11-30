@@ -48,7 +48,9 @@ def env_script(run: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True, type=Path, help="what inputs.json paths are under")
+    parser.add_argument("--root", required=True, type=Path, help="what the local paths are under")
+    names = REPO.parent / "kinetix-work" / "kx-cold-20" / "inputs.local.json"
+    parser.add_argument("--names", type=Path, default=names, help="local names + paths by sha256")
     default_out = REPO.parent / "kinetix-work" / "kx-cold-20" / "runs" / date.today().isoformat()
     parser.add_argument("--out", type=Path, default=default_out, help="a new, empty run folder")
     args = parser.parse_args()
@@ -57,7 +59,14 @@ def main() -> None:
         raise SystemExit(f"{run} is not empty: pick a new --out")
     for sub in ("footage", "home", "edit", "logs"):
         (run / sub).mkdir(parents=True, exist_ok=True)
-    for item in json.loads((HERE / "inputs.json").read_text(encoding="utf-8")):
+    # The repo pins sha256 + size; the names (the user's library) stay local, matched by sha256.
+    local = {i["sha256"]: i for i in json.loads(args.names.read_text(encoding="utf-8"))}
+    for pinned in json.loads((HERE / "inputs.json").read_text(encoding="utf-8")):
+        if pinned["sha256"] not in local:
+            raise SystemExit(
+                f"{args.names} has no entry for {pinned['id']} ({pinned['sha256'][:12]})"
+            )
+        item = local[pinned["sha256"]]
         src: Path = args.root / item["under_root"]
         dst = run / "footage" / item["file"]
         shutil.copyfile(src, dst)

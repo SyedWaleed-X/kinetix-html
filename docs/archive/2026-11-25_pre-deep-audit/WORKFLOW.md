@@ -55,7 +55,7 @@ always**: never trade one away silently; say what you skipped and why.
 | 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit ~85 fps |
 
 ## Lyrics you can trust
-- Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: [lyric redacted].
+- Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: [lyric redacted 2026-11-30: lyrics stay in ../kinetix-work]
 - Get the published lyrics with ONE web search (title and artist from the file name or tags).
   Where the user has said what is sung, they win.
 - Align the corrected lines with the CTC aligner above: it gives real word times; keeping the

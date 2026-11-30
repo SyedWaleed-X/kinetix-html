@@ -61,24 +61,19 @@ always**: never trade one away silently; say what you skipped and why.
 | 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames` | lint + frames that pass the taste bar | review 3-13 s |
 | 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit: 64-85 fps; the first export ever with new shaders adds their compile (20-30 s) |
 
-## EDIT_PLAN.md: every choice has a why (every serious edit; not lyrics- or split-only jobs)
-Write it in the edit's own folder before the first line of edit.html. `review` notes when it
-is missing or older than edit.html / timeline.json. Keep it under ~80 lines:
-1. **Arc:** "the viewer should feel ___"; the one-sentence story; the energy curve per section
-   (motion, brightness, saturation, loudness), the last drop the peak (PLAYBOOK §16).
-2. **Look:** one palette (2 opposed families, black and white points), one type pairing with
-   sizes, one light direction. Name what you withhold until the peak.
-3. **Motif:** the one signature move, where it appears (2-4 times), and how it grows.
-4. **Moments table**, one row per cut, type entrance, hit or transition:
-   `frame | s | lyric word or beat | what happens | why here | what the viewer feels`.
-   Frames come from the measured grid and confirmed word onsets, never estimated.
-5. **Originality ledger:** the last three edits' idea, pairing and palette, and why this differs.
-**Living plan:** when a look at frames or `review` shows a weak spot, change EDIT_PLAN.md in the
-same step as the cut or shader: the row's new frame, what changed and why (one line). A
-moment whose why you cannot write is the weak spot: cut it or find its reason.
+## EDIT_PLAN.md: every choice has a why (serious edits)
+Write `<edit>/EDIT_PLAN.md` (<= 80 lines) before edit.html; `review` notes it missing or stale.
+1. **Arc:** "the viewer should feel ___", the one-sentence story, the energy per section; the
+   last drop peaks (PLAYBOOK §16).
+2. **Look:** one palette (2 opposed families), one type pairing, one light; what is withheld.
+3. **Motif:** the signature move, its 2-4 appearances, how it grows.
+4. **Moments:** `frame | lyric or beat | what happens | why here | what it makes them feel`,
+   frames from the measured grid and confirmed onsets. A moment with no why is the weak spot.
+**Living:** every fix after a frame check updates its row in the same step (new frame, why).
 
 ## Lyrics you can trust
-- Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: [lyric redacted].
+- Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: on the
+  KX-COLD-20 song it got two words of the hook wrong, and the user caught it.
 - Get the published lyrics with ONE web search (title and artist from the file name or tags).
   Where the user has said what is sung, they win.
 - Align the corrected lines with the CTC aligner above: it gives real word times; keeping the
