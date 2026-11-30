@@ -133,8 +133,8 @@ other paths are under `src/kinetix/`.
 | F-44 | P2 | Raw exceptions drop Studio sockets | `studio.py` handlers | `{}`, `[]`, `i="x"`, NUL path: "failed to fetch" | V11-14 |
 | F-45 | P2 | Truncated downloads cached as good; `feed` leaks ffmpeg on error; pins watcher keys by index; leading `-` paths; pipe + emoji UnicodeEncodeError | `fetch.py:165`, `proc.py:143`, `pins.py`, `media.py:196`, `cli.py` | each reproduced | V11-14 |
 | F-46 | P1 test | The render tests do not notice broken rendering formulas | `tests/` | 11 mutants of a COPY against 9 render/audio test files (green baseline): **6 survive**: `screen` -> add, `multiply` broken, opacity squared, rotation sign, `contain` = cover, `outCubic` wrong. 4 killed (video frame, LRU, DOM re-upload, shake); the 11th (edge fade) died for a wrong reason. The other 27 test files were not run; `screen`/`multiply` appear in no test at all | **FIXED** V11-11 (branch `v1.1/V11-11`): `bench/mutants.py`: 19 of 19 killed for the right reason, the 6 survivors included (each on its own assertion, control test green) |
-| F-47 | P2 AX | Docs contradicted each other (punch on every bar vs 2-4 moments; 5+ transitions vs small vocabulary; show vs hide unresolvable lyrics; boxes) and named one house style | EDIT_PLAYBOOK, SKILL | FIXED in docs 2026-11-25 except SKILL.md:292 examples | V11-08 |
-| F-48 | P2 AX | Mandated edit-path docs 42.7K chars (rule: 30K); review sheets up to 1940x2856 px | AGENTS, SKILL, `sheet.py:31` | docs FIXED 2026-11-30 (under 30K, tested); sheets open (08b item 6) | V11-08 |
+| F-47 | P2 AX | Docs contradicted each other (punch on every bar vs 2-4 moments; 5+ transitions vs small vocabulary; show vs hide unresolvable lyrics; boxes) and named one house style | EDIT_PLAYBOOK, SKILL | **FIXED** (docs 2026-11-25; SKILL pairings neutral V11-08b) | V11-08 |
+| F-48 | P2 AX | Mandated edit-path docs 42.7K chars (rule: 30K); review sheets up to 1940x2856 px | AGENTS, SKILL, `sheet.py:31` | **FIXED**: docs 2026-11-30 (under 30K, tested); sheets <= 1,000 px V11-08b (`sheet.fit`) | V11-08 |
 | F-49 | P2 | The draft uses burned-in credit bars and logos, and stretches four 3-9 s clips to 166 s (47 cuts from one clip) | `director.py` | starter-clips-draft frames 0, 200, 650, 750: white credit strip at the bottom edge, logo at the top | V12-18 |
 | F-50 | P3 | Dead code and shape: `captions._s`, `director.WHIP_HALF_FRAMES`; api.py 1,982 lines; `director.plan` CC 45; 42 `dict[str, Any]` | - | - | as touched |
 | F-51 | P1 UX | Rapid keys lose edits: each press posts at once with an index from the old model | `studio.html:292`, `:329-339` | 10 X presses on a 162-cut draft -> **1** cut deleted after 20 s, no message; a split mash behaves the same way (R). An index against a stale model can also hit the wrong cut | V11-14 |
@@ -582,16 +582,23 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   - ae_showcase's chorus re-expressed in <= 150 lines of data, frame-compared by eye.
   - KX-COLD-20 by a fresh agent with zero hand-written GLSL.
 
-### V11-08 Agent diet · M · split: 08a DONE 2026-11-30 (branch `v1.1/V11-08`, not merged; ADR-114), 08b open
+### V11-08 Agent diet · M · split: 08a DONE 2026-11-30 (ADR-114), 08b DONE 2026-12-01 except item 8 (branch `v1.1/V11-08b`, not merged; ADR-115)
 - **08a landed (numbers):** pre-read docs 49,678 -> under 30K chars, tested (`tests/test_doc_budget.py`,
   `bench/preread.py`; ENGINE.md holds the engine rules, SKILL §2 a signature card, §6 the old §2
   verbatim); `.mcp.json` (HTTP + `kinetix.mcp_auth` headersHelper, 0.19 s) and
   `mcp_call.py --batch/--describe/--json`: 10 calls 15.2 s -> 1.27 s, 1.45 s -> ~0.005 s per warm
   call; ingest reply 6,090 -> 1,769 chars on 10 real clips, < 4K for 300 (rows + `details`).
   Items 1, 2, 4, 10, the `--describe` and 4K-cut friction of 9 are done.
-- **08b (next):** items 3, 5, 6, 7 (check: the registry is a tuple, so tools/list is already
-  ordered; add a test), 8, 11-14, and 9's `depth` near/far. KX-COLD-20 is what proves the doc
-  cut pays in turns (ask the user before spending it, ~150K tokens).
+- **08b landed (numbers, each with a known-answer test red on the old code):** item 3 errors
+  with a fix 1 of 4 kinds -> 4 of 4 (`{message, fix}`, locked file named); 5 audio-only
+  analyze (120 BPM click: beats on the 30-frame pulse, = the video's in seconds) and captions
+  of a bare voice file; 6 sheets 1940 -> 996 px wide (~3.8K -> ~2.3K tokens for 48 frames);
+  7 tools/list pinned byte for byte; 9 depth far/mid/near/center (known plate 0.2/0.5/0.8
+  read back within 0.02); 11 four tools' PNGs inline (0 Read turns after a look); 12 review's
+  state block in README.md; 13 `batch` (= calls one by one) + review `type` JSON; 14 SKILL
+  neutral pairings and a test holding the SDK card to the runtime (mutant killed).
+  **Open:** item 8 (`run_script`) needs KX-COLD-20 (ask the user, ~150K tokens); per-word
+  type boxes and eye overlap need runtime measurement.
 - **Do.**
   1. A project `.mcp.json`, so Claude Code connects natively: no 1.1 s client spawn, and
      schemas in context. Keep the HTTP server for dogfooding.

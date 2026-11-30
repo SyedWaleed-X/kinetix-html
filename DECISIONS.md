@@ -113,6 +113,7 @@
 - ADR-112 Gemini hearing: the vocal stem to Gemini when keyed; two clocks fused; stdlib HTTP, no SDK
 - ADR-113 Standards by evidence: SECURITY.md and the living EDIT_PLAN.md in; Hypothesis, CI and a trace deferred
 - ADR-114 Agent diet: pre-read docs under a tested 30K; native `.mcp.json` over HTTP; ingest as rows + a details file
+- ADR-115 Agent diet II: errors are {message, fix}; pictures inline and <= 1,000 px; batch; audio-only analyze; state in README
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -962,3 +963,25 @@ Decision:
   and the full summary in a cached `details` file; rows stop at 3K chars with a note.
   10 real clips: 6,090 -> 1,769 chars; 300 clips stay < 4K.
 Revisit: when KX-COLD-20 shows a pointer costs more turns than the chars it saved.
+
+**ADR-115: Agent diet II: what an agent pays when a call fails, looks or repeats (2026-12-01, V11-08b)**
+Decision:
+- **Errors:** every tool error is `{message, fix}`, as structured content and as its text: a
+  capability's KinetixError, an OSError/ValueError/LookupError/TypeError mapped by
+  `errors.explained` (a locked file names the file and says close it), and the SDK's own schema
+  and unknown-tool refusals (rewritten by a server middleware). Before, any non-Kinetix
+  exception reached the agent as "Error executing tool X" and nothing else. The CLI uses the
+  same mapping; Studio bodies are parsed once (`studio.read_object`), never a dropped socket.
+- **Pictures:** `sheet.build` chooses the tile width (`sheet.fit`), so no sheet exceeds 1,000 px
+  (48 frames: 1940x1468 -> 996x1700, ~3.8K -> ~2.3K tokens, est. at w*h/750); inspect/render
+  default to 4 columns. inspect_frames, render_frames, review and variants return their PNGs
+  inline (Capability.images): no Read turn after a look. review's map stays 1,600 px (a time axis).
+- **Calls:** `batch` runs up to 12 calls in order in one turn; a failure is {message, fix} and
+  the rest still run. tools/list is pinned byte for byte (prompt-cache prefix).
+- **Data:** analyze/captions take audio-only files on the edit grid (1/60 s); depth replies
+  far/mid/near/center for 8 frames, read back from the depth video; review writes type boxes
+  (box, contrast, face cover per sampled frame) and the edit's state into README.md between
+  markers. README.md and EDIT_PLAN.md are notes, not inputs: not fingerprinted.
+- **Not done:** `run_script` (item 8) waits for KX-COLD-20 (the user's call, ~150K tokens);
+  per-word type boxes and eye overlap need runtime measurement (future card).
+Revisit: when KX-COLD-20 shows the turns these were meant to save were not saved.

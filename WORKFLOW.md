@@ -34,8 +34,9 @@ always**: never trade one away silently; say what you skipped and why.
 5. **Bounded replies** (< 4K chars); full results live in files you name.
    - **Cost = context x turns.** Send independent calls in one turn (`batch`; 84 % of turns in
      SHOWCASE45 held a single call). Never read a 100K engine to change a number. At each
-     stage's end write the edit's state to its README.md and continue in a fresh context under
-     ~200K tokens (estimated -63 % input tokens on SHOWCASE45).
+     stage's end write the edit's state to its README.md (`review` keeps a state block there
+     itself) and continue in a fresh context under ~200K tokens (estimated -63 % input tokens
+     on SHOWCASE45).
    - **A picture you looked at is not the export.** `render_frames` seeks directly; an impure
      scene shows something else there. Judge frames pulled from `out.mp4` with `inspect_frames`
      before you say done, and sample frames just after cuts and at the very end (black, frozen).

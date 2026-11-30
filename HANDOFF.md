@@ -1,36 +1,30 @@
 # HANDOFF (Last Updated: 2026-12-01)
 
-- **Phase:** V11-19 (Gemini hearing, living EDIT_PLAN.md) and **V11-08a Agent diet** are on `main`
-  and **pushed** (2026-12-01). History was rewritten once: no co-author trailers, no lyrics or library
-  names in any commit (tree unchanged; old local main kept as `backup/pre-rewrite-main`).
-  Commits carry NO co-author trailer from now on (ENGINE.md step 8).
-- **Gate:** 466 passed, 161 s (2026-12-01). Seen flaky under load once each: test_edit (dom phase 0),
-  test_preview (scrub-back null textContent); both pass alone.
-- **What landed (ADR-114):**
-  - Pre-read docs 49,678 -> under 30K chars, held by `tests/test_doc_budget.py` (HANDOFF <= 4K too).
-    Engine rules moved verbatim to `ENGINE.md`; SKILL §2 is a signature card, §6 the old §2.
-    Old docs: `docs/archive/2026-11-30_pre-diet/`.
-  - `.mcp.json`: Claude Code -> HTTP server :8765, header from `python -m kinetix.mcp_auth`.
-    Approve the project server once; untested from a live Claude Code restart (do it).
-  - `bench/mcp_call.py --batch/--describe/--json`; a cut over 4K is now named, never silent.
-  - `ingest` replies rows + `details` file (`kinetix.inventory`); `api.ingest` stays the full
-    summary for draft/Studio.
-- **Numbers:** 10 calls 15.2 s -> 1.27 s (batch); warm per-call client cost 1.45 s -> ~0.005 s;
-  ingest 10 real clips 6,090 -> 1,769 chars.
-- **Scratch:** `../kinetix-work/_v11_08/` (env.sh = its KINETIX_HOME, ingest before/after).
-- **Branches:** leave `v1.1/V11-hear` (worktree `.claude/worktrees/v11-hear`) alone.
-- **Gotchas:** ruff format keeps a file's first line ending: a CRLF file stays CRLF. Normalise.
-- **Next:** 1. V11-08b (prompt below). 2. V11-14 One writer (prompt: `git show fa3fe87:HANDOFF.md`),
-  parallel-safe with 08b except `api.py`. 3. V11-15.
-- **Read On Demand:** PLAN.md protocol + V11-08 card | ADR-114
-
-## Exact prompt for V11-08b
-Build V11-08b "Agent diet, part 2" in kinetix-html/. Read CLAUDE.md, AGENTS.md, ENGINE.md,
-HANDOFF.md, then PLAN.md's protocol and the V11-08 card. Branch v1.1/V11-08b from main.
-Do NOT push. In card order, each with a before/after number and a known-answer test:
-item 3 (every MCP error `{message, fix}`; a locked file names the file; studio.py json.loads),
-5 (captions on audio/`song=false`, analyze on audio-only), 6 (sheets <= 1,000 px wide),
-7 (a test pinning tools/list order), 9 (`depth` returns near/far), 11 (images inline),
-12-14; spike 8 (`run_script`) only with the KX-COLD-20 gate. Keep the gate no slower;
-wolf one-change <= 1.0 s. Scratch in ../kinetix-work/_v11_08b/ with its own KINETIX_HOME.
-Finish: ADR, card numbers, HANDOFF.md (<= 4K chars), local commit.
+- **Phase:** **V11-08b Agent diet II** done on branch `v1.1/V11-08b` (from main @ff4dd50), local
+  commits only: NOT merged, NOT pushed (the user decides). Item 8 (`run_script`) not done: it needs
+  KX-COLD-20 (~150K tokens; ask the user first).
+- **Gate:** green 2026-12-01 (ruff, format, ty, pytest -n 3); wolf one-change warm 0.946 s
+  (<= 1.0 s), cold 1.84 s.
+- **What landed (ADR-115):**
+  - Errors: every MCP/CLI error is `{message, fix}` (`errors.explained`; SDK refusals via a
+    middleware in `mcp_server`); a locked file is named (`cache.atomic_output`); Studio bodies via
+    `studio.read_object` (a bad body is a named 400).
+  - Pictures: `sheet.build(tiles(width), columns, widest)` picks the width, sheets <= 1,000 px
+    (`sheet.fit`); inspect/render default 4 columns. `Capability.images`: inspect_frames,
+    render_frames, review, variants return PNGs inline.
+  - `batch` capability (<= 12 calls, in order, failures as {message, fix}); tools/list pinned.
+  - analyze/captions take audio-only files (edit grid 1/60 s); depth `levels` far/mid/near/center
+    read back from the depth video; review writes `type` (type boxes JSON) and a state block in the
+    edit's README.md. README.md and EDIT_PLAN.md are no longer fingerprinted (`project.NOTES`).
+  - SKILL: neutral pairings (F-47); `test_doc_budget` holds SDK card == runtime exports.
+- **Numbers:** sheet 48 frames 1940x1468 -> 996x1700 (~3.8K -> ~2.3K tokens est.); error kinds
+  with a fix 1/4 -> 4/4; Read turns after a look -> 0.
+- **Scratch:** `../kinetix-work/_v11_08b/` (home/ = its KINETIX_HOME with vendor.toml; wolf copy;
+  gate.log; v11_14_prompt.txt).
+- **Branches:** leave `v1.1/V11-hear` alone. V11-14 touches `studio.py`, `cache.py`, `api.py`, all
+  changed here: branch it from `v1.1/V11-08b` (or from main once 08b is merged).
+- **Gotchas:** a bash heredoc with `'EOF'` inside a Python heredoc turns `\\n` into real newlines;
+  write such files with the edit tools. KINETIX_HOME needs a vendor.toml in it.
+- **Next:** 1. The user: merge 08b into main? push? 2. V11-14 One writer (prompt:
+  `git show fa3fe87:HANDOFF.md`, last section; base it as above). 3. V11-15.
+- **Read On Demand:** PLAN.md protocol + V11-08 / V11-14 cards | ADR-114, 115
