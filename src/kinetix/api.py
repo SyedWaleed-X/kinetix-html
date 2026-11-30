@@ -533,12 +533,10 @@ def _video_summary(source: Path, name: str, words: bool) -> ClipSummary:
 
 
 def ingest(folder: str, words: bool = False) -> Ingest:
-    """Start here with a folder of clips: probes, proxies and analyses every video and
-    audio file (cached by content) and returns per clip: shots, impacts, tempo, beat grid
-    and drops in seconds, plus a contact sheet PNG to look at. Cost: cold ~1-8 s per short
-    clip (~70 s for 20 minutes), cached ~50 ms. Clip `name`s are the k.video()/k.audio()
-    paths relative to the folder; `analysis` holds the full curves.
-    """
+    """The full per-clip summary of a folder (`draft` and the Studio read it): shots,
+    impacts, tempo, beat grid and drops in seconds, a contact sheet and the analysis path.
+    Probes, proxies and analyses every video and audio file, cached by content. Agents get
+    it as rows plus a details file: the `ingest` capability (`kinetix.inventory`)."""
     started = time.perf_counter()
     root = Path(folder)
     if not root.is_dir():

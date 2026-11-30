@@ -177,4 +177,4 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 ```
 
 295 tests with real browser and GPU checks, ~1.8 minutes on 3 workers. Start with
-[AGENTS.md](AGENTS.md) (how we work).
+[AGENTS.md](AGENTS.md) (how we work); engine work also [ENGINE.md](ENGINE.md).

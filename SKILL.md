@@ -148,7 +148,7 @@ exists before `K.edit`, so it can size the edit).
    Each finding has a time and a fix. Fix the worst rule, re-run.
    A score of 100 is the floor, not the goal: then look at frames and judge taste.
 
-## 2. SDK
+## 2. SDK card (signatures; the full reference is §6: open the part your plan uses)
 ```html
 <style> #title { width: 900px; font: 900 180px/0.85 "Archivo"; color: #f3efe8; } </style>
 <div id="title">THE WOLF</div>
@@ -160,162 +160,40 @@ exists before `K.edit`, so it can size the edit).
   k.audio('clips/a.mp4', { at: 0, gain: 1 });                        // mixed into the export
   const title = k.html('#title');           // a live DOM element as a texture
   const look = k.shader(`uniform float amt; vec4 pixel(vec2 uv) { return tex(uv) * amt; }`);
-  const grade = k.shader(`uniform float flash;
-    vec4 pixel(vec2 uv) { vec3 c = kx_grade(tex(uv).rgb, vec3(0.02), vec3(1.0), vec3(1.0), 0.9);
-                          return vec4(kx_invert(kx_grain(c, 0.04), flash), 1.0); }`);
   k.scene('open', 0, 600, (s) => {          // [start, end) in edit frames
     s.draw(clip, { scale: K.key(s.frame, [[0, 1], [599, 1.08, 'inOutCubic']]) });
     s.draw(title, { x: 1300, y: 600, shader: look, uniforms: { amt: 1 }, blend: 'screen' });
-    s.post(grade, { flash: s.frame === 48 ? 1 : 0 });   // full-frame pass over everything so far
   });
 </script>
 ```
-- `k.video(src)`, `k.html(selectorOrElement)`, `k.canvas(anyCanvas)` (three.js, 2D, Pixi),
-  `k.shader(glsl)`, `k.audio(src, {at, gain, from, length})` (at: edit frame; from: seconds
-  into the file; length: edit frames; gain: a number or `[[editFrame, gain], ...]` joined
-  linearly: duck music under a voice, fade out; the export mixes the same curve; where
-  `from` cuts into a file or `length` cuts it off, and at the edit's last frame, the export
-  fades 10 ms so a cut never clicks: no fades needed for that, the attack of a file played
-  from its start is kept),
-  `k.scene(name, start, end, fn)`.
-- In a scene: `s.frame` (scene-local), `s.globalFrame`, `s.t` (seconds), `s.progress` 0..1,
-  `s.duration`, `s.width`, `s.height`, `s.planning`.
-  - `s.draw(resource, opts)` — opts: `x, y` (centre, px), `w, h`, `scale` (number or [x,y]),
-    `rotation` (deg), `opacity`, `fit` (`cover`|`contain`|`stretch`), `blend` (`normal`|`add`|
-    `screen`|`multiply`), `shader`, `uniforms`; video: `frame` (exact source frame) or `start`
-    (source offset), `flow` (`[flowVideo, start]`: slow motion warps, see Time); canvas: `key`
-    (see below). `motionBlur` (`true` = 180 degree shutter, or 0..1 of a frame): blur from the
-    layer's OWN move since the last frame (x, y, scale, rotation), any shader included; free
-    when the layer is still. Use it on every fast camera move, whip, punch-in and flying
-    title: sharp fast motion strobes. Not for motion INSIDE footage (that blur is in the
-    footage already).
-  - `s.fill(shader, uniforms, opts)` — procedural full-frame layer (no source).
-  - `s.post(shader, uniforms)` — full-frame pass; `tex(uv)` reads everything drawn so far.
-  - `s.clear(r, g, b)`. Draw order = z-order. Several scenes may overlap (layers/transitions).
-  - Extra textures on `draw`/`fill`: `textures: { name: resource }` (follows the scene's
-    frame) or `{ name: [video, sourceFrame] }`; declare `uniform sampler2D name;` and read it
-    with `texOf(name, uv)` (same fit as `tex`).
-- GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour (`tex()` of a DOM or
-  canvas layer is premultiplied too). Available: `tex(uv)`
-  (the source, already fitted), `uv` (0..1 in the layer, origin top-left), `screen` (0..1 in
-  the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
-  Use `texc(p)` (clamped) when sampling around the pixel, or the frame edge goes dark.
-- Helpers: `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES at that
-  stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic)
-  or `'cubic-bezier(0.16, 1, 0.3, 1)'` (CSS; x1, x2 in 0..1; anything else is linear),
-  `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1),
-  `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
-  speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,
-  `K.beat(f, beats)` -> `{ index, phase 0..1, since, until, length }` (binary search).
-- Declare every `k.video` / `k.audio` / `k.data` at the top of the script, never inside a
-  scene (they load before frame 0; a late one fails with that fix). Phone clips held upright
-  come out portrait (their display rotation is applied); `fit: 'contain'` letterboxes them.
-- `k.data('file.json')` loads JSON from the edit folder before frame 0; read `.value` in
-  scenes. Anything too big to paste (captions of a long talk, a cut list) lives in a file.
-- **Captions:** `captions` writes phrases (pause- and sentence-aware, balanced lines that
-  break at punctuation, never ending on "and"/"the") to a file. Per frame:
-  `K.captionInto(el, K.caption(seconds, lines.value))` writes `<span class="w"
-  data-state="past|active|future" data-w="word" style="--p">` and `--in`/`--out` on `el`.
-  The design is your CSS: `[data-state=future] { opacity: 0 }` (words arrive with the
-  voice), motion from `calc(pow(1 - var(--p), 3) * 0.3em)`, exits from `var(--out)`.
-  Choose emphasis by meaning and style it by word: `.w[data-w="never"]`. Keep weight and
-  width equal across states, or the line shoves sideways as the voice moves on. Drive
-  motion with these variables, never CSS animations on the spans (they start when the
-  span is created, which differs between render orders).
-- **Time is a material.** `s.draw(clip, { time: seconds })` shows the source at any time,
-  and `frame` may be fractional: between two frames `tex()` blends them, so slow motion
-  and ramps never judder (exact for every shader, opacity and blend; free on whole frames).
-  Use it for retimed shots only: a 30 fps clip at 1x in a 60 fps edit lands between frames
-  every other frame, which blends into ghosting (and a source cut into a 1-frame dissolve);
-  at real time draw with `start`/`frame` (whole frames, repeated).
-  **Slow motion below ~0.5x: run `flow` on the source range once** (~20 frames/s, cached)
-  and pass it to the draw: `s.draw(clip, { frame: x, flow: [fl, START] })` with
-  `const fl = k.video('clip.flow.mp4')` and START = the result's `start`. In-betweens are
-  then WARPED along the motion instead of cross-faded: measured on real 50 fps footage,
-  +2.8 to +5.7 dB over blending and no double edges; where the flow is unsure (splashing
-  water, occlusion) it fades to the blend by itself. Whole frames and frames outside the
-  flow's range draw exactly as before; any shader that reads `tex()` gets the warp free.
-  `const t = k.ramp([[frame, speed, ease?], ...])` is a speed curve (1 = real time, 0.25 =
-  4x slow, 3 = fast; ease = how the speed arrives) integrated once: `t(f)` = source seconds
-  by edit frame f, O(1). `s.draw(clip, { time: from + t(s.frame) })`.
-- **Transitions in one draw** (`kx_whip`, `kx_zoomthrough`, `kx_lumawipe`): draw the
-  incoming clip with the shader, pass the outgoing one as `textures: { from: [clipA,
-  frameA] }` (the toolkit declares `from` and fits it by its own aspect). `p` 0..1 across
-  the transition, the cut at p = 0.5: put it on the beat. `kx_whip(uv, p, degrees, travel)`
-  (`degrees` = where the content travels: pass the outgoing window's `flow_dir_deg`
-  as is; a camera panning right moves content left, 180), `kx_zoomthrough(uv, p, center, depth)`,
-  `kx_lumawipe(uv, p, soft, invert)`, `kx_from(uv)` to read the outgoing shot yourself.
-  Any extra texture `name` gets its own cover fit as `uniform vec2 nameFit;` if declared.
-- **GLSL toolkit** — call any `kx_*` function in a shader; it is included automatically
-  (`runtime/glsl/*.glsl`, all measured at ~200 fps 1080p, i.e. free next to decode):
-  `kx_dirblur(uv, dirUv)`, `kx_dirblur_deg(uv, deg, px)` (motion blur; use analyze's
-  `flow_dir_deg`, or a layer's own velocity), `kx_zoomblur(uv, center, 0..1)`,
-  `kx_chroma(uv, center, amt)`, `kx_halation(uv, threshold, radiusPx, tint)` (returns light
-  to add), `kx_grade(c, lift, gamma, gain, sat)`, `kx_contrast(c, amt)`,
-  `kx_vignette(c, uv, amt, softness)`, `kx_grain(c, amt)`, `kx_invert(c, amt)`,
-  `kx_ink(c, threshold, softness, amt)` (manga impact), `kx_halftone(c, cellPx, amt)`,
-  `kx_speedlines(uv, center, density, amt)` (returns coverage), `kx_hash`, `kx_ign`, `kx_luma`.
-  Depth (sampler from `kinetix depth`): `kx_depth(depth, uv)` (1 = near),
-  `kx_focus(uv, depth, focus, band, maxPx)` (depth of field, no halos),
-  `kx_depthfog(c, d, near, far, fogColor, amt)`, `kx_coc(d, focus, band, maxPx)`,
-  `kx_focusfog(uv, depth, focus, band, maxPx, near, far, fogColor, amt)` (both at once:
-  fog each tap before the blur; fogging the blurred picture rings an out-of-focus subject).
-- DOM layers: any HTML/CSS/SVG (a full 1920x1080 composition is one layer); animate it with
-  CSS, WAAPI, GSAP or in the callback. Only layers whose markup or animation progress
-  changed re-upload.
-- three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
-  `renderer.render(scene, camera)` unless `s.planning`, then
-  `s.draw(k.canvas(renderer.domElement), { key: [anything that determines the image] })`.
-  Put the timeline values it reads in the key too: the layer is bound to your scripts and the
-  files they load, not to `timeline.json` / `k.data`. Without `key` it re-renders on any change.
-
-**Write web motion the way you already do: the runtime owns time.** CSS `@keyframes` and
-transitions, `element.animate()`, GSAP timelines, `requestAnimationFrame` loops, Lottie,
-anime.js, `performance.now()`, `Date.now()` and `Math.random()` all run on a virtual clock
-that reads the frame being rendered, so they are frame-exact in preview and export. Timers and
-`new Date()` too. A scene must be a function of its frame: each export draws a few frames twice
-and refuses one that counts up, accumulates on a canvas or starts a CSS transition in a scene.
-- Pinned libraries load offline, no CDN: `<script src="/lib/gsap.min.js">`,
-  `/lib/lottie.min.js`, `/lib/anime.min.js`, `import * as THREE from '/lib/three.module.min.js'`.
-  Put them AFTER `<script src="/kinetix.js">` (it installs the clock first).
-- Prefer seekable motion (scene callbacks, CSS, WAAPI, GSAP, shaders): any frame renders
-  alone and only changed 1 s segments re-render. Code that accumulates state in rAF (a
-  particle sim) is exact too, but its frames are tied to the project files: any file change
-  re-renders the whole edit. For particles, a shader of `time` is cached and faster.
-- `Kinetix.time.{frame, seconds, planning}` for code outside callbacks; skip heavy work
-  while `planning` (frames are only being hashed).
-- An HTML layer that contains a `<canvas>` or `<video>` re-snapshots every frame.
-
-**Type library — use it, by family name, no `<link>` needed.** `new_edit` lists it with the
-axes you can animate. All load before frame 0, so late or JS-set text is never a fallback.
-| Job | Family (axes) |
-|---|---|
-| Workhorse / kinetic width | `"Archivo"` (weight 100-900, width 62-125%, italic), `"Mona Sans"` (200-900, 75-125%) |
-| Character display | `"Bricolage Grotesque"` (200-800, 75-100%), `"Unbounded"`, `"Syne"`, `"Space Grotesk"` |
-| Condensed impact | `"Big Shoulders"` (100-900), `"Anton"`, `"Bebas Neue"` (caps) |
-| Serif | `"Instrument Serif"` (+italic, editorial), `"Fraunces"` (100-900, SOFT/WONK, +italic), `"Playfair Display"` |
-| Mono (credits, data) | `"JetBrains Mono"` (100-800, +italic) |
-- Pairings that work: tall condensed caps + a lowercase serif italic (`the WOLF`: Big
-  Shoulders 900 + Instrument Serif italic); wide black grotesk + tracked mono credit
-  (Archivo 900 at `font-stretch: 118%` + JetBrains Mono 500 at 0.4em); serif display +
-  grotesk labels. Two families, three weights, maximum.
-- Animate the axes — the motion a title designer keys: `gsap.from(el, { fontStretch: '62%' })`,
-  `fontWeight`, or `fontVariationSettings: '"SOFT" 100, "WONK" 1'` (Fraunces). Width/weight
-  moves read as the type breathing, not as a fade.
-
-**Speed: read the export, it tells you.** Every export returns `ms_per_frame` (record, video,
-dom, draw, capture, wait) and `notes` with measured advice. At 1080p on this machine the
-encode floor is ~3.5 ms/frame (~270-310 fps); everything above it is your edit's cost.
-- A `<canvas>`/`<video>` inside a `k.html()` layer re-snapshots the whole layer every frame
-  (10.5 ms/frame measured). Draw it as its own `k.canvas(el)` / `k.video(src)` layer
-  instead: 88 -> ~170 fps. Keep `k.html()` for markup.
-- `wait` high = GPU-bound: per-pixel cost of your shaders (`kx_focus` is 32 taps x 2 textures,
-  `kx_halation`, many full-frame passes). Spend it where it shows; drop passes nobody sees.
-- `dom` = HTML snapshots on frames where markup/animation changed (GSAP letters ~1-2.5 ms).
-- `video` stays < 1 ms when frames are read in order; random jumps cost a decoder reset.
-- A note "rendering on the CPU" means no usable GPU: every shader pass costs CPU time per
-  pixel (simple 1080p edits 17-42 fps, blur/halation-heavy ~1.4 fps): preview at 720p,
-  drop passes nobody sees. 4K exports work (encoder-bound: ~35 fps at 4K60 on NVENC).
+- Resources (§6.1): `k.video(src)`, `k.audio(src, {at, gain, from, length})` (gain: a number
+  or `[[editFrame, gain], ...]`), `k.html(selectorOrElement)`, `k.canvas(anyCanvas)`,
+  `k.shader(glsl)`, `k.data('file.json')` (`.value`), `k.ramp([[frame, speed, ease?], ...])`.
+  **Declare every `k.video` / `k.audio` / `k.data` at the top**, never inside a scene.
+- `k.scene(name, start, end, fn)`; in it `s.frame`, `s.globalFrame`, `s.t`, `s.progress`,
+  `s.planning` and: `s.draw(res, {x, y, w, h, scale, rotation, opacity, fit, blend, shader,
+  uniforms, frame|start|time, flow, key, motionBlur, textures})`, `s.fill(shader, uniforms)`,
+  `s.post(shader, uniforms)`, `s.clear(r, g, b)`. Draw order = z-order; scenes may overlap.
+  `motionBlur: true` on every fast move, whip, punch-in and flying title (§6.1).
+- GLSL (§6.2): `vec4 pixel(vec2 uv)` returns **premultiplied** colour; `tex(uv)`, `texc(p)`
+  (clamped: use it when sampling around the pixel), `texOf(name, uv)`, `screen`, `frame`,
+  `time`, `resolution`. Toolkit `kx_*` (grade, grain, blur, halation, depth focus/fog, ink,
+  halftone, transitions `kx_whip`/`kx_zoomthrough`/`kx_lumawipe`: §6.5) is included by use.
+- Helpers (§6.2): `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES),
+  `K.ease.*` or `'cubic-bezier(...)'`, `K.lerp`, `K.clamp`, `K.remap`, `K.random(...seed)`,
+  `K.pulse(f, hits)`, `K.shake(f, px, seed)`, `K.beat(f, beats)`, `K.toFrame`.
+- Captions (§6.3): `K.captionInto(el, K.caption(seconds, lines.value))`; style by
+  `data-state` and `--p`/`--in`/`--out`; never CSS animations on the word spans.
+- Time (§6.4): at real time draw whole frames (`start`/`frame`); `time:` or fractional
+  `frame` only for retimed shots; below ~0.5x run `flow` once and pass `flow: [fl, START]`.
+- **A scene is a function of its frame.** The runtime owns time: CSS, WAAPI, GSAP, rAF,
+  Lottie, `performance.now`, `Date.now`, `Math.random` are frame-exact (§6.7). Never count up,
+  accumulate on a canvas or start a CSS transition in a scene: the export refuses it.
+  Pinned libraries load offline from `/lib/...`, AFTER `<script src="/kinetix.js">`.
+- DOM/canvas (§6.6): a `<canvas>`/`<video>` inside `k.html()` re-snapshots every frame: draw
+  it as its own `k.canvas`/`k.video` layer. A `k.canvas` needs `key: [what determines it]`.
+- Type (§6.8): the library families by name, no `<link>`; two families, three weights max.
+- Speed (§6.9): read the export's `ms_per_frame` and `notes`.
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
@@ -406,3 +284,162 @@ Colour, type, layout
 - Mute it: does the rhythm still read? Solo the audio: do cuts land on what you hear?
 - Pause on 5 random frames: is each one a composed image?
 - Remove one effect: if nothing is lost, it stays removed.
+
+## 6. SDK reference (moved verbatim from §2 on 2026-11-30; open the part your plan uses)
+The full example with a `s.post` grade pass is in `docs/archive/2026-11-30_pre-diet/SKILL.md`.
+
+### 6.1 Resources, scenes, draw options
+- `k.video(src)`, `k.html(selectorOrElement)`, `k.canvas(anyCanvas)` (three.js, 2D, Pixi),
+  `k.shader(glsl)`, `k.audio(src, {at, gain, from, length})` (at: edit frame; from: seconds
+  into the file; length: edit frames; gain: a number or `[[editFrame, gain], ...]` joined
+  linearly: duck music under a voice, fade out; the export mixes the same curve; where
+  `from` cuts into a file or `length` cuts it off, and at the edit's last frame, the export
+  fades 10 ms so a cut never clicks: no fades needed for that, the attack of a file played
+  from its start is kept),
+  `k.scene(name, start, end, fn)`.
+- In a scene: `s.frame` (scene-local), `s.globalFrame`, `s.t` (seconds), `s.progress` 0..1,
+  `s.duration`, `s.width`, `s.height`, `s.planning`.
+  - `s.draw(resource, opts)` — opts: `x, y` (centre, px), `w, h`, `scale` (number or [x,y]),
+    `rotation` (deg), `opacity`, `fit` (`cover`|`contain`|`stretch`), `blend` (`normal`|`add`|
+    `screen`|`multiply`), `shader`, `uniforms`; video: `frame` (exact source frame) or `start`
+    (source offset), `flow` (`[flowVideo, start]`: slow motion warps, see Time); canvas: `key`
+    (see below). `motionBlur` (`true` = 180 degree shutter, or 0..1 of a frame): blur from the
+    layer's OWN move since the last frame (x, y, scale, rotation), any shader included; free
+    when the layer is still. Use it on every fast camera move, whip, punch-in and flying
+    title: sharp fast motion strobes. Not for motion INSIDE footage (that blur is in the
+    footage already).
+  - `s.fill(shader, uniforms, opts)` — procedural full-frame layer (no source).
+  - `s.post(shader, uniforms)` — full-frame pass; `tex(uv)` reads everything drawn so far.
+  - `s.clear(r, g, b)`. Draw order = z-order. Several scenes may overlap (layers/transitions).
+  - Extra textures on `draw`/`fill`: `textures: { name: resource }` (follows the scene's
+    frame) or `{ name: [video, sourceFrame] }`; declare `uniform sampler2D name;` and read it
+    with `texOf(name, uv)` (same fit as `tex`).
+### 6.2 Shaders and helpers
+- GLSL: write `vec4 pixel(vec2 uv)` returning **premultiplied** colour (`tex()` of a DOM or
+  canvas layer is premultiplied too). Available: `tex(uv)`
+  (the source, already fitted), `uv` (0..1 in the layer, origin top-left), `screen` (0..1 in
+  the frame), `frame`, `time`, `resolution`, `opacity`. Uniforms: numbers or 2–4 numbers.
+  Use `texc(p)` (clamped) when sampling around the pixel, or the frame edge goes dark.
+- Helpers: `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES at that
+  stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic)
+  or `'cubic-bezier(0.16, 1, 0.3, 1)'` (CSS; x1, x2 in 0..1; anything else is linear),
+  `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1),
+  `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
+  speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,
+  `K.beat(f, beats)` -> `{ index, phase 0..1, since, until, length }` (binary search).
+### 6.3 Loading, data and captions
+- Declare every `k.video` / `k.audio` / `k.data` at the top of the script, never inside a
+  scene (they load before frame 0; a late one fails with that fix). Phone clips held upright
+  come out portrait (their display rotation is applied); `fit: 'contain'` letterboxes them.
+- `k.data('file.json')` loads JSON from the edit folder before frame 0; read `.value` in
+  scenes. Anything too big to paste (captions of a long talk, a cut list) lives in a file.
+- **Captions:** `captions` writes phrases (pause- and sentence-aware, balanced lines that
+  break at punctuation, never ending on "and"/"the") to a file. Per frame:
+  `K.captionInto(el, K.caption(seconds, lines.value))` writes `<span class="w"
+  data-state="past|active|future" data-w="word" style="--p">` and `--in`/`--out` on `el`.
+  The design is your CSS: `[data-state=future] { opacity: 0 }` (words arrive with the
+  voice), motion from `calc(pow(1 - var(--p), 3) * 0.3em)`, exits from `var(--out)`.
+  Choose emphasis by meaning and style it by word: `.w[data-w="never"]`. Keep weight and
+  width equal across states, or the line shoves sideways as the voice moves on. Drive
+  motion with these variables, never CSS animations on the spans (they start when the
+  span is created, which differs between render orders).
+### 6.4 Time: retiming, slow motion, flow
+- **Time is a material.** `s.draw(clip, { time: seconds })` shows the source at any time,
+  and `frame` may be fractional: between two frames `tex()` blends them, so slow motion
+  and ramps never judder (exact for every shader, opacity and blend; free on whole frames).
+  Use it for retimed shots only: a 30 fps clip at 1x in a 60 fps edit lands between frames
+  every other frame, which blends into ghosting (and a source cut into a 1-frame dissolve);
+  at real time draw with `start`/`frame` (whole frames, repeated).
+  **Slow motion below ~0.5x: run `flow` on the source range once** (~20 frames/s, cached)
+  and pass it to the draw: `s.draw(clip, { frame: x, flow: [fl, START] })` with
+  `const fl = k.video('clip.flow.mp4')` and START = the result's `start`. In-betweens are
+  then WARPED along the motion instead of cross-faded: measured on real 50 fps footage,
+  +2.8 to +5.7 dB over blending and no double edges; where the flow is unsure (splashing
+  water, occlusion) it fades to the blend by itself. Whole frames and frames outside the
+  flow's range draw exactly as before; any shader that reads `tex()` gets the warp free.
+  `const t = k.ramp([[frame, speed, ease?], ...])` is a speed curve (1 = real time, 0.25 =
+  4x slow, 3 = fast; ease = how the speed arrives) integrated once: `t(f)` = source seconds
+  by edit frame f, O(1). `s.draw(clip, { time: from + t(s.frame) })`.
+### 6.5 Transitions and the GLSL toolkit
+- **Transitions in one draw** (`kx_whip`, `kx_zoomthrough`, `kx_lumawipe`): draw the
+  incoming clip with the shader, pass the outgoing one as `textures: { from: [clipA,
+  frameA] }` (the toolkit declares `from` and fits it by its own aspect). `p` 0..1 across
+  the transition, the cut at p = 0.5: put it on the beat. `kx_whip(uv, p, degrees, travel)`
+  (`degrees` = where the content travels: pass the outgoing window's `flow_dir_deg`
+  as is; a camera panning right moves content left, 180), `kx_zoomthrough(uv, p, center, depth)`,
+  `kx_lumawipe(uv, p, soft, invert)`, `kx_from(uv)` to read the outgoing shot yourself.
+  Any extra texture `name` gets its own cover fit as `uniform vec2 nameFit;` if declared.
+- **GLSL toolkit** — call any `kx_*` function in a shader; it is included automatically
+  (`runtime/glsl/*.glsl`, all measured at ~200 fps 1080p, i.e. free next to decode):
+  `kx_dirblur(uv, dirUv)`, `kx_dirblur_deg(uv, deg, px)` (motion blur; use analyze's
+  `flow_dir_deg`, or a layer's own velocity), `kx_zoomblur(uv, center, 0..1)`,
+  `kx_chroma(uv, center, amt)`, `kx_halation(uv, threshold, radiusPx, tint)` (returns light
+  to add), `kx_grade(c, lift, gamma, gain, sat)`, `kx_contrast(c, amt)`,
+  `kx_vignette(c, uv, amt, softness)`, `kx_grain(c, amt)`, `kx_invert(c, amt)`,
+  `kx_ink(c, threshold, softness, amt)` (manga impact), `kx_halftone(c, cellPx, amt)`,
+  `kx_speedlines(uv, center, density, amt)` (returns coverage), `kx_hash`, `kx_ign`, `kx_luma`.
+  Depth (sampler from `kinetix depth`): `kx_depth(depth, uv)` (1 = near),
+  `kx_focus(uv, depth, focus, band, maxPx)` (depth of field, no halos),
+  `kx_depthfog(c, d, near, far, fogColor, amt)`, `kx_coc(d, focus, band, maxPx)`,
+  `kx_focusfog(uv, depth, focus, band, maxPx, near, far, fogColor, amt)` (both at once:
+  fog each tap before the blur; fogging the blurred picture rings an out-of-focus subject).
+### 6.6 DOM, three.js and canvases
+- DOM layers: any HTML/CSS/SVG (a full 1920x1080 composition is one layer); animate it with
+  CSS, WAAPI, GSAP or in the callback. Only layers whose markup or animation progress
+  changed re-upload.
+- three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
+  `renderer.render(scene, camera)` unless `s.planning`, then
+  `s.draw(k.canvas(renderer.domElement), { key: [anything that determines the image] })`.
+  Put the timeline values it reads in the key too: the layer is bound to your scripts and the
+  files they load, not to `timeline.json` / `k.data`. Without `key` it re-renders on any change.
+
+### 6.7 Web motion and libraries
+**Write web motion the way you already do: the runtime owns time.** CSS `@keyframes` and
+transitions, `element.animate()`, GSAP timelines, `requestAnimationFrame` loops, Lottie,
+anime.js, `performance.now()`, `Date.now()` and `Math.random()` all run on a virtual clock
+that reads the frame being rendered, so they are frame-exact in preview and export. Timers and
+`new Date()` too. A scene must be a function of its frame: each export draws a few frames twice
+and refuses one that counts up, accumulates on a canvas or starts a CSS transition in a scene.
+- Pinned libraries load offline, no CDN: `<script src="/lib/gsap.min.js">`,
+  `/lib/lottie.min.js`, `/lib/anime.min.js`, `import * as THREE from '/lib/three.module.min.js'`.
+  Put them AFTER `<script src="/kinetix.js">` (it installs the clock first).
+- Prefer seekable motion (scene callbacks, CSS, WAAPI, GSAP, shaders): any frame renders
+  alone and only changed 1 s segments re-render. Code that accumulates state in rAF (a
+  particle sim) is exact too, but its frames are tied to the project files: any file change
+  re-renders the whole edit. For particles, a shader of `time` is cached and faster.
+- `Kinetix.time.{frame, seconds, planning}` for code outside callbacks; skip heavy work
+  while `planning` (frames are only being hashed).
+- An HTML layer that contains a `<canvas>` or `<video>` re-snapshots every frame.
+
+### 6.8 Type library
+**Type library — use it, by family name, no `<link>` needed.** `new_edit` lists it with the
+axes you can animate. All load before frame 0, so late or JS-set text is never a fallback.
+| Job | Family (axes) |
+|---|---|
+| Workhorse / kinetic width | `"Archivo"` (weight 100-900, width 62-125%, italic), `"Mona Sans"` (200-900, 75-125%) |
+| Character display | `"Bricolage Grotesque"` (200-800, 75-100%), `"Unbounded"`, `"Syne"`, `"Space Grotesk"` |
+| Condensed impact | `"Big Shoulders"` (100-900), `"Anton"`, `"Bebas Neue"` (caps) |
+| Serif | `"Instrument Serif"` (+italic, editorial), `"Fraunces"` (100-900, SOFT/WONK, +italic), `"Playfair Display"` |
+| Mono (credits, data) | `"JetBrains Mono"` (100-800, +italic) |
+- Pairings that work: tall condensed caps + a lowercase serif italic (`the WOLF`: Big
+  Shoulders 900 + Instrument Serif italic); wide black grotesk + tracked mono credit
+  (Archivo 900 at `font-stretch: 118%` + JetBrains Mono 500 at 0.4em); serif display +
+  grotesk labels. Two families, three weights, maximum.
+- Animate the axes — the motion a title designer keys: `gsap.from(el, { fontStretch: '62%' })`,
+  `fontWeight`, or `fontVariationSettings: '"SOFT" 100, "WONK" 1'` (Fraunces). Width/weight
+  moves read as the type breathing, not as a fade.
+
+### 6.9 Speed
+**Speed: read the export, it tells you.** Every export returns `ms_per_frame` (record, video,
+dom, draw, capture, wait) and `notes` with measured advice. At 1080p on this machine the
+encode floor is ~3.5 ms/frame (~270-310 fps); everything above it is your edit's cost.
+- A `<canvas>`/`<video>` inside a `k.html()` layer re-snapshots the whole layer every frame
+  (10.5 ms/frame measured). Draw it as its own `k.canvas(el)` / `k.video(src)` layer
+  instead: 88 -> ~170 fps. Keep `k.html()` for markup.
+- `wait` high = GPU-bound: per-pixel cost of your shaders (`kx_focus` is 32 taps x 2 textures,
+  `kx_halation`, many full-frame passes). Spend it where it shows; drop passes nobody sees.
+- `dom` = HTML snapshots on frames where markup/animation changed (GSAP letters ~1-2.5 ms).
+- `video` stays < 1 ms when frames are read in order; random jumps cost a decoder reset.
+- A note "rendering on the CPU" means no usable GPU: every shader pass costs CPU time per
+  pixel (simple 1080p edits 17-42 fps, blur/halation-heavy ~1.4 fps): preview at 720p,
+  drop passes nobody sees. 4K exports work (encoder-bound: ~35 fps at 4K60 on NVENC).

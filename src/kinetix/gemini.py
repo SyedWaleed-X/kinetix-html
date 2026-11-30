@@ -6,7 +6,7 @@ syllable, the text is what it adds. Stdlib HTTP only (no SDK, no CLI at runtime)
 Interactions API, `store: false`, the key in a header, never in a URL, a log or the cache.
 
 Models are tried in order; a 429, a 5xx, a timeout or an unreadable answer moves to the next one
-and the reason is kept, so the caller can say what it fell back from (AGENTS.md: no silent
+and the reason is kept, so the caller can say what it fell back from (ENGINE.md: no silent
 degradation). Answers are cached by (audio sha256, model, PROMPT_VERSION): the words only.
 """
 

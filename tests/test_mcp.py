@@ -1,6 +1,8 @@
 """MCP surface: generated from the registry, same JSON as the CLI, errors carry the fix."""
 
 import asyncio
+import importlib.util
+import json
 import socket
 import subprocess
 import sys
@@ -12,7 +14,7 @@ import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from kinetix import mcp_server
+from kinetix import mcp_auth, mcp_server
 from kinetix.capabilities import CAPABILITIES, call, native_path
 
 
@@ -61,10 +63,22 @@ def _status(port: int, host: str, token: str) -> int:
         return int(sock.recv(64).split(b" ")[1])
 
 
+def _mcp_call():
+    spec = importlib.util.spec_from_file_location("mcp_call", ROOT / "bench" / "mcp_call.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
 @pytest.mark.slow
-def test_streamable_http_transport_serves_the_same_tools_behind_its_token() -> None:
+def test_streamable_http_transport_serves_the_same_tools_behind_its_token(clip: Path) -> None:
     """ADR-111: a web page (or a rebound name) reaching the port gets nothing without the
-    token and the server's own Host."""
+    token and the server's own Host. V11-08: the header Claude Code's `.mcp.json` helper
+    prints opens the door, and a batch through one session equals the calls one by one."""
     port = _free_port()
     command = [sys.executable, "-m", "kinetix.cli", "mcp", "--http", "--port", str(port)]
     server = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -91,6 +105,22 @@ def test_streamable_http_transport_serves_the_same_tools_behind_its_token() -> N
         assert _status(port, f"127.0.0.1:{port}", "0" * 32) == 401
         assert _status(port, f"rebind.test:{port}", token) == 421
         assert asyncio.run(names()) == {capability.name for capability in CAPABILITIES}
+        helper = json.loads((ROOT / ".mcp.json").read_text(encoding="utf-8"))
+        command = helper["mcpServers"]["kinetix"]["headersHelper"].split()
+        assert command[-3:] == ["python", "-m", "kinetix.mcp_auth"]
+        printed = subprocess.run([sys.executable, *command[-2:]], capture_output=True, check=True)
+        assert (
+            json.loads(printed.stdout) == mcp_auth.headers() == {"Authorization": f"Bearer {token}"}
+        )
+        run, url = _mcp_call().run_calls, f"http://127.0.0.1:{port}/mcp"
+        src = str(clip)
+        calls = [("probe", {"src": src}), ("inspect_frames", {"src": src, "frames": "0"}),
+                 ("probe", {"src": "missing.mp4"})]  # fmt: skip
+        batch = asyncio.run(run(url, calls))
+        alone = [asyncio.run(run(url, [one]))[0] for one in calls]
+        keys = ("tool", "error", "text", "structured")
+        assert [[r[k] for k in keys] for r in batch] == [[r[k] for k in keys] for r in alone]
+        assert [r["error"] for r in batch] == [False, False, True]
     finally:
         server.terminate()
         server.wait(timeout=10)

@@ -9,18 +9,14 @@ always**: never trade one away silently; say what you skipped and why.
 
 ## Before an EDIT (not for lyrics-only or split-only jobs)
 - Read the **Card** at the top of `EDIT_PLAYBOOK.md`, plus the section 12 entry for this edit
-  type.
-- When you write edit code, read `SKILL.md` sections 2 (SDK) and 3 (bans).
-- Everything else is on demand: open a playbook section when your plan touches it.
+  type. When you write edit code, read `SKILL.md` §2 (SDK card) and §3 (bans).
+- Everything else is on demand: open a playbook or SKILL §6 section when your plan touches it.
 - Where these docs disagree with the user's request, the user wins: say so.
 
 ## The rules that make it fast
 0. **Inventory, then pick the best.** In your plan, name the best tool for each stage and how
    you will verify its output (AGENTS.md "The bar").
-   - **Lyrics:** `captions(song=true)`, then confirm the words, then CTC-align the corrected
-     lines. Until PLAN V11-02 lands, the known-good aligner is
-     `../kinetix-work/showcase45/tools/ctc_align.py` (wav2vec2 lv60-self on the vocal stem).
-     Reuse it; don't rewrite it. A fresh agent spent 9 minutes rebuilding it (KX-COLD-20).
+   - **Lyrics:** see "Lyrics you can trust" below.
    - **Beats:** the anchored grid from strong attacks. Until V11-03 lands,
      `../kinetix-work/showcase45/tools/grid2.py` does this.
    - **Tracked overlays:** per-frame tracks, checked on every frame.
@@ -36,24 +32,22 @@ always**: never trade one away silently; say what you skipped and why.
    Bind type and cuts to words and beats in data so a correction re-times them (anchors land
    in V11-04).
 5. **Bounded replies** (< 4K chars); full results live in files you name.
-   - **Cost = context x turns.** Send independent calls in one turn (84 % of turns in SHOWCASE45
-     held a single call). Never read a 100K engine to change a number. At each stage's end write
-     the edit's state to its README.md and continue in a fresh context under ~200K tokens
-     (estimated -63 % input tokens on SHOWCASE45).
+   - **Cost = context x turns.** Send independent calls in one turn (`batch`; 84 % of turns in
+     SHOWCASE45 held a single call). Never read a 100K engine to change a number. At each
+     stage's end write the edit's state to its README.md and continue in a fresh context under
+     ~200K tokens (estimated -63 % input tokens on SHOWCASE45).
    - **A picture you looked at is not the export.** `render_frames` seeks directly; an impure
      scene shows something else there. Judge frames pulled from `out.mp4` with `inspect_frames`
      before you say done, and sample frames just after cuts and at the very end (black, frozen).
 6. **Long runs in the background**, waited on with a condition. Never `| tail` a long run.
-7. **Never write into the user's source folders** (ADR-094). Originals are never moved,
-   renamed, re-encoded or deleted. Everything derived goes into the edit folder or the cache.
-   This includes split shots: `<edit>/shots/`, never `<source>/shots/`. Old `shots/` folders
-   that earlier sessions left beside sources are read-only: leave them.
+7. **Source folders are read-only** (AGENTS "Source safety"). Split shots go to
+   `<edit>/shots/`, never `<source>/shots/`; old `shots/` folders beside sources: leave them.
 
 ## Stages (pick, don't march)
 | # | Stage | Tools | Output | Typical cost (KX-COLD-20 cold, 2026-11-24) |
 |---|---|---|---|---|
 | 0 | **Plan** | this file, `HANDOFF.md`, the request | 5-15 line plan | 0 tool calls |
-| 1 | **Inventory** | `probe`, `ingest` | per file: kind, length, fps, size, audio | 7 files cold 28 s (reply 4.7K, OVER); warm < 1 s |
+| 1 | **Inventory** | `probe`, `ingest` | per file: kind, length, fps, size, audio (rows; details in a file) | 7 files cold 28 s; warm < 1 s |
 | 2 | **Shots** (by hand until PLAN V12-01) | `ingest` shot cuts, `inspect_frames` per shot (anime: also look for hard cuts the detector missed), ffmpeg per shot when files are needed | `<edit>/shots/NN_what-happens_1.6s.mp4` + `shots.json` (file, source + in/out, seconds, motion, faces, who) | ~0.3 s/shot target |
 | 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, beats/drops from `ingest`/`draft`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges | timed words, beats, drops, mattes | lyrics 79 s with a cold server (38 s with warm models); roto 32 s / depth 8 s / flow 4.5 s on short ranges |
 | 4 | **Plan the edit as data** | the stage-3 files | `<edit>/EDIT_PLAN.md` (below), written before edit.html; grid, sections, type moments, sfx, transitions as data | 0 GPU |
@@ -76,10 +70,10 @@ Write `<edit>/EDIT_PLAN.md` (<= 80 lines) before edit.html; `review` notes it mi
   KX-COLD-20 song it got two words of the hook wrong, and the user caught it.
 - Get the published lyrics with ONE web search (title and artist from the file name or tags).
   Where the user has said what is sung, they win.
-- Align the corrected lines with the CTC aligner above: it gives real word times; keeping the
-  old times does not.
-- Never put an unconfirmed word on screen. Real quotes on screen are attributed
-  (EDIT_PLAYBOOK section 13).
+- CTC-align the corrected lines: it gives real word times; keeping the old times does not.
+  Until PLAN V11-02 lands the known-good aligner is `../kinetix-work/showcase45/tools/ctc_align.py`
+  (wav2vec2 lv60-self on the vocal stem): reuse it (a fresh agent spent 9 min rebuilding it).
+- Never put an unconfirmed word on screen. Real quotes on screen are attributed (PLAYBOOK §13).
 
 ## Recipes (the plan for common requests)
 | Request | Stages | Notes |

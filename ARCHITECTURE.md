@@ -271,7 +271,7 @@ refined, whatever bitrate is asked for.
   Speculative passes run for planned ranges. Slow motion becomes RIFE synthesis; OFA is used
   only for motion energy.
 
-## Laws (the twelve of AGENTS.md, as architecture)
+## Laws (the twelve of ENGINE.md, as architecture)
 1. **Artefact truth.** `export` ends by decoding what it wrote: per-frame luma, hash of a 16x9
    thumb, black and frozen runs, audio peak and channel balance. Intended blacks and holds are
    declared by the plan; anything else fails. `review` scores only decoded files.

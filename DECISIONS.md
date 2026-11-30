@@ -112,6 +112,7 @@
 - ADR-111 Locked door: one gate on every loopback server; the edit plays on its own origin
 - ADR-112 Gemini hearing: the vocal stem to Gemini when keyed; two clocks fused; stdlib HTTP, no SDK
 - ADR-113 Standards by evidence: SECURITY.md and the living EDIT_PLAN.md in; Hypothesis, CI and a trace deferred
+- ADR-114 Agent diet: pre-read docs under a tested 30K; native `.mcp.json` over HTTP; ingest as rows + a details file
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -945,3 +946,19 @@ real risk behind it.
   Kept: R11F_G11F_B10F and half-resolution intermediates as V12-20 candidates to measure.
 Revisit: when a bug escapes that a property test would have caught (then add Hypothesis with
 that test), when a Linux runner can run the slow tier (then CI), or at V12-20.
+
+**ADR-114: Agent diet: what an agent pays before and between calls (2026-11-30, V11-08)**
+Decision:
+- **Docs:** an editing agent's pre-read (AGENTS + HANDOFF + WORKFLOW + the PLAYBOOK Card + SKILL
+  §2-3) is held under 30K chars by `tests/test_doc_budget.py` (`bench/preread.py`), with HANDOFF
+  alone <= 4K. Engine-only rules moved verbatim to `ENGINE.md`; SKILL §2 is a signature card
+  and the old §2 is §6, word for word; rules said twice were said once. 49,678 -> under 30K.
+- **Calls:** the project `.mcp.json` points Claude Code at the shared HTTP server (one warm
+  browser for every session), its bearer header printed by `python -m kinetix.mcp_auth`
+  (stdlib, 0.19 s; Claude Code strips TOKEN-like env vars from helpers, so the token stays a
+  file). Not stdio: that would start Chrome and the export canary in every session opened here.
+  Shell users get `mcp_call.py --batch` (one client for N calls). 10 probes: 15.2 s -> 1.27 s.
+- **Replies:** `ingest` answers with column-named rows, sheets as names in one `sheets` folder,
+  and the full summary in a cached `details` file; rows stop at 3K chars with a note.
+  10 real clips: 6,090 -> 1,769 chars; 300 clips stay < 4K.
+Revisit: when KX-COLD-20 shows a pointer costs more turns than the chars it saved.

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kinetix import api
+from kinetix import api, inventory
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +35,7 @@ class Capability:
 CAPABILITIES: tuple[Capability, ...] = (
     Capability("probe", api.probe),
     Capability("analyze", api.analyze),
-    Capability("ingest", api.ingest),
+    Capability("ingest", inventory.ingest),
     Capability("inspect_frames", api.inspect_frames),
     Capability("rotoscope", api.rotoscope),
     Capability("depth", api.depth_pass),

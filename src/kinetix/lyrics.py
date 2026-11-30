@@ -8,7 +8,7 @@ on the vocals stopped at 45.6 s; on a bass-boosted rap with known words, -6 dB u
 WER 0.12, line starts 23 ms median; 0 words on instrumentals. Separation is ~90 % of the time
 (13-14 s per minute of audio), so the stem is cached by the song's content and reused.
 
-One CUDA model is resident at a time (AGENTS.md: 12 GB budget): separation 3.3 GB, ASR 5.2 GB,
+One CUDA model is resident at a time (ENGINE.md: 12 GB budget): separation 3.3 GB, ASR 5.2 GB,
 aligner 2.5 GB, each freed before the next loads.
 """
 

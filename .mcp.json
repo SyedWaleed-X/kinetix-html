@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "kinetix": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "headersHelper": "uv run python -m kinetix.mcp_auth"
+    }
+  }
+}

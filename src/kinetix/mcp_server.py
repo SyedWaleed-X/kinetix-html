@@ -8,21 +8,19 @@ from __future__ import annotations
 
 import hmac
 import json
-import os
-import secrets
 import sys
 import threading
 from collections.abc import Awaitable, Callable, MutableMapping
-from pathlib import Path
 from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent
 
-from kinetix import __version__, paths, session
+from kinetix import __version__, session
 from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
 from kinetix.errors import KinetixError
+from kinetix.mcp_auth import TOKEN_FILE, http_token, token_file
 
 INSTRUCTIONS = (
     "KinetixHTML video editor: an edit is web code (HTML/CSS/JS/GLSL) rendered frame-exact "
@@ -93,7 +91,6 @@ def _canary() -> None:
     )
 
 
-TOKEN_FILE = "mcp-http.token"  # noqa: S105 (a file name)
 MAX_CONNECTIONS = 32  # uvicorn refuses past this (503): a bound, not a queue (law 8)
 IDLE_S = 15  # a kept-alive connection that says nothing is closed (slowloris)
 
@@ -101,22 +98,6 @@ Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
 Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
 App = Callable[[Scope, Receive, Send], Awaitable[None]]
-
-
-def token_file() -> Path:
-    """The MCP HTTP server's token, made once per KINETIX_HOME (owner-only where POSIX
-    allows): an agent's client config names it once, e.g. a header in .mcp.json."""
-    return paths.cache_dir() / TOKEN_FILE
-
-
-def http_token() -> str:
-    file = token_file()
-    if not file.is_file():
-        file.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="ascii") as out:
-            out.write(secrets.token_hex(16))
-    return file.read_text(encoding="ascii").strip()
 
 
 def locked(app: App, token: str, hosts: frozenset[str]) -> App:

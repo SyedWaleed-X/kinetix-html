@@ -2,12 +2,14 @@
 
 import json
 import threading
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
 from conftest import CLIP_FRAMES, SHOT_FRAMES
-from kinetix import api, cache, sheet
+from kinetix import api, cache, inventory, sheet
+from kinetix.capabilities import to_jsonable
 from kinetix.errors import KinetixError
 from kinetix.eyes import Shot
 from kinetix.proc import run, which
@@ -134,3 +136,40 @@ def test_analyze_window_and_cap_keep_responses_bounded(clip: Path) -> None:
     assert window.beat_frames == [f for f in whole.beat_frames if 45 <= f < 75]
     assert (window.shot_count, window.beat_count) == (whole.shot_count, whole.beat_count)
     assert not whole.truncated
+
+
+def _folder_of(count: int) -> api.Ingest:
+    """`count` clips shaped like a real anime folder: long names, many shots, cache paths."""
+    sheets, analysis = cache.folder("sheets"), cache.folder("analysis")
+    clips = [
+        api.ClipSummary(
+            f"ep{i:02d}_final-battle-under-the-crimson-moon_{i:03d}.mp4", "video", 61.437,
+            24000, 1001, 1473, 1920, 1080, 38, list(range(0, 1473, 39)),
+            [100 + 37 * k for k in range(12)], 128.906, 131, 0.418, 0.466,
+            [12.512, 31.448, 47.214], str(sheets / f"{i:032x}.png"),
+            str(analysis / f"{i:032x}.json"),
+        )
+        for i in range(count)
+    ]  # fmt: skip
+    return api.Ingest("C:/Users/someone/Videos/a long library folder/clips", clips, 0.141, [])
+
+
+def test_the_ingest_reply_of_nine_clips_fits_the_budget_and_loses_nothing() -> None:
+    """V11-08: the full summary of 9 clips is over the 4K reply budget (KX-COLD-20's client cut
+    it and lost 2 clips); the reply is rows under it, and `details` holds every field."""
+    full = _folder_of(9)
+    assert len(json.dumps(asdict(full), separators=(",", ":"))) > 4000  # the old reply
+    shown = to_jsonable(inventory.rows_of(full))
+    assert isinstance(shown, dict)
+    assert len(json.dumps(shown, separators=(",", ":"))) < 4000
+    assert [row[0] for row in shown["rows"]] == [c.name for c in full.clips]
+    assert shown["rows"][0][shown["columns"].index("sheet")] == f"{0:032x}.png"
+    details = json.loads(Path(shown["details"]).read_text(encoding="utf-8"))
+    assert details == json.loads(json.dumps(asdict(full)))
+
+
+def test_the_ingest_reply_stays_bounded_for_any_folder_and_says_what_it_left_out() -> None:
+    shown = to_jsonable(inventory.rows_of(_folder_of(300)))
+    assert isinstance(shown, dict)
+    assert len(json.dumps(shown, separators=(",", ":"))) < 4000
+    assert any("of 300: every clip is in `details`" in note for note in shown["notes"])
