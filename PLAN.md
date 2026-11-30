@@ -72,7 +72,7 @@ Why this plan looks the way it does: ADR-093..097, ADR-102..107, and the 2026-11
 5. **Prove it.** Write known-answer tests, run the gate, then measure the card's bench target.
    Write the number where the card says.
 6. **Write it down.** Add an ADR (3-6 lines), mark the card done with its numbers, overwrite
-   HANDOFF.md, commit with the trailer, and merge into the version branch after a green gate.
+   HANDOFF.md, commit (no co-author trailer), and merge into the version branch after a green gate.
 7. **Context budget.** Near ~60 % of the context window, stop at a clean commit and hand off.
    Never start an L card: split it first.
 

@@ -64,7 +64,7 @@ Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.
 6. **Dogfood through MCP and the CLI** as an agent would. A confusing error or a 50K-char
    reply is a bug.
 7. **Look at frames** and judge taste like an editor.
-8. Gate green, then docs/ADR, then `HANDOFF.md`, then commit with the attribution trailer.
+8. Gate green, then docs/ADR, then `HANDOFF.md`, then commit. Commits carry no co-author trailer: the user is the sole author.
 
 ## Engineering habits (measured wins worth repeating)
 - **Never do work twice**: decode once, hash once, cache by content, re-render only dirty
