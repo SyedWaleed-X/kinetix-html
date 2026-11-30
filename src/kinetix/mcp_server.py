@@ -14,12 +14,12 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
 from mcp.server import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.types import CallToolResult, TextContent
 
 from kinetix import __version__, session
 from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
-from kinetix.errors import KinetixError
+from kinetix.errors import EXPLAINED, KinetixError, explained
 from kinetix.mcp_auth import TOKEN_FILE, http_token, token_file
 
 INSTRUCTIONS = (
@@ -48,15 +48,24 @@ INSTRUCTIONS = (
 )
 
 
+def _failed(error: KinetixError) -> CallToolResult:
+    """An error the agent can act on: ``{message, fix}`` as data and as the text (V11-08b)."""
+    body = {"message": str(error), "fix": error.fix}
+    text = json.dumps(body, separators=(",", ":"))
+    return CallToolResult(
+        content=[TextContent(type="text", text=text)], structured_content=body, is_error=True
+    )
+
+
 def _tool(capability: Capability) -> Callable[..., CallToolResult]:
     def tool(**arguments: object) -> CallToolResult:
         try:
             result = call(capability, **arguments)
-        except KinetixError as exc:
-            # ToolError is the SDK's "the caller can fix this" channel: its message reaches
-            # the agent verbatim. Any other exception is reported as an opaque crash, which
-            # would hide the fix line the agent needs to recover on its own.
-            raise ToolError(f"{exc} | fix: {exc.fix}" if exc.fix else str(exc)) from exc
+        except (KinetixError, *EXPLAINED) as exc:
+            # Returned, not raised: the SDK reports any exception but its own ToolError as
+            # "Error executing tool <name>" with the text dropped, so a locked out.mp4 or a
+            # torn JSON file reached the agent as nothing it could act on.
+            return _failed(explained(exc, command=capability.cli_name))
         # Compact text: the SDK's default text copy is indented JSON, 1.5x the structured
         # result, and the text is what most clients put in the model's context.
         text = json.dumps(result, separators=(",", ":"))
@@ -68,8 +77,34 @@ def _tool(capability: Capability) -> Callable[..., CallToolResult]:
     return tool
 
 
+async def _with_fix(ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
+    """The SDK's own refusals (arguments that fail the schema, an unknown tool) as
+    ``{message, fix}`` too, so every tool error an agent sees has the same two fields.
+    The chain hands back the wire dict (camelCase keys), already serialised."""
+    result = await call_next(ctx)
+    if (
+        ctx.method != "tools/call"
+        or not isinstance(result, dict)
+        or not result.get("isError")
+        or result.get("structuredContent") is not None
+    ):
+        return result
+    name = str((ctx.params or {}).get("name", ""))
+    text = " ".join(str(c.get("text", "")) for c in result.get("content", []))
+    fix = (
+        f"uv run python bench/mcp_call.py --describe {name} (its arguments and types)"
+        if name in {c.name for c in CAPABILITIES}
+        else "tools/list names every tool: " + ", ".join(c.name for c in CAPABILITIES)
+    )
+    body = {"message": text, "fix": fix}
+    wire = json.dumps(body, separators=(",", ":"))
+    return {**result, "content": [{"type": "text", "text": wire}], "structuredContent": body}
+
+
 def build() -> MCPServer:
-    server = MCPServer("kinetix", version=__version__, instructions=INSTRUCTIONS)
+    server = MCPServer(
+        "kinetix", version=__version__, instructions=INSTRUCTIONS, middleware=[_with_fix]
+    )
     for capability in CAPABILITIES:
         server.tool(name=capability.name, description=capability.summary)(_tool(capability))
     return server

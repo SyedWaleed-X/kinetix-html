@@ -513,13 +513,31 @@ def notes(edit: Path) -> list[dict[str, Json]]:
     ]
 
 
+def read_object(data: bytes, what: str, fix: str) -> dict[str, Any]:
+    """``data`` as a JSON object, or a KinetixError naming ``what`` (the request or the file).
+
+    A bare `json.loads` here raised JSONDecodeError (or, for `[]`, an AttributeError later),
+    which the server answered by dropping the socket: the page said "failed to fetch"."""
+    try:
+        value = json.loads(data or b"{}")
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise KinetixError(f"{what} is not JSON: {exc}", fix=fix) from exc
+    if not isinstance(value, dict):
+        raise KinetixError(f"{what} must be a JSON object, not {type(value).__name__}", fix=fix)
+    return value
+
+
+def _request(body: bytes) -> dict[str, Any]:
+    return read_object(body, "studio request", 'send a JSON object, e.g. {"kind": "note"}')
+
+
 def last_review(edit: Path) -> dict[str, Json] | None:
     """The edit's last review (api.LAST_REVIEW) for the timeline's findings row, or None.
     `stale`: a file of the edit changed since it was judged (the markers may have moved)."""
     file = edit.parent / api.LAST_REVIEW
     if not file.is_file():
         return None
-    kept = json.loads(file.read_bytes())
+    kept = read_object(file.read_bytes(), str(file), "press R in the Studio to review again")
     now = project.fingerprint(edit, exclude=edit.parent / "out.mp4")
     keys = ("score", "counts", "findings", "moments")
     return {**{k: kept.get(k) for k in keys}, "stale": kept.get("state") != now}
@@ -617,7 +635,8 @@ def review_image(edit: Path, which: str) -> Route:
     file = edit.parent / api.LAST_REVIEW
     if not file.is_file():
         raise KinetixError("this edit has not been reviewed yet", fix="press R in the Studio")
-    image = Path(json.loads(file.read_bytes())[which])
+    kept = read_object(file.read_bytes(), str(file), "press R to review again")
+    image = Path(str(kept.get(which)))
     if not image.is_file():
         raise KinetixError("the review's images were cleared from the cache", fix="review again")
     return image.read_bytes(), "image/png"
@@ -908,15 +927,12 @@ def hosted(edit: Path) -> Generator[LocalServer]:
 
     def edit_request(_query: dict[str, str], body: bytes) -> Route:
         doc, _ = timeline.read(edit.parent / api.DATA_FILE)
-        try:
-            request = json.loads(body or b"{}")
-        except json.JSONDecodeError as exc:
-            raise KinetixError(f"studio request is not JSON: {exc}") from exc
-        if isinstance(request, dict) and request.get("kind") == "note":
+        request = _request(body)
+        if request.get("kind") == "note":
             patched = add_note(edit, request)
-        elif isinstance(request, dict) and request.get("kind") == "unpin":
+        elif request.get("kind") == "unpin":
             patched = remove_note(edit, int(request.get("i", -1)), str(request.get("text", "")))
-        elif isinstance(request, dict) and request.get("kind") == "roto":
+        elif request.get("kind") == "roto":
             patched = bake_matte(edit, request)
         else:
             ops = ops_for(doc, request, lambda name: clip_seconds(edit, doc, name))
@@ -934,7 +950,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
     def words_request(_query: dict[str, str], body: bytes) -> Route:
         # Whisper over one source of the edit, placed on its clock (ADR-089): the Studio's
         # Words page and its lane. Slow the first time (model load + speech), cached after.
-        request = json.loads(body or b"{}")
+        request = _request(body)
         doc, _ = timeline.read(edit.parent / api.DATA_FILE)
         source = str(request.get("source", "music"))
         spoken = words.transcribe(edit.parent, doc, source, str(request.get("model", words.LYRICS)))
@@ -942,7 +958,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         return _json({"source": source, "count": len(spoken), "key": data_key(edit)})
 
     def words_export_request(_query: dict[str, str], body: bytes) -> Route:
-        request = json.loads(body or b"{}")
+        request = _request(body)
         spoken = [words.Spoken(**w) for w in words.load(edit.parent)["words"]]
         if not spoken:
             raise KinetixError("no words yet", fix="transcribe a source on the Words page first")
@@ -954,7 +970,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
 
     def vocals_request(_query: dict[str, str], body: bytes) -> Route:
         # The source's isolated vocals as a WAV wherever the person wants it (ADR-092).
-        request = json.loads(body or b"{}")
+        request = _request(body)
         doc, _ = timeline.read(edit.parent / api.DATA_FILE)
         folder = str(request.get("folder") or edit.parent.resolve())
         path = words.export_vocals(edit.parent, doc, str(request.get("source", "music")), folder,
@@ -1009,9 +1025,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             "/__kinetix/studio/words": words_request,
             "/__kinetix/studio/words/export": words_export_request,
             "/__kinetix/studio/words/vocals": vocals_request,
-            "/__kinetix/studio/roto/mask": lambda _q, body: _json(
-                roto_mask(edit, json.loads(body or b"{}"))
-            ),
+            "/__kinetix/studio/roto/mask": lambda _q, body: _json(roto_mask(edit, _request(body))),
         }
         server = stack.enter_context(
             serve(handlers=handlers, posts=posts, csp=studio_csp(player.origin))

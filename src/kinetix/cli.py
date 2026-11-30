@@ -15,7 +15,7 @@ from rich.table import Table
 
 from kinetix import __version__, doctor, vendor
 from kinetix.capabilities import CAPABILITIES, Capability, call, mirror_signature
-from kinetix.errors import KinetixError
+from kinetix.errors import EXPLAINED, KinetixError, explained
 
 app = typer.Typer(
     help="KinetixHTML: single-HTML video editor + AI roto + GPU exporter.", no_args_is_help=True
@@ -156,14 +156,15 @@ def _capability_command(capability: Capability) -> Callable[..., None]:
         as_json = bool(arguments.pop("as_json"))
         try:
             result = call(capability, **arguments)
-        except KinetixError as exc:
+        except (KinetixError, *EXPLAINED) as raised:
+            exc = explained(raised, command=capability.cli_name)  # the MCP door's words too
             if as_json:
                 typer.echo(json.dumps({"error": str(exc), "fix": exc.fix}))
             else:
                 console.print(f"[red]error:[/] {escape(str(exc))}", highlight=False)
                 if exc.fix:
                     console.print(f"  fix: {exc.fix}", highlight=False, markup=False)
-            raise typer.Exit(1) from exc
+            raise typer.Exit(1) from raised
         if as_json:
             typer.echo(json.dumps(result))
         else:

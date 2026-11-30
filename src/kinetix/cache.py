@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from kinetix import paths
+from kinetix.errors import KinetixError
 
 _KEY_HEX = 32  # 128 bits: collision-free for any real library, still readable in a path
 # Windows refuses to replace a file another thread or process has open for reading (a
@@ -158,9 +159,14 @@ def atomic_output(final: Path) -> Generator[Path]:
             try:
                 tmp.replace(final)
                 break
-            except PermissionError:
+            except PermissionError as exc:
                 if attempt == _REPLACE_ATTEMPTS - 1:
-                    raise
+                    # Name the file: a raw "[WinError 5] Access is denied" after a whole
+                    # render told nobody that a player was holding out.mp4 open.
+                    raise KinetixError(
+                        f"{final} is locked: another program has it open ({exc.strerror})",
+                        fix=f"close {final.name} in the program holding it, or write to a new path",
+                    ) from exc
                 time.sleep(_REPLACE_WAIT_S)
     finally:
         tmp.unlink(missing_ok=True)

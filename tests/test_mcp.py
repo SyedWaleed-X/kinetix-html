@@ -44,7 +44,7 @@ def test_tool_error_reaches_the_agent_with_its_fix() -> None:
             return str(result.content)
 
     message = asyncio.run(failing())
-    assert "no such file" in message and "fix:" in message
+    assert "no such file" in message and '"fix"' in message
 
 
 def _free_port() -> int:
@@ -134,3 +134,51 @@ def test_a_git_bash_path_reaches_the_capability_as_the_windows_path(clip: Path) 
     assert call(CAPABILITIES[0], src=msys) == call(CAPABILITIES[0], src=str(clip))
     assert native_path("/zz/not-a-drive") == "/zz/not-a-drive", "only drives that exist"
     assert native_path("relative/clip.mp4") == "relative/clip.mp4"
+
+
+def test_every_tool_error_is_message_and_fix() -> None:
+    """V11-08b: the SDK's refusals (a missing argument, an unknown tool) and the capability's
+    own errors arrive as the same {message, fix} object, as data and as the text."""
+
+    async def errors() -> list[dict[str, object]]:
+        async with Client(mcp_server.build()) as client:
+            calls = [("probe", {"src": "nope.mp4"}), ("probe", {}), ("nosuch", {})]
+            results = [await client.call_tool(name, args) for name, args in calls]
+            assert all(r.is_error for r in results)
+            return [dict(r.structured_content or {}) for r in results]
+
+    missing, schema, unknown = asyncio.run(errors())
+    for body in (missing, schema, unknown):
+        assert set(body) == {"message", "fix"} and body["message"] and body["fix"]
+    assert "no such file" in str(missing["message"])
+    assert "src" in str(schema["message"]) and "--describe probe" in str(schema["fix"])
+    assert "export" in str(unknown["fix"]), "an unknown tool's fix names the real tools"
+
+
+def test_an_os_error_inside_a_capability_names_its_file() -> None:
+    """Before V11-08b the SDK swallowed any non-Kinetix exception: the agent read only
+    "Error executing tool export" for a locked out.mp4."""
+    from kinetix.capabilities import Capability
+
+    def locked(src: str) -> None:
+        raise PermissionError(13, "Access is denied", src)
+
+    result = mcp_server._tool(Capability("locked", locked))(src="C:/edits/out.mp4")
+    body = dict(result.structured_content or {})
+    assert result.is_error and "C:/edits/out.mp4" in str(body["message"])
+    assert "close C:/edits/out.mp4" in str(body["fix"])
+    assert json.loads(result.content[0].text) == body  # type: ignore[union-attr]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="an open file blocks a replace on Windows")
+def test_a_file_held_open_is_named_not_access_denied(tmp_path: Path) -> None:
+    from kinetix import cache
+    from kinetix.errors import KinetixError
+
+    final = tmp_path / "out.mp4"
+    final.write_bytes(b"old")
+    # A player holding the file open:
+    with final.open("rb"), pytest.raises(KinetixError) as raised, cache.atomic_output(final) as tmp:
+        tmp.write_bytes(b"new")
+    assert str(final) in str(raised.value) and "out.mp4" in raised.value.fix
+    assert final.read_bytes() == b"old" and list(tmp_path.iterdir()) == [final]

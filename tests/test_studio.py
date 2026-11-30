@@ -720,3 +720,17 @@ def test_pin_modes_refuse_a_half_made_pin_and_pages_switch(clip: Path, tmp_path:
         assert note["until"] > 150 and note["kinds"] == ["speed"], note
         tab.evaluate("() => studio.edit({kind: 'unpin', i: 0, text: 'slow motion here'}, 'x')")
         tab.wait_for_function("() => studio.model.notes.length === 0")
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [(b"{", "not JSON"), (b"\xff", "not JSON"), (b"[]", "not list"), (b'"x"', "not str")],
+)
+def test_a_bad_studio_body_is_a_named_error_not_a_dropped_socket(body: bytes, said: str) -> None:
+    from kinetix.errors import KinetixError
+
+    with pytest.raises(KinetixError) as raised:
+        studio._request(body)
+    assert "studio request" in str(raised.value) and said in str(raised.value)
+    assert raised.value.fix
+    assert studio._request(b"") == {} and studio._request(b'{"kind":"x"}') == {"kind": "x"}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 
 class KinetixError(RuntimeError):
     """A capability could not do its job. ``fix`` is a command or instruction, never prose."""
@@ -43,4 +45,39 @@ def page_start_error(error: object) -> KinetixError:
             return KinetixError(f"edit.html failed to start: {text}", fix=fix)
     return KinetixError(
         f"edit.html failed to start: {text}", fix="fix the script error in edit.html"
+    )
+
+
+# The families a capability can raise without meaning to: the OS (a locked, missing or
+# unreadable file), bad data (torn JSON, a value out of range) and a lookup that missed.
+# Anything else is a programming error and stays a crash (law 4: loud, not reworded).
+EXPLAINED = (OSError, ValueError, LookupError, TypeError)
+
+
+def explained(exc: BaseException, *, command: str) -> KinetixError:
+    """Any failure of a capability as a `KinetixError`: a message and a fix line (V11-08b).
+
+    Without this an agent saw "Error executing tool export" and nothing else for a locked
+    out.mp4 (the SDK hides an unexpected exception's text), so it could not recover alone.
+    ``command`` is the kebab-case CLI name, used in fixes that point at the arguments.
+    """
+    if isinstance(exc, KinetixError):
+        return exc
+    if isinstance(exc, OSError):
+        name = exc.filename or exc.filename2 or ""
+        if isinstance(exc, PermissionError):
+            return KinetixError(
+                f"{name or 'a file'} is locked or read-only ({exc.strerror or exc})",
+                fix=f"close {name or 'the file'} in any program that has it open "
+                "(a player, an editor), or write to a new path",
+            )
+        if isinstance(exc, FileNotFoundError):
+            fix = f"check the path (relative paths start at {Path.cwd()})"
+            return KinetixError(f"no such file: {name}", fix=fix)
+        message = f"{exc.strerror or exc}: {name}".rstrip(": ")
+        return KinetixError(message, fix="check the path and the disk")
+    return KinetixError(
+        f"{type(exc).__name__}: {exc}",
+        fix=f"uv run kinetix {command} --help (check the arguments); if they are right, "
+        "this is a kinetix bug: report the message",
     )
