@@ -15,7 +15,7 @@
 - **Numbers (BENCHMARKS "Gemini hearing"):** fused median 3.5 / p90 11.4 / max 16.8 frames vs local 4.1 / 22.0 / 53.6.
   Text tied. +-1 frame NOT reached (best 25 %). Free key: hydrogen + Flash 503 all day; neon/argon/carbon/Pro 0 quota.
 - **Needs the user:** (1) push. The tree is clean (library names -> ../kinetix-work/kx-cold-20/inputs.local.json,
-  lyrics redacted), but the 33 unpushed commits still carry them in history (from 1ef8fff): push a squashed
+  lyrics redacted), but the unpushed commits (35 now) still carry them in history (from 1ef8fff): push a squashed
   commit, or rewrite that range, or accept it. (2) Gate tried with GPU tests on one worker: 166 s, no gain, reverted.
   (3) The key: set it as a user env var (`setx GEMINI_API_KEY ...`). It was pasted in chat: rotate it if that matters.
 - **Scratch:** `../kinetix-work/_gemini/` (bench runs, heard words, fuzz spike, consult reply, its own KINETIX_HOME).
