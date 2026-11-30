@@ -184,3 +184,18 @@ def test_a_file_held_open_is_named_not_access_denied(tmp_path: Path) -> None:
         tmp.write_bytes(b"new")
     assert str(final) in str(raised.value) and "out.mp4" in raised.value.fix
     assert final.read_bytes() == b"old" and list(tmp_path.iterdir()) == [final]
+
+
+def test_tools_list_order_is_the_registry_order_every_time() -> None:
+    """V11-08b item 7: tools/list is part of every agent's cached prompt prefix; a reorder
+    between two server starts would miss the client's prompt cache on every turn."""
+
+    async def listed() -> list[dict[str, object]]:
+        async with Client(mcp_server.build()) as client:
+            return [tool.model_dump() for tool in (await client.list_tools()).tools]
+
+    once, again = asyncio.run(listed()), asyncio.run(listed())
+    assert json.dumps(once) == json.dumps(again), "same bytes: names, schemas, key order"
+    first = [str(tool["name"]) for tool in once]
+    assert first == [capability.name for capability in CAPABILITIES]
+    assert first[:3] == ["probe", "analyze", "ingest"], "a new tool goes at the end"
