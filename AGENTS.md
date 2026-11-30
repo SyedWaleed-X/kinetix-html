@@ -46,6 +46,19 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
 - **Cold agent benchmark (milestones only):** `bench/cold_edit/README.md` (KX-COLD-20).
 
 ## The bar: god-tier is the floor
+- **The ask is the floor: deliver the deeper version, not a bigger one.** Before the first tool call
+  of any non-trivial task, answer four questions in your plan (a line each), then restate the task
+  as what they imply and do that:
+  1. **The pro's move:** what would the best person in this field do here that was not asked for?
+     (The editor who checks the delivered file, the security engineer who attacks from a raw socket.)
+  2. **The rawest material:** start from the primary source (the code, the decoded frames, the
+     waveform, the spec, the API's own docs), not from a summary of it, ours included.
+  3. **The exact methods and tools:** name them (a known-answer test, a profiler trace, a frame
+     diff, a second independent model), and check this machine has them (`Best tool first`).
+  4. **The independent proof:** what, other than the agent's or the user's say-so, shows the result
+     is right? A measurement, a red-then-green test, a killed mutant, the decoded artefact.
+  Deeper, never bigger: no extra scope, files or abstractions the outcome does not need. If the
+  user's framing is the weak point, say so with evidence, propose the better task, and do that.
 - **Best tool first.** Inventory what is already here (this editor, `models/`,
   `~/.cache/huggingface`, `.kinetix-cache/`), pick by measured quality, fetch something clearly
   better (`resources.md`) and say so. When two tools disagree, reconcile against known truth.
