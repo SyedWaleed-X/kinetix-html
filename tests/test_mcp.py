@@ -13,6 +13,7 @@ import httpx2
 import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import TextContent
 
 from kinetix import mcp_auth, mcp_server
 from kinetix.capabilities import CAPABILITIES, call, native_path
@@ -167,7 +168,8 @@ def test_an_os_error_inside_a_capability_names_its_file() -> None:
     body = dict(result.structured_content or {})
     assert result.is_error and "C:/edits/out.mp4" in str(body["message"])
     assert "close C:/edits/out.mp4" in str(body["fix"])
-    assert json.loads(result.content[0].text) == body  # type: ignore[union-attr]
+    first = result.content[0]
+    assert isinstance(first, TextContent) and json.loads(first.text) == body
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="an open file blocks a replace on Windows")
