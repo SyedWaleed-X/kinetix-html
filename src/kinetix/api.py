@@ -442,7 +442,7 @@ class Ingest:
     notes: list[str]
 
 
-def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
+def inspect_frames(src: str, frames: str, columns: int = 4) -> FrameSheet:
     """Look at frames of any video (a clip or an export) as one labelled grid
     PNG. frames: '12,40-60:5,90' (clip frames; ranges inclusive, optional step, max 48). ONE
     frame comes back alone at full size, unlabelled, with its width/height: read positions
@@ -465,7 +465,7 @@ def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
             Path(found.path).stem,
             chosen,
             labels,
-            lambda: sheet.proxy_tiles(found, chosen),
+            lambda width: sheet.proxy_tiles(found, chosen, width),
             columns=columns,
         )
     else:
@@ -474,10 +474,10 @@ def inspect_frames(src: str, frames: str, columns: int = 6) -> FrameSheet:
             info.sha256,
             chosen,
             labels,
-            lambda: sheet.seek_tiles(Path(src), video.fps, size, chosen),
+            lambda width: sheet.seek_tiles(Path(src), video.fps, size, chosen, width),
             columns=columns,
         )
-    return FrameSheet(str(path), chosen, columns, *sheet.png_size(path))
+    return FrameSheet(str(path), chosen, min(columns, len(chosen)), *sheet.png_size(path))
 
 
 def audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
@@ -556,7 +556,7 @@ def _video_summary(source: Path, name: str, words: bool) -> ClipSummary:
         drops_s=[round(d / rate, 3) for d in result.drop_frames],
         sheet=str(
             sheet.build(
-                Path(proxy.path).stem, picks, labels, lambda: sheet.proxy_tiles(proxy, picks)
+                Path(proxy.path).stem, picks, labels, lambda w: sheet.proxy_tiles(proxy, picks, w)
             )
         ),
         analysis=result.path,
@@ -1390,7 +1390,7 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
 # --- review: one call to judge and look ----------------------------------------------------
 
 REVIEW_FINDINGS = 8  # findings listed in a review; `counts` covers all of them
-REVIEW_TILE = 400  # px: 4 landscape tiles + gaps make a sheet ~1600 px wide
+REVIEW_TILE = 400  # px at most; `sheet.fit` keeps the sheet within 1,000 px (V11-08b)
 # The last review of an edit, kept next to it for the Studio (B5): every finding with its
 # frame, message and fix, the sheet's moments, and the project's state when it was judged.
 LAST_REVIEW = f"{timeline.HIDDEN}/review.json"
@@ -1535,7 +1535,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         tmp.write_text(json.dumps(plan.segments), encoding="utf-8")
 
     picture_key = cache.key_of("export-picture", plan.segments)
-    columns = 4 if plan.width >= plan.height else 8
+    columns = 4 if plan.width >= plan.height else 6
     chosen = [m.frame for m in moments]
     labels = [
         f"{m.frame}  {m.frame / fps:.2f}s  {m.why.removeprefix('finding: ')}" for m in moments
@@ -1544,8 +1544,9 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         picture_key,
         chosen,
         labels,
-        lambda: exported.tiles(plan, chosen, REVIEW_TILE),
+        lambda width: exported.tiles(plan, chosen, width),
         columns=columns,
+        widest=REVIEW_TILE,
         marked=frozenset(i for i, m in enumerate(moments) if m.flagged),
         regions={
             k: [n.region for n in asked if n.region and n.frame == m.frame]
@@ -1634,7 +1635,7 @@ def _keep_review(
         tmp.write_bytes(json.dumps(kept, separators=(",", ":")).encode("utf-8"))
 
 
-def render_frames(edit: str, frames: str, columns: int = 6) -> FrameSheet:
+def render_frames(edit: str, frames: str, columns: int = 4) -> FrameSheet:
     """Look at an edit's frames WITHOUT exporting, from the same render path as
     export. frames: '12,40-60:5,90' (edit frames, max 48) -> one labelled grid; ONE frame
     comes back alone at full output size. When: while writing code, before an export
@@ -1646,7 +1647,7 @@ def render_frames(edit: str, frames: str, columns: int = 6) -> FrameSheet:
         png, info = export_pass.render_frame(source, asked[0])
         return FrameSheet(str(png), asked, 1, int(info["width"]), int(info["height"]))
     path, chosen = export_pass.render_sheet(source, frames, columns)
-    return FrameSheet(str(path), chosen, columns, *sheet.png_size(path))
+    return FrameSheet(str(path), chosen, min(columns, len(chosen)), *sheet.png_size(path))
 
 
 # --- edit data: patch, undo, variants ---------------------------------------------------
@@ -1818,8 +1819,8 @@ def variants(edit: str, path: str, values: str, frames: str, file: str = DATA_FI
                 f"{len(pages)} values x {count} frames > {sheet.MAX_TILES} tiles",
                 fix="fewer frames per variant",
             )
-        # Tiles as wide as a ~1600 px sheet allows (texture, grain and type need pixels).
-        width = min(800, max(sheet.TILE_WIDTH, (1600 - 4 * (count - 1)) // count))
+        # Tiles as wide as the sheet allows (texture, grain and type need pixels).
+        width = sheet.fit(count, widest=800)
         tiles, chosen, rate = export_pass.render_rows(pages, frames, width)
     finally:
         for page in pages:
@@ -1830,7 +1831,9 @@ def variants(edit: str, path: str, values: str, frames: str, file: str = DATA_FI
     # values in a changed edit.html came back as the old sheet).
     shot = hashlib.sha256(tiles.tobytes()).hexdigest()
     key = cache.key_of("variants", [p.name for p in pages], chosen, shot)
-    grid = sheet.build(key, chosen * len(pages), labels, lambda: tiles, columns=len(chosen))
+    grid = sheet.build(
+        key, chosen * len(pages), labels, lambda _w: tiles, columns=len(chosen), widest=width
+    )
     return Variants(
         sheet=str(grid),
         values=shown,

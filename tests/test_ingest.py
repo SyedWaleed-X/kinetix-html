@@ -195,3 +195,14 @@ def test_analyze_takes_an_audio_file_on_the_edit_grid(clip: Path, tmp_path: Path
     assert all(abs(a - f / 30) <= 1 / 30 for a, f in zip(in_s, video.beat_frames, strict=True))
     assert any("audio only" in note for note in seen.notes)
     assert api.analyze(str(song)).cache_hit
+
+
+def test_no_sheet_is_wider_than_1000_px(clip: Path) -> None:
+    """V11-08b: a 6-column sheet of 48 frames was 1940 px wide (~3.8K tokens to look at).
+    Known answer: 4 columns of 246 px + 3 gaps = 996 px; any column count stays inside."""
+    assert sheet.fit(4) == 246 and sheet.fit(1) == sheet.TILE_WIDTH and sheet.fit(8) == 120
+    assert all(c * sheet.fit(c, 800) + (c - 1) * sheet.GAP <= sheet.MAX_WIDTH for c in range(1, 49))
+    many = api.inspect_frames(str(clip), "0-134:3")  # 45 frames, default layout
+    assert many.width == 996 and many.columns == 4, (many.width, many.columns)
+    wide = api.inspect_frames(str(clip), "0-47", columns=12)
+    assert wide.width <= sheet.MAX_WIDTH, wide.width

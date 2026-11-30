@@ -869,7 +869,7 @@ def render_sheet(edit: Path, spec: str, columns: int) -> tuple[Path, list[int]]:
         rate = info["fps"][0] / info["fps"][1]
         labels = [f"{f}  {f / rate:.2f}s" for f in chosen]
         path = sheet.build(
-            key, chosen, labels, lambda: _snap(page, chosen, sheet.TILE_WIDTH), columns=columns
+            key, chosen, labels, lambda width: _snap(page, chosen, width), columns=columns
         )
     return path, chosen
 

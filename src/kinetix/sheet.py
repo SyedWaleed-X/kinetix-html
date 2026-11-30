@@ -28,8 +28,14 @@ from kinetix.proxy import Proxy, decodable
 SHEET_VERSION = 2  # 2: labels on a dimmed strip
 NOTE_BGR = (40, 210, 255)  # a person's note region: amber, apart from the red findings
 Region = tuple[float, float, float, float]  # x, y, w, h in 0..1 of the frame
-TILE_WIDTH = 320
+TILE_WIDTH = 320  # the widest a tile gets; `fit` narrows it to keep the sheet in MAX_WIDTH
 MAX_TILES = 48
+# Pictures are sized for tokens (V11-08b): an image costs ~width x height / 750 tokens, and
+# a 6-column sheet was 1940 px wide (48 tiles: ~3.8K tokens). The model looks at most sheets
+# once; 1,000 px keeps a label readable and the cost bounded.
+MAX_WIDTH = 1000
+GAP = 4
+COLUMNS = 4  # default: 4 landscape tiles of 247 px fill 1,000 px
 _SPEC = re.compile(r"^(\d+)(?:-(\d+)(?::(\d+))?)?$")
 
 
@@ -154,27 +160,38 @@ def _label(tile: np.ndarray, text: str) -> None:
     cv2.putText(tile, text, (8, tile.shape[0] - 10), font, scale, (235, 235, 235), 1, cv2.LINE_AA)
 
 
+def fit(columns: int, widest: int = TILE_WIDTH) -> int:
+    """The tile width (even, px) that keeps ``columns`` tiles and their gaps in MAX_WIDTH."""
+    return min(widest, (MAX_WIDTH - GAP * (columns - 1)) // columns) // 2 * 2
+
+
 def build(
     source: str,
     frames: list[int],
     labels: list[str],
-    tiles: Callable[[], np.ndarray],
+    tiles: Callable[[int], np.ndarray],
     *,
-    columns: int = 6,
+    columns: int = COLUMNS,
+    widest: int = TILE_WIDTH,
     marked: frozenset[int] = frozenset(),
     regions: Mapping[int, Sequence[Region]] | None = None,
 ) -> Path:
-    """A labelled grid of the frames ``tiles()`` decodes, cached by ``source`` (a content
-    key of the video) and the layout. Tiles at positions in ``marked`` get a red frame (a
-    lint finding sits there); ``regions`` outlines a box (x, y, w, h in 0..1) on a tile
-    (where a person's note points). Returns the PNG path."""
+    """A labelled grid of the frames ``tiles(width)`` decodes, cached by ``source`` (a content
+    key of the video) and the layout. The width is chosen here (`fit`, at most ``widest``): no
+    sheet is wider than MAX_WIDTH. Tiles at positions in ``marked`` get a red frame (a lint
+    finding sits there); ``regions`` outlines a box (x, y, w, h in 0..1) on a tile (where a
+    person's note points). Returns the PNG path."""
     boxes = {i: list(found) for i, found in (regions or {}).items() if found}
-    key = cache.key_of("sheet", SHEET_VERSION, source, frames, labels, columns, sorted(marked),
-                       sorted(boxes.items()))  # fmt: skip
+    columns = max(1, min(columns, len(frames)))
+    width = fit(columns, widest)
+    key = cache.key_of("sheet", SHEET_VERSION, source, frames, labels, columns, width,
+                       sorted(marked), sorted(boxes.items()))  # fmt: skip
     out = cache.entry("sheets", key, ".png")
     if out.is_file():
         return out
-    grid_tiles = tiles().copy()  # copy: frombuffer is read-only
+    grid_tiles = tiles(width).copy()  # copy: frombuffer is read-only
+    if grid_tiles.shape[2] != width:
+        raise ValueError(f"tiles are {grid_tiles.shape[2]} px wide, the sheet asked {width}")
     for i, (tile, text) in enumerate(zip(grid_tiles, labels, strict=True)):
         _label(tile, text)
         if i in marked:
@@ -183,10 +200,8 @@ def build(
         for x, y, w, h in boxes.get(i, []):
             corner = (round(x * tw), round(y * th))
             cv2.rectangle(tile, corner, (round((x + w) * tw), round((y + h) * th)), NOTE_BGR, 2)
-    columns = max(1, min(columns, len(frames)))
     rows = -(-len(frames) // columns)
-    height, width = grid_tiles.shape[1], grid_tiles.shape[2]
-    gap = 4
+    height, gap = grid_tiles.shape[1], GAP
     grid = np.full(
         (rows * height + (rows - 1) * gap, columns * width + (columns - 1) * gap, 3), 18, np.uint8
     )

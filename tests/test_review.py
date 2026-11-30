@@ -85,7 +85,7 @@ def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> N
     grid = cv2.imread(first.sheet)
     drawn = cv2.imread(first.map)
     assert grid is not None and drawn is not None
-    assert grid.shape[1] == 4 * api.REVIEW_TILE + 3 * 4  # 4 landscape tiles per row
+    assert grid.shape[1] == 4 * sheet.fit(4) + 3 * sheet.GAP <= sheet.MAX_WIDTH  # 4 per row
     assert drawn.shape[1] == review.MAP_WIDTH
     # B5: the review is kept next to the edit for the Studio: the same findings on their
     # frames (the flagged tile's frame among them), with words and fixes; fresh until a
@@ -194,7 +194,8 @@ def test_a_persons_note_is_the_first_thing_review_shows(clip: Path, tmp_path: Pa
 
 def test_a_note_box_is_drawn_where_the_person_put_it() -> None:
     tile = np.full((1, 200, 400, 3), 128, np.uint8)
-    path = sheet.build("box-test", [0], ["0"], lambda: tile, regions={0: [(0.5, 0.25, 0.25, 0.5)]})
+    box = {0: [(0.5, 0.25, 0.25, 0.5)]}
+    path = sheet.build("box-test", [0], ["0"], lambda _w: tile, widest=400, regions=box)
     grid = cv2.imread(str(path))
     assert grid is not None
     amber = np.array(sheet.NOTE_BGR)
