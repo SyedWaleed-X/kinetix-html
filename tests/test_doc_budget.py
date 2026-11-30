@@ -29,3 +29,24 @@ def test_every_doc_and_skill_section_named_in_the_preread_resolves() -> None:
         assert (ROOT / doc).is_file(), doc
     for section in set(re.findall(r"§(6\.\d)", skill)):
         assert f"### {section} " in skill, section
+
+
+def test_the_sdk_card_names_exactly_what_the_runtime_exports() -> None:
+    """V11-08b item 14: SKILL §2 is the signature card an editing agent reads instead of the
+    runtime. Every `k.*` / `K.*` the runtime hands out is on it, and nothing on it is made up,
+    so a new SDK function cannot ship unannounced and a renamed one cannot linger."""
+    runtime = (ROOT / "src" / "kinetix" / "runtime" / "kinetix.js").read_text(encoding="utf-8")
+    skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+    card = skill.split("## 2. ", 1)[1].split("\n## 3. ", 1)[0]
+    returned = re.search(r"return \{ width: WIDTH, [^}]*\}", runtime)
+    exported = re.search(r"window\.Kinetix = \{([^}]*)\}", runtime)
+    assert returned and exported
+    k_methods = {m.split(":")[0].strip() for m in returned.group(0)[9:-1].split(",")}
+    k_methods -= {"width", "height", "fps", "frames"}
+    big_k = {n.split(":")[0].strip() for n in exported.group(1).split(",") if n.strip()}
+    big_k = {n.split("//")[0].strip() for n in big_k} - {"", "edit"}
+    internal = {"strict", "hash", "fonts", "declareFonts", "time"}  # not for edit code
+    assert {m for m in k_methods if f"k.{m}(" not in card} == set(), "k.* missing from §2"
+    assert {n for n in big_k - internal if f"K.{n}" not in card} == set(), "K.* missing"
+    named = set(re.findall(r"\bK\.([a-zA-Z]+)", card)) | set(re.findall(r"\bk\.([a-zA-Z]+)\(", card))
+    assert named <= k_methods | big_k | {"edit"}, named - k_methods - big_k

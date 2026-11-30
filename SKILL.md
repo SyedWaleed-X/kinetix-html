@@ -151,7 +151,7 @@ exists before `K.edit`, so it can size the edit).
 ## 2. SDK card (signatures; the full reference is §6: open the part your plan uses)
 ```html
 <style> #title { width: 900px; font: 900 180px/0.85 "Archivo"; color: #f3efe8; } </style>
-<div id="title">THE WOLF</div>
+<div id="title">TITLE</div>
 <script src="/kinetix.js"></script>
 <script>
   const K = Kinetix;
@@ -421,8 +421,9 @@ axes you can animate. All load before frame 0, so late or JS-set text is never a
 | Condensed impact | `"Big Shoulders"` (100-900), `"Anton"`, `"Bebas Neue"` (caps) |
 | Serif | `"Instrument Serif"` (+italic, editorial), `"Fraunces"` (100-900, SOFT/WONK, +italic), `"Playfair Display"` |
 | Mono (credits, data) | `"JetBrains Mono"` (100-800, +italic) |
-- Pairings that work: tall condensed caps + a lowercase serif italic (`the WOLF`: Big
-  Shoulders 900 + Instrument Serif italic); wide black grotesk + tracked mono credit
+- Pairings that work (a menu, not a house style: pick by the edit's tone): tall condensed
+  caps + a lowercase serif italic (Big Shoulders 900 + Instrument Serif italic); wide black
+  grotesk + tracked mono credit
   (Archivo 900 at `font-stretch: 118%` + JetBrains Mono 500 at 0.4em); serif display +
   grotesk labels. Two families, three weights, maximum.
 - Animate the axes — the motion a title designer keys: `gsap.from(el, { fontStretch: '62%' })`,
