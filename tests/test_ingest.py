@@ -173,3 +173,25 @@ def test_the_ingest_reply_stays_bounded_for_any_folder_and_says_what_it_left_out
     assert isinstance(shown, dict)
     assert len(json.dumps(shown, separators=(",", ":"))) < 4000
     assert any("of 300: every clip is in `details`" in note for note in shown["notes"])
+
+
+@pytest.mark.skipif(not api.ears.available(), reason="needs: uv sync --extra audio")
+def test_analyze_takes_an_audio_file_on_the_edit_grid(clip: Path, tmp_path: Path) -> None:
+    """V11-08b: an audio-only file was refused ("has no video stream"). Known answer: the
+    clip's 120 BPM click as an m4a is 4.5 s = 270 frames at 60 fps, a beat every 30."""
+    ffmpeg = which("ffmpeg")
+    assert ffmpeg is not None
+    song = tmp_path / "click.m4a"
+    assert run([ffmpeg, "-v", "error", "-i", str(clip), "-vn", "-c:a", "copy", str(song)]).ok
+    seen = api.analyze(str(song))
+    assert (seen.fps_num, seen.fps_den, seen.frames) == (60, 1, 270)
+    assert seen.shots == [] and seen.impacts == [] and seen.proxy == ""
+    # Octave errors (60 BPM) are the tracker's known ambiguity (test_m1); the pulse is not.
+    assert seen.beat_period_frames in (30.0, 60.0), seen.beat_frames
+    assert seen.beat_frames and all(min(f % 30, 30 - f % 30) <= 2 for f in seen.beat_frames)
+    video = api.analyze(str(clip))  # the same sound under a picture: the same beats, in seconds
+    in_s = [f / 60 for f in seen.beat_frames]
+    assert len(in_s) == len(video.beat_frames)
+    assert all(abs(a - f / 30) <= 1 / 30 for a, f in zip(in_s, video.beat_frames, strict=True))
+    assert any("audio only" in note for note in seen.notes)
+    assert api.analyze(str(song)).cache_hit

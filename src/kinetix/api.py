@@ -165,29 +165,32 @@ def _summary(
 def analyze(
     src: str, words: bool = False, height: int = 720, start: int = 0, end: int = 0
 ) -> Analysis:
-    """Exact numbers for one clip: shots, impacts, tempo, beat and drop frames, word
-    count (words=True transcribes). When: you cut a section of one clip and need its exact
-    frames; `ingest` already gives the overview. All positions are clip frames; lists cover
-    [start, end) (end 0 = to the end), cap at 400 (`truncated`): window long footage. Cost:
-    cached (ms); cold = the ingest pass (~70 s for 20 min). `path` has per-frame curves.
+    """Exact numbers for one clip or audio file: shots, impacts, tempo, beat and drop frames, word
+    count (words=True transcribes; audio counts frames at 1/60 s). When: you cut a section of one
+    clip and need its exact frames; `ingest` already gives the overview. All positions are clip
+    frames; lists cover [start, end) (end 0 = to the end), cap at 400 (`truncated`): window long
+    footage. Cost: cached (ms); cold = the ingest pass (~70 s for 20 min). `path` has per-frame
+    curves.
     """
     started = time.perf_counter()
     info = media.probe(Path(src))
-    if info.video is None:
-        raise KinetixError(f"{Path(src).name} has no video stream", fix="pass a video file")
+    if info.video is None and info.audio is None:
+        raise KinetixError(
+            f"{Path(src).name} has no video or audio stream", fix="pass a media file"
+        )
     # ears.available() is in the key: installing the audio tier later must not be answered
     # by a cached, audio-less analysis. So is the probed stream: when probing learns more
     # (rotation, the VFR grid) the frame grid changes and old analyses must not answer.
     key = cache.key_of(
         "analysis", ANALYZER_VERSION, info.sha256, height, words, ears.available(),
-        asdict(info.video),
+        asdict(info.video) if info.video else {"audio_fps": AUDIO_FPS},
     )  # fmt: skip
     out = cache.entry("analysis", key, ".json")
     if out.is_file():
         full = json.loads(out.read_text(encoding="utf-8"))
         return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=True)
 
-    fps = info.video.fps
+    fps = info.video.fps if info.video else Fraction(AUDIO_FPS)
     if words:
         # Words are a layer on the plain analysis: asking for them later reuses the cached
         # picture and audio analysis (a 20-minute clip's eyes pass alone is ~1 minute)
@@ -204,6 +207,11 @@ def analyze(
         with cache.atomic_output(out) as tmp:
             tmp.write_text(json.dumps(base, separators=(",", ":")), encoding="utf-8")
         return _summary(base, out, time.perf_counter() - started, (start, end), cache_hit=False)
+    if info.video is None:
+        full = _heard_only(Path(src), info)
+        with cache.atomic_output(out) as tmp:
+            tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
+        return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=False)
     notes: list[str] = []
     hear = info.audio is not None and ears.available()
     # The audio passes (CPU) run while the proxy builds (GPU): on a 20-minute clip this hid
@@ -242,6 +250,29 @@ def analyze(
     with cache.atomic_output(out) as tmp:
         tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
     return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=False)
+
+
+# An audio file has no frame grid of its own: it is counted on the edit's (1 frame = 1/60 s),
+# which is where its beats land when it scores an edit.
+AUDIO_FPS = director.EDIT_FPS
+
+
+def _heard_only(src: Path, info: MediaInfo) -> dict[str, Any]:
+    """The analysis of a file with sound and no picture (a song, a vocal stem): beats, drops
+    and energy on the edit's grid; no shots, impacts or proxy. Same shape as a clip's."""
+    fps = Fraction(AUDIO_FPS)
+    frames = max(1, round(info.duration_s * fps))
+    notes = [f"audio only: frames are 1/{AUDIO_FPS} s (the edit grid); no shots or impacts"]
+    heard = ears.listen(src, fps, frames) if ears.available() else None
+    if heard is None:
+        notes.append(f"audio tier not installed: beats/energy skipped (fix: {ears.AUDIO_FIX})")
+    return {
+        "version": ANALYZER_VERSION, "source": asdict(info), "proxy": {"path": ""},
+        "fps": [fps.numerator, fps.denominator], "frames": frames,
+        "duration_s": round(float(frames / fps), 4), "cuts": [], "shots": [], "impacts": [],
+        "motion": [], "flow": [], "luma": [], "audio": asdict(heard) if heard else None,
+        "words": None, "notes": notes,
+    }  # fmt: skip
 
 
 def _look_source(src: str, height: int = 720) -> tuple[MediaInfo, VideoStream, Proxy | None]:
@@ -1828,18 +1859,17 @@ def captions(
     src: str, out: str = "", start: int = 0, end: int = 0, max_chars: int = 32,
     song: bool = False,
 ) -> Captions:  # fmt: skip
-    """What a clip says, as readable caption phrases (balanced lines <= max_chars,
-    no line ending on "and"/"the"), each word timed in clip SECONDS. All phrases go to a
-    JSON file (`out`, e.g. "my-edit/captions.json"); the reply previews a few. start/end:
-    clip frames. Cost: whisper, ~1 min of speech/s on the GPU, then cached. song=true: lyrics
-    of music, even loud (vocals separated; heard by Gemini when GEMINI_API_KEY is set, else
-    Qwen3-ASR; ~14 s/min first; `notes` says who heard them). In the edit:
-    `const lines = k.data('captions.json')`; per frame `K.captionInto(el, K.caption(seconds,
-    lines.value))`.
+    """What a clip or audio file (a vocal stem too) says, as readable caption phrases (balanced
+    lines <= max_chars, no line ending on "and"/"the"), each word timed in clip SECONDS. All phrases
+    go to a JSON file (`out`, e.g. "my-edit/captions.json"); the reply previews a few. start/end:
+    clip frames. Cost: whisper, ~1 min of speech/s on the GPU, then cached. song=true: lyrics of
+    music, even loud (vocals separated; heard by Gemini when GEMINI_API_KEY is set, else Qwen3-ASR;
+    ~14 s/min first; `notes` says who heard them). In the edit: `const lines =
+    k.data('captions.json')`; per frame `K.captionInto(el, K.caption(seconds, lines.value))`.
     """
     started = time.perf_counter()
     notes: list[str] = []
-    if song:  # an audio file is fine here: analyze needs a picture, the lyrics pass does not
+    if song:  # music: the lyrics pass separates the vocals first (plain speech: analyze)
         info = media.probe(Path(src))
         fps = info.video.fps if info.video else Fraction(100)
         heard = lyrics_pass.transcribe(Path(src))

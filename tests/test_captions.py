@@ -9,6 +9,7 @@ import pytest
 
 from conftest import in_page
 from kinetix import api, captions, ears
+from kinetix.proc import run, which
 
 FPS = Fraction(25)
 
@@ -149,3 +150,17 @@ def test_edit_data_files_load_before_frame_zero(tmp_path: Path) -> None:
     (missing / "edit.html").write_text(page_html.replace("{src}", "nope.json"), "utf-8")
     with pytest.raises(KinetixError, match=r"k\.data\('nope\.json'\): 404"):
         api.render_frames(str(missing), "0")
+
+
+@pytest.mark.slow
+def test_captions_of_a_bare_voice_file(talk: Path, tmp_path: Path) -> None:
+    """V11-08b: a vocal stem (audio only) with song=false was refused ("has no video
+    stream"). Known answer: the talk clip's own voice track says SENTENCE."""
+    ffmpeg = which("ffmpeg")
+    assert ffmpeg is not None
+    voice = tmp_path / "voice.m4a"
+    assert run([ffmpeg, "-v", "error", "-i", str(talk), "-vn", "-c:a", "copy", str(voice)]).ok
+    made = api.captions(str(voice))
+    said = [w.text.strip(".,").lower() for p in made.preview for w in p.words]
+    assert made.word_count == len(SENTENCE.split()) and made.preview[0].text == "Cut it."
+    assert said == [w.strip(".,").lower() for w in SENTENCE.split()][: len(said)]
