@@ -1,7 +1,7 @@
 # HANDOFF (Last Updated: 2026-11-30)
 
-- **Phase / Milestone:** V11-13 is merged into local `main` (4da711f). **V11-19 Gemini hearing + living plan: DONE**
-  on branch `v1.1/gemini-hearing` (from main fa5a089). NOT merged, NOT pushed: ask the user. **Next: V11-14 One writer.**
+- **Phase / Milestone:** **V11-19 Gemini hearing + living plan: DONE and fast-forwarded into local `main` (87c695e).**
+  NOT pushed. **Next: V11-14 One writer** (plus V11-08 / V11-18b / V12-20 if run as parallel sessions).
 - **Gate:** see the commit message for this branch's run (ruff, format, ty, pytest -n 3). 7 new tests, ~2 s.
 - **What landed (ADR-112, 113):**
   - `kinetix.gemini`: stdlib POST to the Interactions API, `store:false`, key in a header only, fallback on
@@ -14,15 +14,15 @@
   - `tools/` gitignored: gemini-api-cli 0.5.0 at `tools/gemini-api-cli/v0.5.0/` (sha256 checked).
 - **Numbers (BENCHMARKS "Gemini hearing"):** fused median 3.5 / p90 11.4 / max 16.8 frames vs local 4.1 / 22.0 / 53.6.
   Text tied. +-1 frame NOT reached (best 25 %). Free key: hydrogen + Flash 503 all day; neon/argon/carbon/Pro 0 quota.
-- **Needs the user:** (1) push decision; still open from V11-13: `bench/cold_edit/inputs.json` library names and
-  2 lyric fragments (EDIT_PLAYBOOK §15, WORKFLOW "Lyrics you can trust"). (2) Merge this branch into main?
+- **Needs the user:** (1) push. The tree is clean (library names -> ../kinetix-work/kx-cold-20/inputs.local.json,
+  lyrics redacted), but the 33 unpushed commits still carry them in history (from 1ef8fff): push a squashed
+  commit, or rewrite that range, or accept it. (2) Gate tried with GPU tests on one worker: 166 s, no gain, reverted.
   (3) The key: set it as a user env var (`setx GEMINI_API_KEY ...`). It was pasted in chat: rotate it if that matters.
 - **Scratch:** `../kinetix-work/_gemini/` (bench runs, heard words, fuzz spike, consult reply, its own KINETIX_HOME).
 - **Open:** F-57, F-58, F-53, F-54. Rerun `bench/gemini_lyrics_bench.py` when hydrogen answers.
 - **Branches:** `v1.1/V11-hear` (56388d2, worktree `.claude/worktrees/v11-hear`) unmerged: leave it alone.
 - **Gotchas:** Python `write_text` writes CRLF here (normalise to LF). Model ids hold dots: never `partition(".")` them.
-- **Exact Next 1-3 Steps:** 1. The user's OK on push/merge. 2. V11-14 (prompt below; branch from main once this
-  branch is merged, or from main as is). 3. V11-15.
+- **Exact Next 1-3 Steps:** 1. The user's push decision (history). 2. V11-14 (prompt below), from local main. 3. V11-15.
 - **Read On Demand:** PLAN.md protocol + V11-14 card | ADR-106, 111, 112
 
 
