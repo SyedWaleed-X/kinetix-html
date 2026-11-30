@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import json
 import os
 import re
 from collections.abc import Callable, Sequence
@@ -125,3 +126,61 @@ def mirror_signature(
     setattr(wrapper, "__name__", capability.name)  # noqa: B010
     wrapper.__annotations__ = {p.name: p.annotation for p in parameters} | {"return": returns}
     wrapper.__doc__ = capability.summary
+
+
+BATCH_MAX = 12  # calls per batch: each reply is < 4K, so a full batch stays readable
+
+
+@dataclass(frozen=True, slots=True)
+class Done:
+    tool: str
+    ok: bool
+    result: dict[str, object]  # the tool's reply, or {message, fix} when it failed
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    done: list[Done]  # in call order; a failure does not stop the calls after it
+    seconds: float
+
+
+def batch(calls: str) -> Batch:
+    """Several tool calls in ONE turn, run in order: calls = JSON list of [tool, {args}],
+    e.g. [["patch", {"edit": "e", "ops": "[...]"}], ["review", {"edit": "e"}]]. Max 12.
+    Each reply is what the tool alone returns (pictures: look at their paths, or call the
+    tool alone to get them inline); a failed call is {message, fix} and the rest still run.
+    When: steps that need no look in between (84 % of SHOWCASE45's turns held one call).
+    """
+    import time
+
+    from kinetix.errors import EXPLAINED, KinetixError, explained
+
+    started = time.perf_counter()
+    fix = 'calls = [["probe", {"src": "a.mp4"}], ...] (a JSON list of [tool, {args}])'
+    try:
+        asked = json.loads(calls)
+    except json.JSONDecodeError as exc:
+        raise KinetixError(f"calls is not JSON: {exc}", fix=fix) from exc
+    if not isinstance(asked, list) or not all(
+        isinstance(c, list) and len(c) == 2 and isinstance(c[1], dict) for c in asked
+    ):
+        raise KinetixError("calls must be a list of [tool, {args}] pairs", fix=fix)
+    if len(asked) > BATCH_MAX:
+        raise KinetixError(f"{len(asked)} calls, max {BATCH_MAX}", fix="split the batch")
+    by_name = {c.name: c for c in CAPABILITIES if c.name != "batch"}
+    done: list[Done] = []
+    for name, arguments in asked:
+        capability = by_name.get(str(name))
+        try:
+            if capability is None:
+                listed = ", ".join(by_name)
+                raise KinetixError(f"no tool {name!r} in a batch", fix=f"one of: {listed}")
+            done.append(Done(str(name), True, call(capability, **arguments)))
+        except (KinetixError, *EXPLAINED) as exc:
+            failed = explained(exc, command=capability.cli_name if capability else "batch")
+            done.append(Done(str(name), False, {"message": str(failed), "fix": failed.fix}))
+    return Batch(done, round(time.perf_counter() - started, 3))
+
+
+# Last, and added here: it runs the tools above, so it is defined after them.
+CAPABILITIES = (*CAPABILITIES, Capability("batch", batch))

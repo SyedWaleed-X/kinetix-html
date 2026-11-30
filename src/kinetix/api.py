@@ -1413,6 +1413,32 @@ class Review:
     export: str  # the MP4 that was judged
     notes: list[str]
     seconds: float
+    # JSON, per sampled frame with type (~4/s): box [x, y, w, h] 0..1, contrast (:1), ink and
+    # plate luminance, coverage, face_cover (share of a face under it, 2/s). Numbers, not
+    # sheet-gazing: where a title sits and what it hides (V11-08b).
+    type: str = ""
+
+
+def type_boxes(samples: list[dict[str, Any]], fps: float) -> list[dict[str, Any]]:
+    """The lint's type samples as rows an agent can read. The box bounds the TYPE_GRID cells
+    the type covers (a cell is type when a tenth of its samples are)."""
+    gx, gy = TYPE_GRID
+    rows: list[dict[str, Any]] = []
+    for s in samples:
+        cells = s.get("cells") or []
+        xs, ys = [c % gx for c in cells], [c // gx for c in cells]
+        box = (
+            [round(min(xs) / gx, 3), round(min(ys) / gy, 3),
+             round((max(xs) + 1 - min(xs)) / gx, 3), round((max(ys) + 1 - min(ys)) / gy, 3)]
+            if cells else None
+        )  # fmt: skip
+        row = {"frame": s["frame"], "s": round(s["frame"] / fps, 3), "box": box,
+               "coverage": round(s["coverage"], 4), "contrast": round(s["ratio"], 2),
+               "ink": round(s["text"], 3), "plate": round(s["plate"], 3)}  # fmt: skip
+        if "face_cover" in s:
+            row["face_cover"] = s["face_cover"]
+        rows.append(row)
+    return rows
 
 
 def _review_key(source: Path) -> Path:
@@ -1586,6 +1612,11 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     if stale := review_pass.plan_note(source.parent):
         notes.append(stale)
     _keep_review(source, judged_state, judged.lint, moments, fps, str(sheet_path), str(map_path))
+    boxes = type_boxes(judged.samples, fps)
+    type_path = cache.entry("lint", cache.key_of("type-boxes", boxes), ".json")
+    if not type_path.is_file():
+        with cache.atomic_output(type_path) as tmp:
+            tmp.write_text(json.dumps(boxes, separators=(",", ":")), encoding="utf-8")
     return Review(
         score=judged.lint.score,
         counts=judged.lint.counts,
@@ -1600,6 +1631,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         export=judged.lint.export,
         notes=notes,
         seconds=round(time.perf_counter() - started, 3),
+        type=str(type_path),
     )
 
 

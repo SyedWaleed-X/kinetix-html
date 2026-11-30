@@ -77,6 +77,8 @@ def test_piecewise_analysis_equals_the_mp4_analysed_whole(edit: Path) -> None:
 def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> None:
     first = api.review(str(edit))
     assert first.changed_s == [] and any("first review" in n for n in first.notes)
+    rows = json.loads(Path(first.type).read_text(encoding="utf-8"))
+    assert isinstance(rows, list) and all({"frame", "box", "contrast"} <= set(r) for r in rows)
     why = {m.frame: m.why for m in first.moments}
     assert why.get(45) == "cut #2" and why.get(75) == "cut #3", why
     flagged = [m for m in first.moments if m.flagged]
@@ -229,3 +231,15 @@ def test_the_living_plan_is_checked_against_the_code_it_explains(tmp_path: Path)
     assert "older than edit.html" in review.plan_note(tmp_path)
     plan.write_text("# arc, updated with the fix", encoding="utf-8")
     assert review.plan_note(tmp_path) == ""
+
+
+def test_type_boxes_bound_the_cells_the_type_covers() -> None:
+    """V11-08b item 13: numbers instead of sheet-gazing. Known answer: cells (3..6, 9..10) of
+    the 32 x 18 grid are the box x 3/32, y 9/18, w 4/32, h 2/18."""
+    cells = [y * 32 + x for y in (9, 10) for x in range(3, 7)]
+    sample = {"frame": 30, "coverage": 0.01, "text": 0.9, "plate": 0.1, "ratio": 6.67,
+              "cells": cells, "face_cover": 0.25}  # fmt: skip
+    (row,) = api.type_boxes([sample], 60.0)
+    assert row["box"] == [0.094, 0.5, 0.125, 0.111] and row["s"] == 0.5
+    assert row["contrast"] == 6.67 and row["face_cover"] == 0.25
+    assert api.type_boxes([{**sample, "cells": []}], 60.0)[0]["box"] is None

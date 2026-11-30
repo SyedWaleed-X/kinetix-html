@@ -17,6 +17,7 @@ from mcp.types import TextContent
 
 from kinetix import mcp_auth, mcp_server
 from kinetix.capabilities import CAPABILITIES, call, native_path
+from kinetix.errors import KinetixError
 
 
 def test_tools_are_exactly_the_registry() -> None:
@@ -228,3 +229,21 @@ def test_every_inline_image_field_exists_on_its_result() -> None:
         assert set(capability.images) <= fields, (capability.name, capability.images)
     assert {c.name for c in CAPABILITIES if c.images} == {
         "inspect_frames", "render_frames", "review", "variants"}  # fmt: skip
+
+
+def test_a_batch_equals_its_calls_one_by_one_and_survives_a_failure(clip: Path) -> None:
+    """V11-08b item 13: N calls in one turn. Known answer: the same replies as the calls
+    alone, in order; a failure in the middle is {message, fix} and the next call still runs."""
+    by = {c.name: c for c in CAPABILITIES}
+    calls = [["probe", {"src": str(clip)}], ["probe", {"src": "nope.mp4"}],
+             ["inspect_frames", {"src": str(clip), "frames": "0,30"}], ["nosuch", {}]]  # fmt: skip
+    done = call(by["batch"], calls=json.dumps(calls))["done"]
+    assert isinstance(done, list) and [d["ok"] for d in done] == [True, False, True, False]
+    assert done[0]["result"] == call(by["probe"], src=str(clip))
+    assert done[2]["result"] == call(by["inspect_frames"], src=str(clip), frames="0,30")
+    assert "no such file" in done[1]["result"]["message"] and done[1]["result"]["fix"]
+    assert "probe" in done[3]["result"]["fix"]
+    with pytest.raises(KinetixError):
+        call(by["batch"], calls=json.dumps([["probe", {}]] * 13))
+    with pytest.raises(KinetixError):
+        call(by["batch"], calls='{"probe": {}}')
