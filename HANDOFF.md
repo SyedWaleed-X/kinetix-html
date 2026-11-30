@@ -1,9 +1,11 @@
-# HANDOFF (Last Updated: 2026-11-30)
+# HANDOFF (Last Updated: 2026-12-01)
 
-- **Phase:** **V11-08a Agent diet DONE** on branch `v1.1/V11-08` (from main ff9219d), local commit,
-  NOT merged, NOT pushed. 08b is open (PLAN card). V11-19 is on local main (unpushed: the user's
-  history decision is still pending).
-- **Gate:** see this branch's commit message (ruff, format, ty, pytest -n 3).
+- **Phase:** V11-19 (Gemini hearing, living EDIT_PLAN.md) and **V11-08a Agent diet** are on `main`
+  and **pushed** (2026-12-01). History was rewritten once: no co-author trailers, no lyrics or library
+  names in any commit (tree unchanged; old local main kept as `backup/pre-rewrite-main`).
+  Commits carry NO co-author trailer from now on (ENGINE.md step 8).
+- **Gate:** 466 passed, 161 s (2026-12-01). Seen flaky under load once each: test_edit (dom phase 0),
+  test_preview (scrub-back null textContent); both pass alone.
 - **What landed (ADR-114):**
   - Pre-read docs 49,678 -> under 30K chars, held by `tests/test_doc_budget.py` (HANDOFF <= 4K too).
     Engine rules moved verbatim to `ENGINE.md`; SKILL §2 is a signature card, §6 the old §2.
@@ -18,13 +20,13 @@
 - **Scratch:** `../kinetix-work/_v11_08/` (env.sh = its KINETIX_HOME, ingest before/after).
 - **Branches:** leave `v1.1/V11-hear` (worktree `.claude/worktrees/v11-hear`) alone.
 - **Gotchas:** ruff format keeps a file's first line ending: a CRLF file stays CRLF. Normalise.
-- **Next:** 1. The user: merge V11-08 into main? push decision. 2. V11-14 (prompt in git show
-  ff9219d:HANDOFF.md). 3. V11-08b (prompt below), parallel-safe with 14 except `api.py`.
+- **Next:** 1. V11-08b (prompt below). 2. V11-14 One writer (prompt: `git show fa3fe87:HANDOFF.md`),
+  parallel-safe with 08b except `api.py`. 3. V11-15.
 - **Read On Demand:** PLAN.md protocol + V11-08 card | ADR-114
 
 ## Exact prompt for V11-08b
 Build V11-08b "Agent diet, part 2" in kinetix-html/. Read CLAUDE.md, AGENTS.md, ENGINE.md,
-HANDOFF.md, then PLAN.md's protocol and the V11-08 card. Branch v1.1/V11-08b from v1.1/V11-08.
+HANDOFF.md, then PLAN.md's protocol and the V11-08 card. Branch v1.1/V11-08b from main.
 Do NOT push. In card order, each with a before/after number and a known-answer test:
 item 3 (every MCP error `{message, fix}`; a locked file names the file; studio.py json.loads),
 5 (captions on audio/`song=false`, analyze on audio-only), 6 (sheets <= 1,000 px wide),
