@@ -70,6 +70,12 @@ A plan that names shots but no moves, effects or type treatments is a slideshow 
    simpler choice it beat, and the strength that reads at phone size (checked on a frame).
 6. **Words table:** sung lines in the window vs shown (generated count, readable count from the
    meter; a skipped line names its reason).
+**The floor is a masterclass, not a lyric video.** Every edit carries at least three "what
+sorcery is this" moments BUILT from its own footage and story (roto, depth, flow, particles from
+its pixels), placed on the story's turning points. "Whip", "glitch", "shake", "zoom", "flash" are
+labels, not ideas: name the construction and why it could exist only in this edit.
+**Self-critique before building:** for each moment ask "have I, or every CapCut editor, done
+this? would a stranger rewind it?" If it's generic, replace it, then build.
 **Deliberate, don't list.** For each moment and each effect, think on the page: 2-3 options
 ("a whip? a face-locked spin? a dive into the eye?"), what each does to the viewer, then the pick
 and why it beats the others. "Feel" is a sentence about the viewer's body and mind ("the cut

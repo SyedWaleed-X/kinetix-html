@@ -652,7 +652,19 @@ everything looked "on the beat".
 - Every bespoke tool written for an edit is a missing engine capability: name it in the edit's
   STAGES.md and in PLAN.md.
 
-**5. Think on the page, then build, then look, then change.**
+**5. The innovation floor (user, 2026-12-02: "the floor is a masterclass in creativity").**
+Bare minimum for every edit: psychologically gripping, a masterclass in storytelling, and at
+least three constructions that make a viewer ask "what sorcery is this", each one:
+- built from the edit's own footage (a matte, a depth map, flow, its pixels), not an overlay;
+- carrying story, not decoration (the thing the line is about happens TO the picture);
+- new: not in our last three edits, and not a stock CapCut preset. Examples of the bar, never to
+  be repeated as templates: a loved one burning to ash in the arms that hold her on "let you go";
+  a memory living inside a silhouette and igniting from its edges; a vertigo dolly-zoom where a
+  rotoscoped face holds its size while the world rushes away.
+The plan's ledger says, per construction, what makes it new and what it replaced. An agent
+that writes "whip" or "zoom" there has not finished planning.
+
+**6. Think on the page, then build, then look, then change.**
 - The plan argues options for every moment (WORKFLOW).
 - After each export, look at the frames that matter at full rate, write what is weak in the
   living plan, and fix the biggest weakness before polishing anything else.
