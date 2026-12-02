@@ -3,6 +3,7 @@
 import json
 import math
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -237,3 +238,19 @@ def test_an_odd_size_names_the_even_sizes_to_use(tmp_path: Path) -> None:
     (folder / "edit.html").write_text(page.replace("size: [320, 180]", "size: [321, 181]"), "utf-8")
     with pytest.raises(KinetixError, match=r"use size: \[320,180\] or \[322,182\]"):
         api.render_frames(str(folder), "0")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="an open file blocks a replace on Windows")
+def test_an_open_out_mp4_is_named_and_the_render_is_kept(tmp_path: Path) -> None:
+    """F-19: a player holding out.mp4 ended the export with a raw PermissionError after the
+    whole render. Now the error names the file, and once it is closed the next export reuses
+    every segment (renders 0)."""
+    edit = make_edit(tmp_path / "open", basic())
+    first = api.export(str(edit), bitrate_mbps=2.0)
+    out = Path(first.path)
+    make_edit(tmp_path / "open", basic(late=0.6))  # one late segment changes
+    with out.open("rb"), pytest.raises(KinetixError) as held:
+        api.export(str(edit), bitrate_mbps=2.0)
+    assert "out.mp4" in str(held.value) and "close" in held.value.fix
+    again = api.export(str(edit), bitrate_mbps=2.0)
+    assert again.segments_rendered == 0, "the render before the lock was kept"

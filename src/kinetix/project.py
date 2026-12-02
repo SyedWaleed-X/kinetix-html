@@ -141,7 +141,10 @@ def _files(edit: Path, exclude: Path | None) -> list[Path]:
 def _states(edit: Path, files: Iterable[Path]) -> str:
     digest = hashlib.sha256()
     for file in files:
-        state = "|".join(map(str, cache.file_state(file)))
+        try:
+            state = "|".join(map(str, cache.file_state(file)))
+        except FileNotFoundError:
+            continue  # gone since the listing (a temp file renamed away): absent, as it is now
         digest.update(f"{file.relative_to(edit.parent).as_posix()}|{state}\n".encode())
     return digest.hexdigest()[:24]
 
