@@ -102,7 +102,7 @@ other paths are under `src/kinetix/`.
 | F-13 | P0 security | A web page can write to a running Studio and read any file on disk | `serve.py:120,130` (early 403/404 leaves the body unread on keep-alive), `project.py:127` `_source` takes absolute and UNC paths, no Host check | Chrome 158: cross-origin no-cors fetch -> marker added. DNS-rebound page reads `C:/Windows/win.ini`, also when treated as a public address. Writes from a public page were blocked by Chrome's Local Network Access; other browsers may not have it | **FIXED in V11-13** (branch `v1.1/V11-13`, ADR-111; safe from the first `main` that holds ADR-111): one gate on every server (Host, 128-bit token, explicit token + Origin on writes, close after every refusal), the edit on its own origin; `tests/test_locked_door.py` replays each attack from raw sockets and from Chrome on `evil.test`/`rebind.test` |
 | F-14 | P1 security | UNC path is touched before the root check (SMB connect, credential leak risk) | `serve.py:192` | `GET /%5C%5C192.0.2.1%5Cs%5Cx` -> 404 after 42 s | **FIXED in V11-13**: paths are judged as text first; a spy on stat/realpath proves no UNC path reaches the file system (`test_paths_outside_the_edit_...`) |
 | F-15 | P1 security | Sink PUT has no Origin check or size cap; dotfiles, ADS and 8.3 aliases served; slowloris holds threads | `serve.py:145` | foreign-Origin PUT `index/sha256.json` -> 204; `/.kinetix/history/log.jsonl`, `edit.html::$DATA` -> 200; 400 half-open sockets -> 402 threads | **FIXED in V11-13**: sink takes `segments/`, `frames/`, `lint-plates/` names only, Origin checked, 256 MB cap refused before reading; dotfiles/ADS/8.3/trailing-dot refused; 15 s socket timeout, 64 requests at once (150 half-open sockets hold 64 threads) |
-| F-16 | P1 | A page that never becomes ready hangs the one browser thread: MCP is dead | `export.py:40` `_READY`, `session.py` | `k.data` on a hanging URL: not done after 45 s, an unrelated render behind it never runs | V11-14 |
+| F-16 | P1 | A page that never becomes ready hangs the one browser thread: MCP is dead | `export.py:40` `_READY`, `session.py` | `k.data` on a hanging URL: not done after 45 s, an unrelated render behind it never runs | **FIXED** V11-14: readiness deadline (READY_S), hung tab recycled, the session renders on |
 | F-17 | P1 | Cache memo fails across processes and on one torn JSON | `cache.py:54,79` | 5 processes x 40 files: 8 PermissionErrors, 70 of 200 entries kept; `{"a` in sha256.json breaks every probe | **FIXED** V11-14 (`v1.1/V11-14`): one memo file per state |
 | F-18 | P1 | No cache GC: 22 GB here, 14.4 GB of it orphaned segments | `cache.py` | 9,509 segment files; no prune code | **FIXED** V11-14 (`v1.1/V11-14`): `kinetix cache --prune`, LRU, current export kept |
 | F-19 | P1 | Export dies if `out.mp4` is open; `watch` exits | `cache.py:98`, `cli.py:312` | raw PermissionError after the whole render; fingerprint raced a vanishing file 17 of 300 times | **FIXED** V11-14 (`v1.1/V11-14`): named, render kept (next export renders 0) |
@@ -131,7 +131,7 @@ other paths are under `src/kinetix/`.
 | F-42 | P2 | No CSS `mix-blend-mode` / `backdrop-filter` across layers, no blend modes past 4, no groups, no image resource | K:512 | CSS ones render as if absent | V12-11 |
 | F-43 | P2 | `variants` can return a stale sheet | `api.py:1782` | edit.html changed, same values -> the same PNG | **FIXED** V11-12: keyed by the pictures |
 | F-44 | P2 | Raw exceptions drop Studio sockets | `studio.py` handlers | `{}`, `[]`, `i="x"`, NUL path: "failed to fetch" | **FIXED** V11-14 (`v1.1/V11-14`): 400 naming the field |
-| F-45 | P2 | Truncated downloads cached as good; `feed` leaks ffmpeg on error; pins watcher keys by index; leading `-` paths; pipe + emoji UnicodeEncodeError | `fetch.py:165`, `proc.py:143`, `pins.py`, `media.py:196`, `cli.py` | each reproduced | V11-14 |
+| F-45 | P2 | Truncated downloads cached as good; `feed` leaks ffmpeg on error; pins watcher keys by index; leading `-` paths; pipe + emoji UnicodeEncodeError | `fetch.py:165`, `proc.py:143`, `pins.py`, `media.py:196`, `cli.py` | each reproduced | **FIXED** V11-14: all five, each tested (`tests/test_robustness.py`) |
 | F-46 | P1 test | The render tests do not notice broken rendering formulas | `tests/` | 11 mutants of a COPY against 9 render/audio test files (green baseline): **6 survive**: `screen` -> add, `multiply` broken, opacity squared, rotation sign, `contain` = cover, `outCubic` wrong. 4 killed (video frame, LRU, DOM re-upload, shake); the 11th (edge fade) died for a wrong reason. The other 27 test files were not run; `screen`/`multiply` appear in no test at all | **FIXED** V11-11 (branch `v1.1/V11-11`): `bench/mutants.py`: 19 of 19 killed for the right reason, the 6 survivors included (each on its own assertion, control test green) |
 | F-47 | P2 AX | Docs contradicted each other (punch on every bar vs 2-4 moments; 5+ transitions vs small vocabulary; show vs hide unresolvable lyrics; boxes) and named one house style | EDIT_PLAYBOOK, SKILL | **FIXED** (docs 2026-11-25; SKILL pairings neutral V11-08b) | V11-08 |
 | F-48 | P2 AX | Mandated edit-path docs 42.7K chars (rule: 30K); review sheets up to 1940x2856 px | AGENTS, SKILL, `sheet.py:31` | **FIXED**: docs 2026-11-30 (under 30K, tested); sheets <= 1,000 px V11-08b (`sheet.fit`) | V11-08 |
@@ -273,7 +273,7 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   5. Scan every commit in `origin/main..main` for secrets, private paths, copyrighted media and lyrics.
   Then, only on the user's OK: push `main`, update README.md's hero and numbers.
 
-### V11-14 One writer · M · 14a DONE 2026-12-02, 14b partly (branch `v1.1/V11-14`, not merged; ADR-116)
+### V11-14 One writer · M · DONE 2026-12-02 (ADR-116)
 - F-10, F-11, F-16, F-17, F-18, F-19, F-30, F-36, F-44, F-45, F-51 (cuts get stable ids; keys queue in order). `timeline.append(base_rev, ops, author)`
   under an inter-process file lock; unique temp + replace retry + fsync; log is truth, undo is a cursor,
   per-author undo; stale `base_rev` rebases when pointers do not overlap, else a conflict naming them.
@@ -283,8 +283,8 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   readable, at most one op lost; prune keeps every segment of the current export.
 - **Feature:** authorship on every change ("agent", "you") ready for ghost diffs (V13-09).
 - **Landed (ADR-116):** F-10, F-11, F-17, F-18, F-19, F-30, F-36, F-44, F-51 FIXED with red-then-green
-  tests; numbers in ADR-116. **Open (14b rest):** F-16 (deadlines, hung tab recycled), F-45 (five
-  items), mutants of lock / rebase / undo cursor / prune in bench/mutants.py.
+  tests; numbers in ADR-116. 14b rest: F-16, F-45 FIXED; mutants of lock / rebase / undo cursor /
+  prune: 4 of 4 killed.
 
 ### V11-15 Sound truth (absorbs V11-09) · M
 - F-20..24 + V11-09's list. Mix bus fixed at 48 kHz stereo float; sources down/up-mixed by rule; gain

@@ -1015,6 +1015,8 @@ Measured: 4 processes x 100 patches 400 of 400; 200 kill -9 mid-patch always rea
 == log (524 patches, 123 s); 10 X presses 10 cuts; a patch reaches the Studio < 0.3 s (50 ms tick).
 Rejected: a CRDT (one machine, one log suffices: ADR-106); counted ids (a deleted cut's id was
 handed to a new one, so a stale name hit another cut); snapshot-restoring undo (F-11).
-Open (14b rest): F-16 deadlines on ready/plan/snapshots, F-45's five items, mutants of the
-lock, rebase, undo cursor and prune.
+14b rest (same day): page readiness waits in Python with READY_S (180 s) and a hung tab is
+recycled (F-16: the session renders the next edit); F-45: downloads held to Content-Length,
+`feed` kills its child when the producer fails, pins keyed by identity, probe by absolute path,
+CLI streams UTF-8 when piped. Mutants of lock, rebase, undo cursor and prune: 4 of 4 killed.
 Revisit: several people editing offline (then a CRDT); ghost diffs by author (V13-09).

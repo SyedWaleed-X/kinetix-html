@@ -241,6 +241,20 @@ MUTANTS = [
     Mutant("mcp token ignored", "if not hmac.compare_digest(given, want)", "if False",
            "tests/test_mcp.py::test_streamable_http_transport_serves_the_same_tools_behind_its_token",
            "assert 200 == 401|assert 202 == 401|assert 406 == 401|== 401", file="kinetix/mcp_server.py"),
+    # V11-14 One writer (ADR-116).
+    Mutant("no writer lock", "while not _try_lock(handle):", "while False:",
+           "tests/test_one_writer.py::test_four_processes_patching_at_once_lose_nothing",
+           r"^E +(AssertionError|assert)|PermissionError|KinetixError", file="kinetix/timeline.py"),
+    Mutant("rebase never clashes", 'if clashes := _clashes(ops, later):\n                raise _conflict(f"built',
+           'if clashes := []:\n                raise _conflict(f"built',
+           "tests/test_one_writer.py::test_a_stale_base_rebases_unless_it_touches_what_changed",
+           "DID NOT RAISE", file="kinetix/timeline.py"),
+    Mutant("undo never moves the cursor", "            live[e.target] = False", "            live[e.target] = True",
+           "tests/test_one_writer.py::test_undo_is_a_cursor_not_a_content_search",
+           r"assert \[", file="kinetix/timeline.py"),
+    Mutant("prune ignores the current export", "f.resolve() not in keep and ", "",
+           "tests/test_cache.py::test_prune_drops_the_least_used_and_never_the_current_export",
+           r"assert \[False", file="kinetix/cache.py"),
 ]  # fmt: skip
 
 
