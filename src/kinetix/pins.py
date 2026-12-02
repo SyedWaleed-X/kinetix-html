@@ -11,6 +11,7 @@ I/O (proxy frames, the look image).
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 
 import cv2
 import numpy as np
@@ -117,7 +118,7 @@ def to_edit(x: float, y: float, centre: float | None, window: float) -> tuple[fl
     return (x - left) / window, y
 
 
-def pin_id(note: dict[str, object]) -> str:
+def pin_id(note: Mapping[str, object]) -> str:
     """A pin's identity: what it says and where it points, never its index. Keyed by index,
     removing one pin re-announced every later one, and a new pin landing on a freed index
     with the same words was never announced (F-45)."""
@@ -127,7 +128,7 @@ def pin_id(note: dict[str, object]) -> str:
     return json.dumps({k: note.get(k) for k in keys}, sort_keys=True, default=str)
 
 
-def fresh_pins(found: list[dict[str, object]], seen: set[str]) -> list[int]:
+def fresh_pins(found: Sequence[Mapping[str, object]], seen: set[str]) -> list[int]:
     """Indices of pending pins not seen before (they are added to ``seen``)."""
     fresh: list[int] = []
     for i, note in enumerate(found):

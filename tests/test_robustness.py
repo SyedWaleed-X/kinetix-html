@@ -6,7 +6,9 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,7 +24,7 @@ def test_a_download_cut_short_is_an_error_not_a_cached_file(tmp_path: Path) -> N
             self.end_headers()
             self.wfile.write(b"x" * 400)  # then the connection closes
 
-        def log_message(self, *_args: object) -> None:
+        def log_message(self, format: str, *args: object) -> None:
             return
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Short)
@@ -32,29 +34,23 @@ def test_a_download_cut_short_is_an_error_not_a_cached_file(tmp_path: Path) -> N
     server.server_close()
 
 
-def test_feed_stops_its_child_when_the_producer_fails() -> None:
-    started: list[int] = []
+def test_feed_stops_its_child_when_the_producer_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    children: list[subprocess.Popen[Any]] = []
+    real = subprocess.Popen
 
-    def chunks():
+    def spy(cmd: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        children.append(real(cmd, **kwargs))
+        return children[-1]
+
+    def chunks() -> Iterator[bytes]:
         yield b"x"
         raise KinetixError("the model failed")
 
-    real = subprocess.Popen
-
-    def spy(*args: object, **kwargs: object) -> subprocess.Popen:
-        child = real(*args, **kwargs)  # type: ignore[call-overload]
-        started.append(child.pid)
-        spy.child = child  # type: ignore[attr-defined]
-        return child
-
+    monkeypatch.setattr(proc.subprocess, "Popen", spy)
     sleeper = [sys.executable, "-c", "import sys, time; sys.stdin.read(); time.sleep(60)"]
-    proc.subprocess.Popen = spy  # type: ignore[assignment]
-    try:
-        with pytest.raises(KinetixError, match="model failed"):
-            proc.feed(sleeper, chunks())
-    finally:
-        proc.subprocess.Popen = real  # type: ignore[assignment]
-    assert spy.child.poll() is not None, "the child is not left running"  # type: ignore[attr-defined]
+    with pytest.raises(KinetixError, match="model failed"):
+        proc.feed(sleeper, chunks())
+    assert children[0].poll() is not None, "the child is not left running"
 
 
 def test_pins_are_known_by_what_they_say_not_their_index() -> None:
