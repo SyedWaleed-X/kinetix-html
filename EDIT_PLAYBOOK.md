@@ -4,10 +4,9 @@
 These are floors, not ceilings. If you know a better move, make it. Every rule has a reason, so break it when the reason points the other way, and do it on purpose. The user's instructions and assets always win.
 
 ## THE CARD (read this first; open a section when your plan touches it)
-Each line below was paid for by a rejected edit. The truth-bench edit (§17) obeyed the old card,
-scored lint 100 and was still dead: 1.1 picture events/s, one slow push as the only move on 14
-of 24 shots, a "peak" calmer than drop 2, 14 of 62 sung words never readable. Restraint is
-contrast, not absence.
+**The floor is a global phenomenon: every second breathtaking, not one or two moments.** Our
+last edits scored lint 100 and the user gave one 1.5/10. "It runs" is not "it is good".
+Never ship sloppy: fast and efficient, but look, test, re-look, and redo what is weak.
 0. **Plan before pixels; every choice has a why.** `<edit>/EDIT_PLAN.md` first, living, with its
    effects ledger and words table (WORKFLOW "EDIT_PLAN.md"). A moment with no why is the weak spot.
 1. **Story first** (§1, §15): "the viewer should feel ___"; the song's "I" in one sentence; a
@@ -36,9 +35,10 @@ contrast, not absence.
 7. **One film, one light, one peak** (§16): the last drop is the maximum of motion, brightness,
    saturation and loudness, measured. Withhold ONE thing for it, not everything. Grade with real
    blacks and colour separation, never a lifted grey or sepia wash over every shot.
-8. **Ship test** (§14, §18): meter floors, sync and coverage pass; every transition seen frame by
-   frame (±8 f strips: 0.25 s sheets never see a 7-frame whip); no frame edge shows; rebuild the
-   3 weakest seconds. Invent at least one move this edit's footage alone makes possible.
+8. **The final watch (§19), every edit, no exceptions:** look at EVERY frame of out.mp4 again
+   (strips of every frame, full size on each construction), as a viewer, not an engineer. Score
+   it honestly against "global phenomenon"; any second below it gets redone, then watch again.
+   Meters (energy, `--sync`, coverage) must pass too; they are the minimum, never the verdict.
 
 ---
 
@@ -668,6 +668,44 @@ that writes "whip" or "zoom" there has not finished planning.
 - The plan argues options for every moment (WORKFLOW).
 - After each export, look at the frames that matter at full rate, write what is weak in the
   living plan, and fix the biggest weakness before polishing anything else.
+
+
+---
+
+## 19. THE FINAL WATCH AND THE GLOBAL-PHENOMENON FLOOR (user, 2026-12-02)
+
+**Why.** The proof edit's Roxy moment (a flat inferno texture pasted inside her matte, so her face
+"just turns orange") passed the agent's own check: it saw 8 thumbnails at 384 px, confirmed the
+mechanism ran, and called it working. The user gave the edit 1.5/10. The matte was clean; the
+construction and the judging were the failure.
+
+**The floor.** Every second of the edit is something a stranger would stop scrolling for, and the
+whole is something people would share: story that grips, sync that lands, constructions that read
+as sorcery, type that is designed. Not one or two good moments in a lyric video.
+
+**The final watch (mandatory, after the last export, before saying "done").**
+1. Pull EVERY frame: strips of consecutive frames covering the whole edit at a size where faces
+   and type read (no 0.25 s sampling), plus full-size frames across every construction, every
+   transition and every drop.
+2. Watch as a viewer. For each second write one honest line: what it makes the viewer feel, and
+   whether it clears the floor. "It works" / "the mechanism runs" is not an answer.
+3. Score the edit 1-10 against the floor, with the three weakest seconds named. Below 9: redo
+   those seconds (or cut the idea), export, and watch again. Report the score and what was redone.
+4. If the tools cannot make an idea look real, cut the idea or say so before building it. Never
+   ship a construction that reads as an overlay.
+
+**What makes a construction read as real, not a sticker.**
+- It interacts with the picture's light: fire lights the subject from inside, spills on its
+  neighbours, darkens and chars edges, throws smoke and heat haze. Grade the subject toward the
+  effect; never fill a silhouette with another clip's texture and stop there.
+- It comes from the subject's own pixels: particles, cracks, ash and dissolves sample the
+  subject's colours and move with its motion (flow), at full resolution, every frame checked.
+- It respects faces: a face never becomes a texture. If an effect crosses a face, the face is
+  the hero of that frame: check it at full size.
+- It has physics and time: anticipation, a front that accelerates, a tail that decays; no linear
+  wipes.
+- If the engine lacks what the idea needs (pixel particles, clean-plate inpainting, 3D), it is a
+  PLAN card, and the edit uses an idea the tools can sell.
 
 ---
 

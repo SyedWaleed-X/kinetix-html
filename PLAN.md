@@ -160,6 +160,7 @@ other paths are under `src/kinetix/`.
 | F-71 | P1 | The acoustic lyric judge (CTC likelihood vs silence) prefers "no words" or the shortest candidate on processed vocals | V11-02 design | proof edit: 6 of 10 lines picked "" or a shorter text; only same-length rewordings are decided reliably | open -> V11-02 (normalise per token, compare against free decoding) |
 | F-72 | P0 sync | A hand-fit beat grid was half a beat out of phase; lint, meter and plan all judged cuts against the same grid | the edit's own grid (no engine beat truth) | proof edit v2: 310 ms median vs Beat This!; drop 2 0.5 s early; user: "random, off-beat" | FIXED in the proof edit (Beat This!); engine: V11-03 |
 | F-73 | P1 | Nothing checks that a rolled or slid plate still covers the frame | review / SDK | proof edit whips showed black corners; fixed with a coverage guard in the edit | open -> V11-21 rule `frame-edge` |
+| F-74 | P0 art | Constructions read as overlays: no tools to make an effect come from the subject (particles from its own pixels, clean-plate inpainting so a subject can vanish, light that the effect casts back on the subject), so the agent pasted a clip texture inside a matte | SDK / toolkit gap | proof edit v4: Roxy's face "just turns orange" (user 1.5/10); the matte itself was clean | open -> blocks card (pixel particles, inpaint, emissive light) |
 
 **Held up (do not retest):** path traversal (`../`, `%2f`, `%5c`, drive), plain foreign-Origin POST
 (403), MCP HTTP Origin/Host checks, ffmpeg SSRF (HLS, concat, DASH, SDP), 3 processes exporting one

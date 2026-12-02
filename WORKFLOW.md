@@ -136,6 +136,7 @@ the energy table gets the meter's measured numbers before you call it done.
 - Do not patch one edit from two processes at the same time (F-10).
 
 ## Hand back, every time
-Say what you built (paths), what you measured (seconds, counts, lint, sync numbers), what you
+After the final watch (PLAYBOOK §19: every frame, scored against the floor, weak seconds redone),
+say what you built (paths), what you measured (seconds, counts, lint, sync numbers), what you
 left (what you skipped and why), and the next best step. If a request is ambiguous in a way
 that changes the work, ask ONE question first.
