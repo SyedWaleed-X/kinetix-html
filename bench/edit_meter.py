@@ -10,6 +10,8 @@ Measures the decoded file (96x54 grey, so any fps or size compares):
 - motion: median and p90 of the mean absolute luma change per frame inside shots,
   scaled to 30 fps (x fps/30) so 60 fps and 30 fps files compare; per section and peak 1 s;
 - luma: the darkest and brightest 1 s means (0..255), i.e. does the edit ever go dark or bright.
+With --sync it runs Beat This! on the file's own audio and judges every cut against it
+(>= 85 % within 1 frame of a beat or half-beat, else "cuts_on_beat" fails).
 With --words (aligned lyrics: a list of lines with words [{text, onset_s}], or a flat list of
 {text, onset_s}) and --shown (what the edit puts on screen: [{w, t, out}] in edit seconds),
 it checks COVERAGE: every sung word inside the edit shows within 1 frame of its onset and
@@ -171,6 +173,62 @@ def coverage(
     }
 
 
+def sync(video: str, frames: np.ndarray, fps: float, planned: list[float] | None = None) -> dict:
+    """Cuts of the decoded file vs Beat This! run on the file's OWN audio (an independent tracker,
+    not the edit's grid: a hand-fit grid half a beat out of phase once passed every check).
+    A cut = a picture jump; it counts as on the beat within 1 frame of a beat or a half-beat.
+    Pairs of jumps 2-5 frames apart are one insert (pre-lap): only the later jump is judged."""
+    import tempfile
+
+    from beat_this.inference import File2Beats
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = str(Path(tmp) / "a.wav")
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-i", video, "-vn", "-ac", "1", "-ar", "44100", wav],
+            check=True,
+        )
+        dev = "cuda" if __import__("torch").cuda.is_available() else "cpu"
+        beats, _downs = File2Beats(checkpoint_path="final0", device=dev, dbn=False)(wav)
+    b = np.asarray(beats)
+    grid = np.sort(np.r_[b, (b[1:] + b[:-1]) / 2])
+    d = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
+    raw = list(np.where(d > np.median(d) * 6 + 8)[0] + 1)
+    jumps = [j for i, j in enumerate(raw) if i == 0 or j - raw[i - 1] > 1]  # flash decay = 1 event
+    thr = np.median(d) * 6 + 8
+    n = len(frames)
+    # a cut changes the picture for good; a flash or a type slam comes back within 3 frames
+    jumps = [
+        j
+        for j in jumps
+        if np.abs(frames[min(j + 3, n - 1)] - frames[max(j - 1, 0)]).mean() > thr * 0.6
+    ]
+    judged = [
+        j for i, j in enumerate(jumps) if not (i + 1 < len(jumps) and 2 <= jumps[i + 1] - j <= 5)
+    ]
+    # the engine renders cuts frame-exact: with a cut list, judge it instead of pixel jumps
+    if planned:
+        fr = [round(t * fps) for t in planned]
+        judged = [f for i, f in enumerate(fr) if not (i + 1 < len(fr) and 2 <= fr[i + 1] - f <= 5)]
+    off = (
+        np.array([(grid - j / fps)[np.argmin(np.abs(grid - j / fps))] * 1000 for j in judged])
+        if judged
+        else np.zeros(0)
+    )
+    on = int((np.abs(off) <= 1000 / fps + 1).sum())
+    return {
+        "tracker": "beat_this final0 on the export's audio",
+        "bpm": round(float(60 / np.median(np.diff(b))), 2) if len(b) > 2 else 0.0,
+        "cuts_judged": len(judged),
+        "on_beat_within_1f": on,
+        "on_beat_share": round(on / max(1, len(judged)), 3),
+        "median_abs_ms": round(float(np.median(np.abs(off))), 1) if len(off) else 0.0,
+        "off_cuts_s": [
+            round(j / fps, 3) for j, o in zip(judged, off, strict=True) if abs(o) > 1000 / fps + 1
+        ][:20],
+    }
+
+
 def main() -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -181,6 +239,10 @@ def main() -> None:
     ap.add_argument("--shown", help="words on screen json [{w,t,out}]")
     ap.add_argument("--offset", type=float, default=0.0, help="song second at edit 0")
     ap.add_argument("--genre", choices=["hype", "calm"], default="hype")
+    ap.add_argument(
+        "--sync", action="store_true", help="cuts vs Beat This! on the export (GPU, ~3 s)"
+    )
+    ap.add_argument("--cuts", help="timeline.json: judge its cuts[].at instead of pixel jumps")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     frames, fps = decode(a.video)
@@ -194,6 +256,15 @@ def main() -> None:
         sung = flat_words(json.loads(Path(a.words).read_text(encoding="utf-8")))
         shown = json.loads(Path(a.shown).read_text(encoding="utf-8"))
         rep["coverage"] = coverage(sung, shown, a.offset, rep["seconds"], fps)
+    if a.sync:
+        planned = None
+        if a.cuts:
+            planned = [
+                float(c["at"]) for c in json.loads(Path(a.cuts).read_text(encoding="utf-8"))["cuts"]
+            ][1:]
+        rep["sync"] = sync(a.video, frames, fps, planned)
+        if rep["sync"]["on_beat_share"] < 0.85:
+            rep["floors_failed"].append("cuts_on_beat")
     if a.json:
         print(json.dumps(rep))
         return

@@ -29,13 +29,16 @@ contrast, not absence.
    drops, quiet lines small and tracked; placed in the shot's quiet area; 4-6 behaviours chosen by
    meaning; whole short lines beat half-built ones held across cuts. Nothing clipped by the frame;
    a matte never hides a letter of the hero word.
-6. **Sync is measured** (§4, §15): grid from the audio's attacks, cuts within 1 frame; big moments
-   on big hits; a ladder into each drop; on slow songs, cut drops on 8ths, not only on beats.
+6. **Sync truth comes from a trained tracker, checked on the export** (§18): Beat This! beats and
+   downbeats, never a hand-fit grid (one was half a beat out and passed every check). Drops on the
+   downbeat where the sub enters; inserts pre-lap with their sound on the beat. Ship gate:
+   `edit_meter.py out.mp4 --sync --cuts timeline.json` >= 85 % of cuts within 1 frame.
 7. **One film, one light, one peak** (§16): the last drop is the maximum of motion, brightness,
    saturation and loudness, measured. Withhold ONE thing for it, not everything. Grade with real
    blacks and colour separation, never a lifted grey or sepia wash over every shot.
-8. **Ship test** (§14): meter floors and coverage pass; read every lyric onset frame and the 2
-   after; slop audit; rebuild the 3 weakest seconds; watch it as a stranger, then muted.
+8. **Ship test** (§14, §18): meter floors, sync and coverage pass; every transition seen frame by
+   frame (±8 f strips: 0.25 s sheets never see a 7-frame whip); no frame edge shows; rebuild the
+   3 weakest seconds. Invent at least one move this edit's footage alone makes possible.
 
 ---
 
@@ -578,6 +581,81 @@ tool for hook words, not the default.
 
 **Genre floors.** The table above is the hype/AMV floor. Calm lyric edits (reference B) may sit
 near 1.5 events/s but still swing luma and still move every shot. Talking heads and ads use §12.
+
+
+---
+
+## 18. TRUTH, PERCEPTION, INVENTION (the proof edit, 2026-12-02)
+
+The proof edit passed lint 100, the energy floors and 62/62 words, and the user still called it
+"cheap, bland, random, off-beat". Measuring the delivered file showed why:
+
+**1. The beat was wrong, and every check agreed with the mistake.** My comb-fit grid was half a
+beat out of phase: a median 310 ms from Beat This!, which librosa matched within 35 ms. Drop 2 sat
+0.5 s before the real downbeat. The lint and my meter both judged cuts against that same grid, so
+everything looked "on the beat".
+- **Beat truth = Beat This!** (`beat_this`, final0, installed; beats AND downbeats, ~1 s a song
+  on the GPU). Treat librosa as a second opinion: it should agree within ~50 ms. Investigate
+  wherever the two disagree.
+- **BeatScope** (`C:\Local Ai stuff\beatstudio`, MIT). Its own tracker scores like librosa
+  (beat F 0.70 / downbeat F 0.41 on Ballroom). Use it for bars, sections and per-band onsets
+  only after importing Beat This! beats; never as the beat source.
+- **Drops** are the downbeat where the sub-bass actually enters. Confirm it on the <90 Hz band:
+  all three drops in this song matched the downbeats within 30 ms.
+- **Hierarchy:**
+  - downbeats for section changes and big moments;
+  - beats for ordinary cuts;
+  - 8ths only inside a run.
+  - Never cut on a slot just because it exists: a syncopated trap kick is not an 8th grid.
+- **No phantom beats.** Where there are no drums, cut on the tracked beats or the vocal phrase
+  onsets, never on a grid extended into silence.
+- **Inserts** (flash frames, visions): pre-lap so the cut BACK lands on the beat, and put their
+  sound on that beat. A thump on the pre-lap moved the felt beat 4 frames early; moving it took
+  cuts on the beat from 85 % to 92 %, as Beat This! hears the export.
+- **Verify on the delivered file:** `bench/edit_meter.py out.mp4 --sync --cuts timeline.json`
+  runs Beat This! on out.mp4's own audio. Never judge sync against your own grid.
+
+**2. Perception is the agent's blind spot.**
+- The agent cannot hear, and a contact sheet every 0.25 s skips 14 of every 15 frames: it
+  never saw most whips, ramps or flashes.
+- Rules:
+  - pull a strip of every frame from -8 to +8 around every transition;
+  - pull frame-by-frame strips of every drop;
+  - run the meter;
+  - scan for frame edges (a rolled or slid plate must still cover the frame: scale by
+    cos(r) + sin(r)*16/9 and by 1 + |offset| / half-width).
+- The user's ear and eye are the final check: ask for Studio pins on anything timing-related.
+
+**3. Spectacle needs invention, not a template.**
+- The trick menu (§17) and any block library are VOCABULARY, not a recipe. Each edit must:
+  - invent at least one move that only its footage makes possible (here: the burning crosses
+    reflected inside a pupil, used as the dive into D2);
+  - change at least one block in a way the last edit didn't;
+  - never reuse the last edit's signature move.
+- Set intensity by the edit's references and genre, not by the restraint numbers in §9 and
+  §15. Those keep calm edits clean; a hype AMV needs:
+  - hits that punch 10-25 %;
+  - shakes of 20-40 px on impacts;
+  - at least one depth or 3D moment where the footage allows it: matte-layer parallax, 3D type,
+    particles built from the picture's own pixels;
+  - a transition people would rewind for at each section change.
+- Restraint still means contrast: quiet sections are quiet on purpose, so the loud ones can be
+  louder.
+
+**4. Code that serves the idea.**
+- Write one small data-driven camera solver (moves as data: drift, push, snap, whip with roll,
+  shake, face-lock pivot, dive, plus a coverage guard), not per-shot hacks. The time saved goes
+  to choreography.
+- Layout in the edit page uses `offsetTop`/`offsetLeft`. `getBoundingClientRect` gave viewport
+  coordinates and put a plate shade at mid-frame.
+- Draw type after the finish pass, because the vignette dims edge words.
+- Every bespoke tool written for an edit is a missing engine capability: name it in the edit's
+  STAGES.md and in PLAN.md.
+
+**5. Think on the page, then build, then look, then change.**
+- The plan argues options for every moment (WORKFLOW).
+- After each export, look at the frames that matter at full rate, write what is weak in the
+  living plan, and fix the biggest weakness before polishing anything else.
 
 ---
 

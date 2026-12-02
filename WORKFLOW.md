@@ -17,8 +17,8 @@ always**: never trade one away silently; say what you skipped and why.
 0. **Inventory, then pick the best.** In your plan, name the best tool for each stage and how
    you will verify its output (AGENTS.md "The bar").
    - **Lyrics:** see "Lyrics you can trust" below.
-   - **Beats:** the anchored grid from strong attacks. Until V11-03 lands,
-     `../kinetix-work/showcase45/tools/grid2.py` does this.
+   - **Beats:** Beat This! (`beat_this`, installed) beats + downbeats are the truth; librosa is a
+     second opinion; never a hand-fit grid (PLAYBOOK §18). Drops: downbeats where the sub enters.
    - **Tracked overlays:** per-frame tracks, checked on every frame.
 1. **Cheapest signal first.** Probe before ingest, ingest before AI passes, and AI passes only
    on the shots you will use. Read one-line manifests and JSON; look at pictures only to judge
@@ -53,7 +53,7 @@ always**: never trade one away silently; say what you skipped and why.
 | 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, beats/drops from `ingest`/`draft`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges | timed words, beats, drops, mattes | lyrics 79 s with a cold server (38 s with warm models); roto 32 s / depth 8 s / flow 4.5 s on short ranges |
 | 4 | **Plan the edit as data** | the stage-3 files | `<edit>/EDIT_PLAN.md` (below), written before edit.html; grid, sections, type moments, sfx, transitions as data | 0 GPU |
 | 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
-| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames`, `bench/edit_meter.py` (energy floors + word coverage: lint 100 does not check them) | lint + meter floors + frames that pass the taste bar | review 3-13 s, meter ~3 s |
+| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames`, `bench/edit_meter.py --sync --cuts` (energy, word coverage, cuts vs Beat This! on the export) | lint + meter floors + frames that pass the taste bar | review 3-13 s, meter ~3 s |
 | 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit: 64-85 fps; the first export ever with new shaders adds their compile (20-30 s) |
 
 ## EDIT_PLAN.md: every choice has a why (serious edits)

@@ -158,6 +158,8 @@ other paths are under `src/kinetix/`.
 | F-69 | P1 DX | In an edit page `getBoundingClientRect` returns viewport coordinates, so layout-driven effects (a plate shade under type) land at the wrong height and nothing warns | runtime page / SKILL | proof edit: shade centred at 0.55 instead of 0.86 (a dark band across faces); the truth-bench edit had the same code. Fix: `offsetTop`/`offsetLeft`, or make the rect match the frame | open |
 | F-70 | P1 | `faces` finds no faces in anime | `faces` (YuNet, trained on photos) | 0 of 46 frames on 3 anime close-ups; face-locked camera needed points measured by eye | open -> V12 footage intelligence |
 | F-71 | P1 | The acoustic lyric judge (CTC likelihood vs silence) prefers "no words" or the shortest candidate on processed vocals | V11-02 design | proof edit: 6 of 10 lines picked "" or a shorter text; only same-length rewordings are decided reliably | open -> V11-02 (normalise per token, compare against free decoding) |
+| F-72 | P0 sync | A hand-fit beat grid was half a beat out of phase; lint, meter and plan all judged cuts against the same grid | the edit's own grid (no engine beat truth) | proof edit v2: 310 ms median vs Beat This!; drop 2 0.5 s early; user: "random, off-beat" | FIXED in the proof edit (Beat This!); engine: V11-03 |
+| F-73 | P1 | Nothing checks that a rolled or slid plate still covers the frame | review / SDK | proof edit whips showed black corners; fixed with a coverage guard in the edit | open -> V11-21 rule `frame-edge` |
 
 **Held up (do not retest):** path traversal (`../`, `%2f`, `%5c`, drive), plain foreign-Origin POST
 (403), MCP HTTP Origin/Host checks, ffmpeg SSRF (HLS, concat, DASH, SDP), 3 processes exporting one
@@ -520,6 +522,13 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 - **Bench.** <= +12 s on the 81 s song cold; cached <= 0.1 s.
 
 ### V11-03 Beats you can trust · M (spike first)
+- **2026-12-02 update (proof edit, ADR-118): do this BEFORE the next showcase.** A hand-fit
+  comb grid was half a beat out (310 ms median vs Beat This!; librosa agrees with Beat This!
+  within 35 ms) and every check passed it. Beat This! (installed, final0) becomes the beat and
+  downbeat source; drops = downbeat + sub-band entry; `ingest`/`analyze` expose beats, downbeats,
+  8ths and a hit map by strength; `review` judges cuts against Beat This! run on the EXPORT
+  (prototype: `bench/edit_meter.py --sync --cuts`). BeatScope (MIT, local) evaluated: its
+  tracker is librosa-class (beat F 0.70); useful later for bars/sections UI with Beat This! beats.
 - **Why.**
   - The tracker sits a median 27 ms off attacks, while the hand fit is within 1 ms.
   - Snapping weak beats grabs hi-hats.

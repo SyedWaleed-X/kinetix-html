@@ -115,6 +115,7 @@
 - ADR-114 Agent diet: pre-read docs under a tested 30K; native `.mcp.json` over HTTP; ingest as rows + a details file
 - ADR-115 Agent diet II: errors are {message, fix}; pictures inline and <= 1,000 px; batch; audio-only analyze; state in README
 - ADR-116 One writer: a locked revisioned authored log, undo a per-author cursor, cut ids, SSE, cache prune
+- ADR-118 Beat truth = Beat This! (beats + downbeats), checked on the export; never a hand-fit grid
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1044,3 +1045,16 @@ Floors come from external references only: our own past edits (MONSTERS, SHOWCAS
 rejected too and are never a yardstick (a first draft of this ADR calibrated on them: wrong).
 Revisit: when a blind A/B shows an edit that passes the floors and still loses, or a genre
 (calm lyric, ad) needs its own row.
+
+**ADR-118: Beat truth = Beat This!, checked on the export (2026-12-02, proof edit)**
+Decision: beats and downbeats come from Beat This! (CPJKU, MIT, already installed, final0);
+librosa is a second opinion (agree within ~50 ms or investigate). Drops are downbeats confirmed
+by the sub-band entry. Cuts are judged against Beat This! run on the delivered file's audio
+(`edit_meter.py --sync --cuts`, >= 85 % within 1 frame). Inserts pre-lap with sound on the beat.
+Why: the proof edit's comb-fit grid was half a beat out of phase (310 ms median) and passed lint,
+meter and plan, because all three read the same grid; the user heard "random, off-beat". On Beat
+This! beats the cuts went 37/45 within a frame; moving insert thumps to the beat: 85 -> 92 %.
+Rejected: BeatScope's own tracker as truth (beat F 0.70 / downbeat 0.41 on Ballroom, librosa-
+class; useful for bars/sections with imported Beat This! beats); a hand grid with corrections.
+Revisit: when Beat This! and librosa disagree by > 50 ms on a song, or a tap test by the user
+disagrees with both.
