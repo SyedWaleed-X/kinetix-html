@@ -1,38 +1,30 @@
 # HANDOFF (Last Updated: 2026-12-02)
 
-- **Phase:** V11-08b (ADR-115) and **V11-14 One writer** (ADR-116, all of it) are on `main` and pushed.
-  README rewritten (hero = LET THE WORLD BURN, badges, per-OS quick start).
-- **Gate:** green 2026-12-02: 505 tests, 189 s (over the 150 s budget: the new process/kill tests add
-  ~30 s; trim later). test_edit (dom phase 0.0) can flake under -n 3 load; passes alone.
-  Wolf one-change warm 0.81 s.
-- **What landed (ADR-116):** locked revisioned authored log (`timeline.append`), per-author undo by
-  inverse ops, base_rev rebase or named conflict, random cut ids + ordered Studio edit queue, SSE
-  `/__kinetix/studio/events`, `cache --prune` (LRU, current export kept), per-state hash memo, readiness
-  deadline `export.READY_S` with tab recycling, F-45 five, images by bytes, 400s naming fields.
-  Mutants: 4 of 4 killed (`bench/mutants.py`).
-- **Numbers:** 4x100 patches 400/400; 200 kill -9 file == log (`bench/v11_14_chaos.py`, 123 s);
-  10 X presses = 10 cuts; patch -> Studio < 0.3 s.
+- **Phase:** truth-bench self-diagnosis done (ADR-117). Docs upgraded; no engine code changed.
+  V11-14 and V11-08b are on `main`. Gate last green 2026-12-02 (505 tests).
+- **What we learned:** the truth-bench edit (`../kinetix-work/_truth_bench/edit/out.mp4`) had a
+  good story, measured sync and lint 100, and was dead: 1.14 picture events/s (our showcases
+  3.2-4.2), 14 of 24 shots one slow push, a D3 "peak" calmer than D2, a grey-sepia grade (luma
+  span 95), subtitle-style type, and 14 of 62 sung words unreadable (10 never authored, 4 cut by
+  a group exit). Hearing was fine; the hand-typed word list and missing checks failed.
+- **New:** `bench/edit_meter.py` (energy floors + word coverage on any export), PLAYBOOK Card
+  rewritten + §17 (floors, camera family, type, reference numbers), WORKFLOW EDIT_PLAN spec
+  (camera/type columns, effects ledger, words table, generated words), PLAN F-59..F-68 and card
+  V11-21, ADR-117. Old docs: `docs/archive/2026-12-02_pre-taste-floors/`.
+- **Pre-read budget:** 29.7K of 30K: keep this file short; trim before adding to the Card.
 - **Branches:** leave `v1.1/V11-hear` alone.
-- **Gotchas:** shell heredocs feeding Python mangle `\n`: write files with the edit tools. Windows can
-  refuse a READ of a file being replaced: `timeline.read_bytes` retries.
-- **Next:** 1. V11-20 "Run me" installer (prompt below). 2. V11-15 Sound truth.
-- **Read On Demand:** PLAN.md protocol | ADR-115, 116 | `kinetix doctor`, `vendor.py`, `vendor.toml`
+- **Next:** 1. Proof edit (prompt below). 2. V11-21 taste floors in review. 3. V11-20 Run me
+  (its full prompt: `docs/archive/2026-12-02_pre-taste-floors/HANDOFF.md`). 4. V11-15.
 
-## Exact prompt for V11-20 "Run me"
-Build V11-20 in kinetix-html/: one file a person double-clicks after cloning (`RunMe.bat` on
-Windows, `RunMe.command` macOS, `run-me.sh` Linux), and it sets everything up, step by step. Read
-CLAUDE.md, AGENTS.md, ENGINE.md, HANDOFF.md, PLAN.md's protocol, resources.md, SECURITY.md,
-`doctor.py`, `vendor.py`, `vendor.toml`, KinetixStudio.bat. Branch v1.1/V11-20 from main; add a
-PLAN card and an ADR. The launcher stays tiny: it gets uv (official installer, after asking) and
-hands over to `uv run kinetix setup` (a new capability), where the logic lives, tested.
-`setup` must: inspect the machine (OS, CPU, RAM, free disk, GPU + VRAM + driver, CUDA/MPS, Chrome or
-Edge, ffmpeg, network) and say what it found; install what is missing, asking Y/N for each with
-what it is, its size and time, and what works with and without it (core editor; audio tier =
-beats/captions; roto tier = rotoscope + depth; whisper GPU; lyrics models), recommending per
-machine (no CUDA: skip GPU torch, say why); create the folders; download each model with sha256
-checks and resume; respect licences (MatAnyone2 non-commercial: say so before download); end with
-`doctor` green and a 10 s demo draft + export, then offer to open the Studio. Safe to rerun
-(idempotent, picks up where it stopped), works offline for what is present, `--yes` for
-unattended, never needs admin, never writes outside the project or the uv/cache dirs it names.
-Known answers: a fresh clone in a temp dir on this machine reaches a working export; a dry run on
-a simulated no-GPU machine skips GPU tiers and says why; a killed download resumes. No push: ask.
+## Exact prompt for the proof edit
+Make a new 25-35 s 1080p60 edit from scratch in `../kinetix-work/proof_edit/` (fresh
+KINETIX_HOME, no old caches or old edit files), same sources as the truth-bench run (AoT S1E1,
+Demon Slayer S4E8, Mushoku Tensei shots on D:, read-only; the song "Let the world burn" in
+`D:\NEW MAIN FOLDER PUT SHIT HERE\Editing Aresenal Fr\Audio\cool audio\insane\`). Read
+HANDOFF, WORKFLOW, the PLAYBOOK Card and §17, SKILL §2-3. Do not open the truth-bench edit's
+files (its EDIT_PLAN is the anti-example only via §17). Write EDIT_PLAN.md with every part,
+including the camera move and effect "why here" for every moment. Generate the on-screen words
+from the aligned lyrics by code. Before calling it done, `bench/edit_meter.py out.mp4
+--sections ... --words ... --shown ...` must pass every floor and show every sung word
+readable, and you look at dense frames of out.mp4. Time each stage. Report the meter table
+next to the truth-bench row (§17). No engine changes; no push.

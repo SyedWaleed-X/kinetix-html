@@ -53,18 +53,25 @@ always**: never trade one away silently; say what you skipped and why.
 | 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, beats/drops from `ingest`/`draft`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges | timed words, beats, drops, mattes | lyrics 79 s with a cold server (38 s with warm models); roto 32 s / depth 8 s / flow 4.5 s on short ranges |
 | 4 | **Plan the edit as data** | the stage-3 files | `<edit>/EDIT_PLAN.md` (below), written before edit.html; grid, sections, type moments, sfx, transitions as data | 0 GPU |
 | 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
-| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames` | lint + frames that pass the taste bar | review 3-13 s |
+| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames`, `bench/edit_meter.py` (energy floors + word coverage: lint 100 does not check them) | lint + meter floors + frames that pass the taste bar | review 3-13 s, meter ~3 s |
 | 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit: 64-85 fps; the first export ever with new shaders adds their compile (20-30 s) |
 
 ## EDIT_PLAN.md: every choice has a why (serious edits)
-Write `<edit>/EDIT_PLAN.md` (<= 80 lines) before edit.html; `review` notes it missing or stale.
-1. **Arc:** "the viewer should feel ___", the one-sentence story, the energy per section; the
-   last drop peaks (PLAYBOOK §16).
-2. **Look:** one palette (2 opposed families), one type pairing, one light; what is withheld.
-3. **Motif:** the signature move, its 2-4 appearances, how it grows.
-4. **Moments:** `frame | lyric or beat | what happens | why here | what it makes them feel`,
-   frames from the measured grid and confirmed onsets. A moment with no why is the weak spot.
-**Living:** every fix after a frame check updates its row in the same step (new frame, why).
+Write `<edit>/EDIT_PLAN.md` (<= 150 lines) before edit.html; `review` notes it missing or stale.
+A plan that names shots but no moves, effects or type treatments is a slideshow plan (truth-bench).
+1. **Arc:** "the viewer should feel ___", the one-sentence story, and an energy TABLE per section:
+   target events/s and motion (PLAYBOOK Card 2 floors), what is withheld, the last drop the max.
+2. **Look:** palette (2 opposed families, real blacks), type pairing and size ladder, one light.
+3. **Motif:** the signature move, its 2-4 appearances, how it grows each time.
+4. **Moments:** `frame | cue | shot | camera move | type | effect/transition | why here | feel`.
+   Every row names its camera move (PLAYBOOK §17 family) and type treatment, or says "none: why".
+5. **Effects & transitions ledger:** one row per effect or transition: where (frames), why THIS
+   one HERE (what in the music, lyric or picture motivates it), what it does to the viewer, what
+   simpler choice it beat, and the strength that reads at phone size (checked on a frame).
+6. **Words table:** sung lines in the window vs shown (generated count, readable count from the
+   meter; a skipped line names its reason).
+**Living:** every fix after a frame check updates its row in the same step (new frame, why), and
+the energy table gets the meter's measured numbers before you call it done.
 
 ## Lyrics you can trust
 - Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: on the
@@ -74,6 +81,10 @@ Write `<edit>/EDIT_PLAN.md` (<= 80 lines) before edit.html; `review` notes it mi
 - CTC-align the corrected lines: it gives real word times; keeping the old times does not.
   Until PLAN V11-02 lands the known-good aligner is `../kinetix-work/showcase45/tools/ctc_align.py`
   (wav2vec2 lv60-self on the vocal stem): reuse it (a fresh agent spent 9 min rebuilding it).
+- Generate the on-screen words (`words_on_screen.json`: `[{w, t, out}]`, edit seconds) from
+  the aligned file BY CODE; the edit reads it. A hand-typed word list dropped 10 of 62 sung words
+  and a group exit at a cut hid 4 more (truth-bench). Check: `bench/edit_meter.py out.mp4 --words
+  <aligned> --shown words_on_screen.json --offset <song s at edit 0>`.
 - Never put an unconfirmed word on screen. Real quotes on screen are attributed (PLAYBOOK §13).
 
 ## Recipes (the plan for common requests)

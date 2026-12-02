@@ -203,7 +203,7 @@ Motion
   than the entrance). Springs only where an object has weight; never the same spring twice.
 - BAN motion without anticipation on hero moves: 2–4 frames of counter-movement first.
 - BAN uniform stagger. Stagger offsets shrink or grow (e.g. 5,4,3,2 frames), never 100 ms each.
-- BAN constant-speed Ken Burns on stills and constant-speed zoom on every shot.
+- BAN one move for most shots (a slow push on 14 of 24 = a slideshow): pick each (PLAYBOOK §17).
 
 Cutting
 - BAN cuts off the beat grid by more than ±1 frame, unless it is a deliberate 2–3 frame

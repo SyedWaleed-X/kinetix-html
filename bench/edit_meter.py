@@ -1,0 +1,201 @@
+"""Energy meter for a finished edit: the numbers lint 100 never looked at (truth-bench 2026-12-02).
+
+    uv run python bench/edit_meter.py out.mp4                       # energy profile
+    uv run python bench/edit_meter.py out.mp4 --sections 0,6.1,16.4,27.1
+    uv run python bench/edit_meter.py out.mp4 --words aligned.json --shown words_on_screen.json
+    uv run python bench/edit_meter.py ref.mp4 --json                # measure a reference
+
+Measures the decoded file (96x54 grey, so any fps or size compares):
+- events/s: frames whose picture jumps (cuts, flashes, impact frames, type slams);
+- motion: median and p90 of the mean absolute luma change per frame inside shots,
+  scaled to 30 fps (x fps/30) so 60 fps and 30 fps files compare; per section and peak 1 s;
+- luma: the darkest and brightest 1 s means (0..255), i.e. does the edit ever go dark or bright.
+With --words (aligned lyrics: a list of lines with words [{text, onset_s}], or a flat list of
+{text, onset_s}) and --shown (what the edit puts on screen: [{w, t, out}] in edit seconds),
+it checks COVERAGE: every sung word inside the edit shows within 1 frame of its onset and
+stays >= 0.3 s. --offset is the song second at edit 0.
+
+Floors (EDIT_PLAYBOOK Card 2) were measured on 2 popular AMV shorts and our MONSTERS and
+SHOWCASE45; the failing truth-bench edit is the reference low. They are floors, not targets.
+"""
+
+import argparse
+import io
+import itertools
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+W, H = 96, 54
+FLOORS = {  # hype / AMV music edits. Units as printed. Measured 2026-12-02 (EDIT_PLAYBOOK §17):
+    "events_per_s": 2.0,  # truth-bench 1.14 | MONSTERS 4.23 | SHOWCASE45 3.20 | viral A 2.96
+    "motion_peak_1s": 7.0,  # truth-bench 4.8 | MONSTERS 7.2 | SHOWCASE45 16.4 | viral 12.8-27.4
+    "luma_span": 100.0,  # truth-bench 95 | MONSTERS 108 | SHOWCASE45 119 | viral 132-172
+}
+
+
+def decode(path: str) -> tuple[np.ndarray, float]:
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate",
+            "-of",
+            "csv=p=0",
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    num, den = probe.split("/")
+    fps = float(num) / float(den)
+    raw = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            path,
+            "-vf",
+            f"scale={W}:{H},format=gray",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, H, W).astype(np.float32), fps
+
+
+def energy(frames: np.ndarray, fps: float, sections: list[float]) -> dict:
+    d = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
+    jump = d > np.median(d) * 6 + 8
+    scale = fps / 30.0
+    inside = d[~jump] * scale
+    n = len(frames)
+    secs = int(n // fps)
+    per_s = []
+    for s in range(secs):
+        a, b = int(s * fps), int((s + 1) * fps)
+        m = ~jump[a:b]
+        per_s.append(float(d[a:b][m].mean() * scale) if m.any() else 0.0)
+    luma = [float(frames[int(s * fps) : int((s + 1) * fps)].mean()) for s in range(secs)]
+    out = {
+        "seconds": round(n / fps, 2),
+        "events_per_s": round(int(jump.sum()) / (n / fps), 2),
+        "motion_median": round(float(np.median(inside)), 2),
+        "motion_p90": round(float(np.percentile(inside, 90)), 2),
+        "motion_peak_1s": round(max(per_s), 2) if per_s else 0.0,
+        "luma_min_1s": round(min(luma), 1) if luma else 0.0,
+        "luma_max_1s": round(max(luma), 1) if luma else 0.0,
+        "motion_per_s": [round(v, 1) for v in per_s],
+    }
+    out["luma_span"] = round(out["luma_max_1s"] - out["luma_min_1s"], 1)
+    if sections:
+        edges = [*sections, n / fps]
+        rows = []
+        for a, b in itertools.pairwise(edges):
+            ia, ib = int(a * fps), max(int(a * fps) + 1, int(b * fps) - 1)
+            m = ~jump[ia:ib]
+            ev = int(jump[ia:ib].sum()) / max(b - a, 1e-6)
+            mo = float(np.median(d[ia:ib][m]) * scale) if m.any() else 0.0
+            row = {"from": a, "to": round(b, 2), "events_per_s": round(ev, 2)}
+            rows.append({**row, "motion_median": round(mo, 2)})
+        out["sections"] = rows
+        last = rows[-1]["motion_median"]
+        out["last_section_is_peak"] = all(last >= r["motion_median"] for r in rows[:-1])
+    return out
+
+
+def flat_words(data: list[dict]) -> list[tuple[str, float]]:
+    words = []
+    for item in data:
+        if "words" in item:
+            words += [(w["text"], float(w["onset_s"])) for w in item["words"]]
+        elif "onset_s" in item:
+            words.append((item["text"], float(item["onset_s"])))
+    return words
+
+
+def norm(s: str) -> str:
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
+def coverage(
+    sung: list[tuple[str, float]], shown: list[dict], offset: float, length: float, fps: float
+) -> dict:
+    used: set[int] = set()
+    missing, late, short = [], [], []
+    count = 0
+    for text, onset in sung:
+        t = onset - offset
+        if t < 0 or t > length:
+            continue
+        count += 1
+        best = None
+        for i, s in enumerate(shown):
+            if i not in used and norm(s["w"]) == norm(text) and abs(float(s["t"]) - t) < 0.25:
+                best = i
+                break
+        if best is None:
+            missing.append([round(t, 2), text])
+            continue
+        used.add(best)
+        s = shown[best]
+        if abs(float(s["t"]) - t) * fps > 1.0 + 1e-6:
+            late.append([round(t, 2), text, round((float(s["t"]) - t) * fps, 1)])
+        if float(s["out"]) - float(s["t"]) < 0.3:
+            short.append([round(t, 2), text, round(float(s["out"]) - float(s["t"]), 2)])
+    ok = count - len(missing) - len(short)
+    return {
+        "sung": count,
+        "readable": ok,
+        "missing": missing,
+        "short_lt_0.3s": short,
+        "off_onset_frames": late,
+    }
+
+
+def main() -> None:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("video")
+    ap.add_argument("--sections", default="", help="section starts (edit s), e.g. 0,6.1")
+    ap.add_argument("--words", help="aligned lyrics json")
+    ap.add_argument("--shown", help="words on screen json [{w,t,out}]")
+    ap.add_argument("--offset", type=float, default=0.0, help="song second at edit 0")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+    frames, fps = decode(a.video)
+    sections = [float(x) for x in a.sections.split(",") if x.strip()]
+    rep = energy(frames, fps, sections)
+    rep["floors_failed"] = [k for k, v in FLOORS.items() if rep[k] < v]
+    if sections and not rep["last_section_is_peak"]:
+        rep["floors_failed"].append("last_section_is_peak")
+    if a.words and a.shown:
+        sung = flat_words(json.loads(Path(a.words).read_text(encoding="utf-8")))
+        shown = json.loads(Path(a.shown).read_text(encoding="utf-8"))
+        rep["coverage"] = coverage(sung, shown, a.offset, rep["seconds"], fps)
+    if a.json:
+        print(json.dumps(rep))
+        return
+    per_s = rep.pop("motion_per_s")
+    for k, v in rep.items():
+        print(f"{k:22} {v}")
+    print(f"{'motion per second':22} {' '.join(f'{v:.0f}' for v in per_s)}")
+
+
+if __name__ == "__main__":
+    main()

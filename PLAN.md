@@ -145,6 +145,16 @@ other paths are under `src/kinetix/`.
 | F-56 | P0 | A re-exported segment could differ from the full export: planning rewound GSAP into another state | K `setClock` | ae_showcase 385-397: a hidden ghost word at opacity 1 when rendered alone after a plan; two `fromTo` on one property (found by the purity probe) | **FIXED** V11-12: rewinds go through 0 |
 | F-57 | P1 | The artefact check calls a dark saturated ending "black in the file but not in the edit": the file is judged by luma, the redraw by its brightest channel | `artefact.py:36,326` | `examples/velocity` cannot be exported (frames 598-599), on main too; `rgb(0,0,40)` frames | open |
 | F-58 | P2 | A keyed canvas is not bound to timeline.json / k.data: a key that omits a value it draws from exports the old picture | `project.closure`, by decision (ADR-109) | ae_showcase keys `['mid', c.i, f]` name no timeline value | open |
+| F-59 | P0 art | `review` gives lint 100 to a lifeless edit: nothing measures energy, camera variety, grade range or whether the last drop peaks | `taste.py` | truth-bench 2026-12-02: 1.14 events/s, peak second 4.8, luma span 95, D3 calmer than D2, 14 of 24 shots one slow push -> lint 100 (`bench/edit_meter.py` fails 4 floors) | open -> V11-21 |
+| F-60 | P0 | No lyric coverage check anywhere; the cold scorer scores only the words an edit declares (circular) | `review`, `bench/cold_edit/score.py` | truth-bench: 10 sung words never shown, 4 shown < 0.3 s (group exit on a cut), scored "median 0.61 f"; the same failure was codified 2026-11-24 and recurred | open -> V11-21 |
+| F-61 | P1 | Type clipped by the frame edge or hidden by its own matte is not flagged | `taste.py` layout | "THEN NO ONE CA" (frames ~950-985), hero "BU RN" behind the hood (1625-1755): lint 100 | open -> V11-21 |
+| F-62 | P1 | A `review` reply can exceed the MCP client's 1 MB SSE message limit and is dropped | `review` reply (sheet inline) | truth-bench 1080p60 edit: reply lost, read `.kinetix/review.json` from disk | open -> V11-21 |
+| F-63 | P1 | Export bitrate is not the asked 12 Mbit/s and nothing says so | export encoder config | 60 s bench edit 3.8-4.4 Mbit/s; the heavy truth-bench edit 10.5 | open -> V11-16 |
+| F-64 | P1 sound | No limiter or true-peak guard; a clipped source passes through | mix | truth-bench source window +4.3 dBTP | open -> V11-15 |
+| F-65 | P1 | Shot detection misses anime flash cuts and dissolves | `ingest` shots | 28 of 47 known cuts (recall 0.60), rapid flashes 0 of 7 | open -> V12-01 |
+| F-66 | P2 | `inspect_frames` labels cover the bottom-left corner, where type often sits | inspect sheet | "LET" hidden on a truth-bench sheet | open |
+| F-67 | P2 | `ingest` size column reports the proxy's size, not the source's | ingest table | 1080p shots listed as 720p | open |
+| F-68 | P2 | Stopping the shell that started `kinetix mcp --http` leaves its Python and Chrome children | mcp http server | truth-bench: killed by command line | open |
 
 **Held up (do not retest):** path traversal (`../`, `%2f`, `%5c`, drive), plain foreign-Origin POST
 (403), MCP HTTP Origin/Host checks, ffmpeg SSRF (HLS, concat, DASH, SDP), 3 processes exporting one
@@ -169,6 +179,8 @@ colour (error <= 8), 48 clips in one page (+1.0 GB VRAM), keyboard focus after c
 | v2.0 | WebGPU compute where a parity test proves it, whole-edit idle rendering | six verbs, text -> mask -> relight | live multi-author | pictures no AE template can make |
 
 ### Chunk order (dependency-ordered; one session each)
+**Now (2026-12-02):** a proof edit under the upgraded docs (HANDOFF prompt) -> **V11-21** taste floors
+-> V11-20 Run me -> V11-15 Sound truth. Why: ADR-117.
 0. **Merge `v1.1/V11-hear`** (user's call; gate-green, touches no runtime file). Finish V11-01..03 after it.
 1. **V11-11** Pixel truth + instant start. 2. **V11-12** Identity closure. 3. **V11-13** Locked door.
 4. **V11-14** One writer. 5. **V11-15** Sound truth. 6. **V11-16** Two encoders. 7. **V11-17** Footage
@@ -338,6 +350,35 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 
 ---
 
+### V11-21 Taste floors in review: the judge sees what the viewer sees · M · P0 for edits · NEXT after the proof edit
+- **Why.** Truth-bench (2026-12-02, EDIT_PLAYBOOK §17): lint 100 on a dead edit, and a lyric
+  failure that a prose rule had covered since 2026-11-24 recurred. Rules in docs do not hold;
+  checks do (F-59, F-60, F-61, F-62). `bench/edit_meter.py` is the prototype.
+- **Do.**
+  1. Move the meter's energy profile into `src/kinetix/energy.py`; `review` runs it per section
+     (timeline `sections`, else drops). Rules: `energy-floor` (timeline `genre`, default hype:
+     >= 2 events/s, peak second >= 7, luma span >= 100), `peak-is-last`, `camera-monotony` (one
+     move class on > 50 % of shots, classified from per-shot global zoom/pan), `grade-span`.
+  2. `lyric-coverage`: confirmed words (`.kinetix/words.json` or timeline `words`) vs the DOM
+     text actually visible: at each onset and onset + 18 frames, a word counts when a visible,
+     in-frame element shows it. Report sung / readable / missing / short / clipped.
+  3. `type-clipped` (a visible text box crosses the frame) and `type-occluded` (a drawn matte
+     covers > 20 % of a hero word's box).
+  4. The reply gains `energy` and `words: {sung, readable}`, stays < 4K, and never inlines more
+     than ~300 KB of images (F-62); everything else on disk.
+- **Read.** `taste.py`, `review` in `api.py`/`review.py` (grep), `exported.py`,
+  `bench/edit_meter.py`, EDIT_PLAYBOOK §17, `tests/test_lint.py`.
+- **Known answer.** The truth-bench export flags exactly: events 1.14, peak 4.8, span 95, D3 <
+  D2, coverage 48 of 62 with the same 10 missing and 4 short, the clipped "CA", the occluded
+  BURN. SHOWCASE45 and MONSTERS pass energy. A synthetic word whose group exits 0.1 s after
+  its onset is "short".
+- **Bench.** Review of the 30 s truth-bench edit +<= 0.5 s.
+- **Done.** Lint 100 is impossible on the truth-bench export; every review states energy and
+  word coverage.
+- **Related, pull forward if the proof edit still shows a monotone camera:** the transform-only
+  camera part of V11-05 (punch, whip, decaying shake, ramp as `K` helpers) does not depend on
+  V12-10's colour pipeline.
+
 ## v1.1, continued: the earlier cards (V11-00 done; V11-01..03 partly done on `v1.1/V11-hear`)
 
 ### V11-00 Export integrity (CHUNK 1, P0) · S-M · DONE 2026-11-24 (ADR-098)
@@ -460,6 +501,9 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   3. Per word, write `onset`, `vowel` (the perceived hit: type lands here), `conf`, and a
      `check` list of low-confidence words in the reply.
   4. Words through `musicSegs` (spliced songs). The WORDS page gets "paste lyrics -> align".
+  5. Write phrase lines ready for the screen (`words_on_screen`: in = first onset, out >= last
+     onset + 0.3 s and never before the next line's in unless stacked) so edits bind type to
+     them instead of typing words (truth-bench F-60).
 - **Read.** `lyrics.py`, `words.py`, `api.py` `captions`, `tests/test_lyrics.py`, and
   `../kinetix-work/showcase45/tools/ctc_align.py`, the known-good prototype.
 - **Touch.** lyrics.py (or a new align.py <= 300 lines), words.py, api.py (captions moves out

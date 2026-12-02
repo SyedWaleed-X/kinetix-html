@@ -4,43 +4,38 @@
 These are floors, not ceilings. If you know a better move, make it. Every rule has a reason, so break it when the reason points the other way, and do it on purpose. The user's instructions and assets always win.
 
 ## THE CARD (read this first; open a section when your plan touches it)
-0. **Plan before pixels; every choice has a why.** Write `<edit>/EDIT_PLAN.md` first and keep
-   it living (its four parts: WORKFLOW "EDIT_PLAN.md").
-1. **Story first** (§1, §15).
-   - Finish "the viewer should feel ___".
-   - Write the one-sentence story (who the song's "I" is and what happens to them) and a
-     lyric-to-shot table, before you pick footage.
-   - A shot that contradicts its line is cut.
-   - One source shot, one place.
-2. **Sync is measured, never assumed** (§4, §15).
-   - Build the grid from the audio's own attacks: strong accents anchor it, weak beats are
-     interpolated, and nothing snaps to the nearest transient.
-   - Cuts land within 1 frame of that grid.
-   - Big moments go on big hits. Let beats pass. Use the ladder into a drop.
-3. **Get the words right, then on time** (§15).
-   - Confirm the lyrics: strong ASR on the vocal stem vs the published lyrics. The user's ear
-     wins. Then force-align the corrected text.
-   - A word's first visible frame is its sung onset, ±1 frame, and its entrance starts there.
-   - More than ~3 words a second builds a stack.
-   - Never paint an unconfirmed word.
-4. **A small vocabulary, with signature moments** (§2, §9, §15).
-   - Use 3-5 treatments that come from the material, reused with logic, and one hero effect
-     per shot.
-   - The full hit stack only on the 2-4 real drops.
-   - No per-shot gimmicks: emboss, CRT, thermal, dither, VHS and the like.
-   - Bold is welcome when the lyric or story motivates it. When a line names an action, do it
-     to the picture.
-5. **Check anything tracked on every frame** (§15). Measure positions on full-size frames, then
-   check a sheet of every 2nd-3rd frame across the whole shot.
-6. **One film, one light, one peak** (§16).
-   - Draw the energy curve first; the LAST drop is the loudest, brightest, longest-held moment.
-   - Everything added to a shot takes that shot's light, black level, softness and grain, or it
-     reads as a sticker.
-   - Never repeat your own last edit: a different image idea, type pairing and palette each time.
-7. **Ship test** (§14).
-   - Run the slop audit and rebuild the 3 weakest seconds.
-   - Watch it as a stranger, with sound and then muted.
-   - For every lyric moment, render the onset frame and the 2 after, and read the word.
+Each line below was paid for by a rejected edit. The truth-bench edit (§17) obeyed the old card,
+scored lint 100 and was still dead: 1.1 picture events/s, one slow push as the only move on 14
+of 24 shots, a "peak" calmer than drop 2, 14 of 62 sung words never readable. Restraint is
+contrast, not absence.
+0. **Plan before pixels; every choice has a why.** `<edit>/EDIT_PLAN.md` first, living, with its
+   effects ledger and words table (WORKFLOW "EDIT_PLAN.md"). A moment with no why is the weak spot.
+1. **Story first** (§1, §15): "the viewer should feel ___"; the song's "I" in one sentence; a
+   lyric-to-shot table before footage. A shot that contradicts its line is cut. One shot, one place.
+2. **Energy is measured, like sync** (§17). Run `bench/edit_meter.py out.mp4 --sections ...`.
+   Hype/AMV floors: >= 2 picture events/s, a 1 s window with motion >= 7, luma span >= 100 (a real
+   dark AND a real bright), the last section the most energetic. Quiet passages are short and
+   chosen; everything else moves.
+3. **Every shot moves on purpose** (§9, §17). Pick each shot's camera move from the family (punch
+   on a hit, whip out along its motion, decaying shake, speed ramp into the key frame, drift on a
+   hold): >= 3 different moves per 10 s. One slow push on most shots is a slideshow. The bar's pulse
+   gets one visible signature on every hit, scaled by section; the full stack only on drops.
+4. **Words: right, on time, and ALL of them** (§15). Confirm the text (stem ASR vs published; the
+   user wins), force-align, then GENERATE the on-screen word list from the aligned file by code,
+   never by hand. Every sung word in the window reads >= 0.3 s from its onset ±1 frame; no line
+   closes on a cut before its last word; skip a line only as a written choice in the words table.
+   The meter's `--words/--shown` coverage must pass.
+5. **Type is designed per moment, not a subtitle track** (§7, §17). A size ladder: hook words big on
+   drops, quiet lines small and tracked; placed in the shot's quiet area; 4-6 behaviours chosen by
+   meaning; whole short lines beat half-built ones held across cuts. Nothing clipped by the frame;
+   a matte never hides a letter of the hero word.
+6. **Sync is measured** (§4, §15): grid from the audio's attacks, cuts within 1 frame; big moments
+   on big hits; a ladder into each drop; on slow songs, cut drops on 8ths, not only on beats.
+7. **One film, one light, one peak** (§16): the last drop is the maximum of motion, brightness,
+   saturation and loudness, measured. Withhold ONE thing for it, not everything. Grade with real
+   blacks and colour separation, never a lifted grey or sepia wash over every shot.
+8. **Ship test** (§14): meter floors and coverage pass; read every lyric onset frame and the 2
+   after; slop audit; rebuild the 3 weakest seconds; watch it as a stranger, then muted.
 
 ---
 
@@ -318,6 +313,7 @@ Slop is any choice made because it was **easy, default or expected** rather than
 - Match-cut on motion direction, shape and colour for flow. Use one unified grade across all clips.
 - Kinetic text tells a short story in 1–3 words per phrase, not random slogans.
 - **Don't:** hold more than 8 beats after the first drop, use the same effect on every cut, or use clips unrelated to the song's meaning.
+- **Floors (§17):** >= 2 picture events/s, a peak second with motion >= 7, luma span >= 100, the last section the most energetic, every sung word readable.
 
 ### Vertical short (TikTok / Reels / Shorts)
 - 15–35 s is the sweet spot. Hook in under 2 s, payoff fast.
@@ -432,16 +428,7 @@ Then **rebuild the 3 weakest seconds**, and watch it once as a stranger would, f
 
 **Restraint on hits.** The full stack (shockwave, zoom blur, chroma, flash, layered sound) is reserved for the 2-4 real drops. Ordinary hits get one element. Chromatic aberration is a seasoning, never a sauce. Grade fire on luma (a per-channel highlight roll-off turns fire lime green) and keep it orange-red.
 
-**Get the words right before timing them.** Transcribe the isolated vocals with a strong model (whisper large-v3 with word timestamps) and compare it with the published lyrics. Where the person who listened says otherwise, they win. Then time each corrected line with a CTC forced aligner (wav2vec2, the WhisperX method) on a short window. Where the aligners disagree, take the median of the CTC, whisper and pitch-track times. Never paint a lyric you have not confirmed: a guessed word ("I let *it* burn") is worse than no word. Show the whole phrase a viewer hears ("calling out my name", not "calling"), and let it outlive its shot when the line ends on a cut.
-
-**The lyric-truth pipeline (no guessing).**
-1. Get the published lyrics as one hypothesis.
-2. Transcribe the isolated vocals with two independent models, each on short overlapping windows: whisper large-v3-turbo, and Qwen3-ASR (the editor's lyrics model).
-3. Force-align the winning lines with a CTC aligner, one short window per line.
-
-Where the audio differs from the published text (audio edits cut and repeat lines), show what is *sung*: two models agreeing beat the published text. Where the vocal is too processed for any model to resolve words, show nothing (step 3 below: "no words" can win). Two checks must pass before an export:
-- **Coverage:** every span where the vocal stem is voiced and loud has words on screen. A missing sentence between two lyrics is a failure.
-- **Sync:** every on-screen word starts within 1 frame of its onset, and every cut sits on the measured grid.
+**Get the words right before timing them** (one pipeline; it replaced two older versions, kept in `docs/archive/2026-12-02_pre-taste-floors/`). Never paint a lyric you have not confirmed: a guessed word ("I let *it* burn") is worse than no word. Show the whole phrase a viewer hears ("calling out my name", not "calling") and let it outlive its shot when the line ends on a cut. Two checks before any export: **coverage** (every voiced, loud span of the stem has words on screen; a missing sentence between two lyrics is a failure) and **sync** (every word within 1 frame of its onset, every cut on the grid).
 
 **How to hear a song right (any song; replaces guessing).** Every step is measured:
 1. **Transcribe in the models' best condition.** Run Qwen3-ASR (the best open model for sung lyrics) in **long context**: 20 s windows with a 10 s hop. Run it on both the edit's *own* audio, splices included, and that audio's separated vocal stem. Short 3-4 s fragments of a stem are its worst condition: they produced nonsense and missed whole lines.
@@ -508,10 +495,69 @@ over lint 100.
 8. **Originality ledger.** List the signature idea, type pairing and palette of the last three
    edits and use none of them. Four of our five edits put a giant word behind the same titan.
    Examples in SKILL and here are examples, not the house style.
-9. **Subtract last.** Before shipping, remove one word, one effect and one sound from every
-   section and compare. Keep the quieter version unless the louder one clearly wins.
+9. **Subtract last, above the floor.** Before shipping, remove one word, one effect and one sound
+   from every section and compare; keep the quieter version only if it still clears the Card 2
+   energy floors and the Card 4 coverage. (Truth-bench: subtraction with no floor gave a dead edit.)
 10. **Check the layout of type as boxes**: nothing over an iris, no two words overlapping unless
     stacked on purpose, margins >= 5 %, no ghost of the subject through its own matte.
+
+
+---
+
+## 17. ENERGY, CAMERA AND TYPE ARE MEASURED (truth-bench, 2026-12-02)
+
+The truth-bench edit (`kinetix-work/_truth_bench/edit`, LET THE WORLD BURN, 30.6 s) had a good
+story, an 80-line plan, measured sync and lint 100, and it was lifeless. Measured on the export:
+
+| Measure (`bench/edit_meter.py`) | truth-bench | MONSTERS | SHOWCASE45 | popular AMV short A / B | Floor (hype/AMV) |
+|---|---|---|---|---|---|
+| Picture events per second | **1.14** | 4.23 | 3.20 | 2.96 / 1.59 (calm lyric edit) | >= 2.0 |
+| Peak 1 s motion | **4.8** | 7.2 | 16.4 | 27.4 / 12.8 | >= 7 |
+| Luma span (darkest to brightest 1 s) | **95** | 108 | 119 | 172 / 132 | >= 100 |
+| Last section the most energetic | **no** (D3 1.41 < D2 2.53) | - | - | yes / yes | yes |
+| Sung words readable >= 0.3 s | **48 of 62** | - | - | every line | all |
+
+**Why it died (each cause seen in its frames and data):**
+1. **A slideshow camera.** 14 of 24 shots moved only by one `push` of 1.00 -> 1.03-1.08 eased over
+   the whole shot (one was 1.00 -> 1.00: frozen); 7 got a 2-4 % punch on their first frame only,
+   3 a shake; no whips, no punch on the pulse inside shots, 3 speed ramps. SKILL §3 bans
+   constant zoom on every shot; nothing measured it.
+2. **Beat-only cutting on a 93 BPM song.** One cut per beat at most (0.645 s) even in drop 2; the
+   build held 1.3-2 s shots. On slow songs the drops need 8th-note cuts, impact frames and type
+   slams to reach 2+ events/s.
+3. **The peak was not the peak.** The plan said "D3: 10/10"; the meter says D3 moved less than D2.
+   Plans state energy; only the decoded file proves it.
+4. **A grey-sepia wash.** The ASH grade lifted blacks to 0.045 and cut saturation to 20 %, and
+   the EMBER grade turned the rest brown: no frame went truly dark or bright (span 95).
+5. **Type as a subtitle track.** Two fixed slots (top-left caps, lower italic), one entrance for
+   every word, words accumulating one at a time, so most frames showed half a line ("THEN NO",
+   "if i can't"). "THEN NO ONE CAN" ran off the right edge. The hero BURN sat behind the hood's
+   matte and read "BU RN".
+6. **Withhold-everything.** Card rules (withhold until D3, subtract last, hard cuts by default,
+   one element on ordinary beats) all push one way; no rule pushed back. Each was right alone;
+   together, with no floor, they produced timidity. The floors (Card 2) are the counterweight.
+7. **Effects at invisible strength.** Shimmer displaced 0.007 UV, the embers were a few pixels:
+   at sheet size neither exists. An effect a viewer cannot see at phone size is not an effect.
+
+**What the popular references do (2 shorts, measured then deleted; numbers only):** heavy,
+contrasty grades (crushed blacks, one saturated hue family), the camera never still (shake,
+punch, zoom blur, focus pulls), fades to black and flashes as rhythm (luma swings 0 -> 170), a
+rising energy curve whose end is the maximum, and small, tracked caps or a typewriter reveal of
+the WHOLE line in the lower third: the type is readable and complete, not huge. Big type is a
+tool for hook words, not the default.
+
+**Camera family, chosen per shot (write it in the moments table):**
+| Move | Use it when | Mechanics |
+|---|---|---|
+| Punch | a hit inside the shot | scale 1 -> 1.06-1.12 in 2-3 f (outExpo), settle 10-14 f, motion blur |
+| Whip | outgoing shot moves | 6-10 f along its `flow_dir_deg`, directional blur, sound leads |
+| Decaying shake | impacts, screams | 8-16 px, decays in ~14 f (`K.shake` x `K.pulse`) |
+| Speed ramp | into the key frame | 1x -> 0.3x (flow) for 6-12 f -> 1.5x out |
+| Drift | holds, grief | 2-4 % over the shot plus a slight x drift; never on two shots in a row |
+| Zoom-through / dive | section changes | 8-14 f, the next shot inside the focal point |
+
+**Genre floors.** The table above is the hype/AMV floor. Calm lyric edits (reference B) may sit
+near 1.5 events/s but still swing luma and still move every shot. Talking heads and ads use §12.
 
 ---
 

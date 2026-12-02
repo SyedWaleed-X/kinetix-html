@@ -115,6 +115,7 @@
 - ADR-114 Agent diet: pre-read docs under a tested 30K; native `.mcp.json` over HTTP; ingest as rows + a details file
 - ADR-115 Agent diet II: errors are {message, fix}; pictures inline and <= 1,000 px; batch; audio-only analyze; state in README
 - ADR-116 One writer: a locked revisioned authored log, undo a per-author cursor, cut ids, SSE, cache prune
+- ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -1020,3 +1021,24 @@ recycled (F-16: the session renders the next edit); F-45: downloads held to Cont
 `feed` kills its child when the producer fails, pins keyed by identity, probe by absolute path,
 CLI streams UTF-8 when piped. Mutants of lock, rebase, undo cursor and prune: 4 of 4 killed.
 Revisit: several people editing offline (then a CRDT); ghost diffs by author (V13-09).
+
+**ADR-117: Taste is measured too (2026-12-02, truth-bench self-diagnosis)**
+Decision: an edit is judged on its decoded export for energy (picture events/s, peak-second
+motion, luma span, the last section the most energetic) and for word coverage (every sung word
+readable >= 0.3 s from its onset), beside sync. `bench/edit_meter.py` does it now; V11-21 moves
+it into `review`. The on-screen word list is generated from the aligned lyrics by code. The
+PLAYBOOK Card gains floors and a camera rule; EDIT_PLAN.md gains a camera/type column, an
+effects ledger ("why this one here") and a words table. Floors are per genre (hype/AMV first).
+Why: the truth-bench edit had a fine story, measured sync and lint 100, and was lifeless
+(1.14 events/s vs 3.2-4.2 for our own showcases and 1.6-3.0 for two popular AMV shorts; D3
+calmer than D2; 14 of 24 shots one slow push; 48 of 62 words readable). Every restraint rule
+pushed one way with nothing pushing back. A coverage rule written in prose on 2026-11-24 was
+broken again: prose does not hold, checks do.
+Rejected: (1) splitting the playbook into one file per genre: more pre-read, and the craft
+sections are shared; genres get floor rows instead. (2) Mandatory yt-dlp reference study per
+edit: fragile (search quality, network, YouTube terms), it leaves copyrighted media around,
+and the measured lesson (floors, a rising curve, whole readable lines) is general; a
+reference the USER supplies is measured with the meter and deleted, numbers only. (3) Bigger
+type everywhere: the references use small, complete lines; size is a ladder by meaning.
+Revisit: when a blind A/B shows an edit that passes the floors and still loses, or a genre
+(calm lyric, ad) needs its own row.
