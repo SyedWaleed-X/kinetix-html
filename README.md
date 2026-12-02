@@ -9,15 +9,13 @@ Both go through the same functions, and only the 1-second segments that changed 
 No cloud, no account, no API keys.
 
 <p align="center">
-  <img src="docs/media/monsters.webp" width="880" alt="MONSTERS: a zoom-through into an eye, a red-ink manga impact frame, then TITAN slammed letter by letter behind the rotoscoped Colossal Titan">
+  <img src="docs/media/burn.webp" width="880" alt="LET THE WORLD BURN, an anime edit made with KinetixHTML: the sung words LET IT ALL BURN land on their beats, the Colossal Titan burns, and a figure turns to ash">
 </p>
 
-<p align="center"><sub><b>MONSTERS</b>, 47 s, made only through the MCP tools: 69 cuts on a 168 BPM
-grid, six shader transitions, nine kinetic type styles (TITAN slammed behind the rotoscoped
-Colossal Titan), red-ink manga impact frames, depth rack focus, flow slow motion, 60 synthesised
-sound effects. The edit is code: <a href="examples/monsters">examples/monsters</a>. Fan edit of
-<i>Attack on Titan</i> S1E1 and <i>Demon Slayer</i> S4E08 for demonstration; the anime belongs to
-its owners and no footage is in this repository beyond the 5-second loop above.</sub></p>
+<p align="center"><sub><b>LET THE WORLD BURN</b>, 6 s of a 45 s edit. Fan edit of <i>Attack on Titan</i> and
+<i>Mushoku Tensei</i> for demonstration; the anime belongs to its owners and no footage is in this
+repository beyond the loop above. Another edit made only through the MCP tools, as code:
+<a href="examples/monsters">examples/monsters</a>.</sub></p>
 
 ## Start (2 commands)
 
