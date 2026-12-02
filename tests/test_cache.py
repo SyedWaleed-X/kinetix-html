@@ -86,3 +86,23 @@ def test_prune_drops_the_least_used_and_never_the_current_export(
     assert cache.parse_size("10GB") == 10 * 2**30 and cache.parse_size("500 mb") == 500 * 2**20
     with pytest.raises(Exception, match="not a size"):
         cache.parse_size("lots")
+
+
+def test_pictures_survive_a_non_ascii_folder(tmp_path: Path) -> None:
+    """F-36: a pin's look image was absent in `Łódź 日本` (cv2.imwrite cannot open the path
+    on Windows, and says nothing). Known answer: the bytes go through and decode the same."""
+    import cv2
+    import numpy as np
+
+    from kinetix import sheet
+
+    folder = tmp_path / "Łódź 日本"
+    folder.mkdir()
+    picture = np.zeros((20, 30, 3), np.uint8)
+    picture[:, :15] = (0, 0, 255)
+    target = folder / "look.png"
+    if sys.platform == "win32":
+        assert not cv2.imwrite(str(target), picture), "the old way fails in silence here"
+    sheet.write_image(target, picture)
+    back = sheet.read_image(target)
+    assert back is not None and np.array_equal(back, picture)

@@ -218,3 +218,18 @@ def build(
     with cache.atomic_output(out) as tmp:
         tmp.write_bytes(encoded.tobytes())
     return out
+
+
+# Images by bytes, never by path: OpenCV's imread/imwrite cannot open a non-ASCII path on
+# Windows, and the pins and review tiles of an edit in a folder like `Łódź 日本` vanished (F-36).
+def read_image(path: Path) -> np.ndarray | None:
+    """A BGR image from ``path`` (any characters in it); None when the bytes do not decode."""
+    return cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+
+
+def write_image(path: Path, image: np.ndarray, params: Sequence[int] = ()) -> None:
+    """``image`` encoded by ``path``'s suffix (.png, .jpg) and written as bytes."""
+    ok, encoded = cv2.imencode(path.suffix, image, list(params))
+    if not ok:
+        raise KinetixError(f"could not encode {path.name}")
+    path.write_bytes(encoded.tobytes())

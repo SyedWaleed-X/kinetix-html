@@ -23,7 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from kinetix import cache, ears, eyes
+from kinetix import cache, ears, eyes, sheet
 from kinetix.errors import KinetixError
 from kinetix.export import Plan
 from kinetix.media import FFMPEG_FIX
@@ -221,7 +221,7 @@ def tiles(plan: Plan, frames: list[int], width: int) -> np.ndarray:
                 job.result()
     out = np.empty((len(frames), height, width, 3), np.uint8)
     for i, f in enumerate(frames):
-        image = cv2.imread(str(_tile_path(plan.segments[f // per], f % per, width)))
+        image = sheet.read_image(_tile_path(plan.segments[f // per], f % per, width))
         if image is None:
             raise KinetixError(f"review tile for frame {f} is unreadable", fix="run it again")
         out[i] = image

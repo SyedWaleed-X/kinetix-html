@@ -777,7 +777,7 @@ def pin_track(edit: Path, doc: Json, note: Json) -> dict[str, Json]:
     small = cv2.resize(image, (480, round(ih * scale)), interpolation=cv2.INTER_AREA)
     look = Path(".kinetix") / "pins" / f"{frame}-{round(sx * 1e4)}-{round(sy * 1e4)}.jpg"
     (edit.parent / look).parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(edit.parent / look), small, [cv2.IMWRITE_JPEG_QUALITY, 82])
+    sheet.write_image(edit.parent / look, small, [cv2.IMWRITE_JPEG_QUALITY, 82])
     return {"track": track, "look": look.as_posix()}
 
 

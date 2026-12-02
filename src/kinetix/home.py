@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 import cv2
 
-from kinetix import api, cache, director, fetch, paths, project, studio, timeline
+from kinetix import api, cache, director, fetch, media, paths, project, sheet, studio, timeline
 from kinetix.errors import KinetixError
 from kinetix.serve import CSP_SCRIPTS, LocalServer, Route, serve
 
@@ -201,16 +201,12 @@ def poster(folder: Path) -> Route | None:
     entry = cache.entry("home", cache.key_of("poster", str(out), stat.st_size, stat.st_mtime_ns),
                         ".jpg")  # fmt: skip
     if not entry.is_file():
-        video = cv2.VideoCapture(str(out))
-        try:
-            video.set(cv2.CAP_PROP_POS_FRAMES, int(video.get(cv2.CAP_PROP_FRAME_COUNT) / 3))
-            ok, frame = video.read()
-        finally:
-            video.release()
-        if not ok:
+        # ffmpeg, not cv2.VideoCapture: OpenCV cannot open a non-ASCII path on Windows (F-36).
+        video = media.probe(out).video
+        if video is None:
             return None
-        height = round(frame.shape[0] * POSTER_WIDTH / frame.shape[1])
-        small = cv2.resize(frame, (POSTER_WIDTH, height), interpolation=cv2.INTER_AREA)
+        size = (video.width, video.height)
+        small = sheet.seek_tiles(out, video.fps, size, [video.frames // 3], POSTER_WIDTH)[0]
         with cache.atomic_output(entry) as tmp:
             tmp.write_bytes(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 82])[1])
     return entry.read_bytes(), "image/jpeg"

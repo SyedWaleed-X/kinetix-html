@@ -1075,7 +1075,7 @@ def _compare_takes(pages: list[Path], target: Path) -> Path:
     spec = ",".join(str(f) for f in moments)
     rows = []
     for (letter, name, _), page, doc in zip(TAKES, pages, docs, strict=False):
-        grid = cv2.imread(render_frames(str(page), spec, COMPARE_MOMENTS).path)
+        grid = sheet.read_image(Path(render_frames(str(page), spec, COMPARE_MOMENTS).path))
         if grid is None:
             raise KinetixError(f"no frames rendered for {page}", fix=f'kinetix review "{page}"')
         width = grid.shape[1]
@@ -1099,7 +1099,7 @@ def _compare_takes(pages: list[Path], target: Path) -> Path:
                                               cv2.BORDER_CONSTANT, value=(17, 17, 17))
                            for r in rows])  # fmt: skip
     target.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(target), sheet_img)
+    sheet.write_image(target, sheet_img)
     return target.resolve()
 
 
@@ -1280,7 +1280,7 @@ def _type_samples(source: Path, plan: export_pass.Plan) -> list[dict[str, Any]]:
             plate = sample.pop("plateFile", "")
             if not plate:
                 continue
-            image = cv2.imread(str(paths.cache_dir() / plate))
+            image = sheet.read_image(paths.cache_dir() / plate)
             if image is None:
                 raise KinetixError(f"lint could not read its own plate image {plate}")
             found = faces_pass.detect(image)
@@ -2041,7 +2041,7 @@ def faces(src: str, frames: str) -> Faces:
             boxes = [faces_pass.Face(**f) for f in json.loads(memo.read_text(encoding="utf-8"))]
         else:
             shot = _frame_png(src, frame)
-            image = cv2.imread(shot.path)
+            image = sheet.read_image(Path(shot.path))
             if image is None:
                 raise KinetixError(f"cannot read frame {frame} of {Path(src).name}")
             boxes = faces_pass.detect(image)
