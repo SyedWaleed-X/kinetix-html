@@ -818,3 +818,32 @@ def test_a_change_reaches_the_open_studio_as_an_event_within_a_tick(tmp_path: Pa
                     extra.close()
     ended = list(studio.events(edit, life_s=0.2, tick_s=0.05))
     assert ended[0].startswith(b"retry:") and ended[1].startswith(b"data: ")
+
+
+def test_bad_studio_input_is_a_400_naming_the_field(tmp_path: Path) -> None:
+    """F-44: `{}`, `[]`, `"i": "x"` and a NUL path dropped the socket ("failed to fetch").
+    Known answer: each is answered 400, and the answer names what was wrong."""
+    edit = _minimal_edit(tmp_path / "bad")
+
+    def status(url: str, body: bytes | None = None) -> tuple[int, str]:
+        asked = urllib.request.Request(url, data=body, method="POST" if body else "GET")
+        try:
+            with urllib.request.urlopen(asked, timeout=30) as reply:
+                return reply.status, reply.read().decode()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode()
+
+    with studio.hosted(edit) as server:
+        post = server.url("__kinetix/studio/edit")
+        cases = [
+            (post, b"[]", "JSON object"),
+            (post, b"{}", "unknown studio edit"),
+            (post, b'{"kind": "unpin", "i": "x"}', "'i'"),
+            (post, b'{"kind": "split", "cut": "c404", "frame": 3}', "c404"),
+            (server.url("__kinetix/studio/roto/frame?cut=x"), None, "'cut'"),
+            (server.url("__kinetix/studio/look?name=%00x"), None, ""),
+            (server.url("__kinetix/studio/thumb?clip=a.mp4&t=x"), None, ""),
+        ]
+        for url, body, said in cases:
+            code, text = status(url, body)
+            assert code == 400 and said in text, (url, body, code, text[:200])

@@ -115,6 +115,13 @@ MAX_STREAMS = 8  # open event streams per server: each holds a thread of MAX_THR
 _MAX_POST = 1 << 20  # edits are a few hundred bytes of JSON
 
 
+def _bad(exc: Exception) -> str:
+    """A request a handler could not use, as a 400 the page can show (F-44: these dropped the
+    socket). A KeyError's text is the missing field's name."""
+    what = f"missing field {exc}" if isinstance(exc, KeyError) else f"{type(exc).__name__}: {exc}"
+    return f"bad request: {what} (fix: send the fields this route takes)"
+
+
 def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
     """Resolve a single `Range: bytes=a-b` header to an inclusive (start, end), or None."""
     match = _RANGE.match(header.strip()) if header else None
@@ -355,6 +362,9 @@ class _Handler(BaseHTTPRequestHandler):
             message = f"{exc} (fix: {exc.fix})" if exc.fix else str(exc)
             self._send_text(HTTPStatus.BAD_REQUEST, message, send_body=True)
             return
+        except (ValueError, LookupError, TypeError) as exc:
+            self._send_text(HTTPStatus.BAD_REQUEST, _bad(exc), send_body=True)
+            return
         except OSError as exc:  # a dropped connection reads as "failed to fetch" in the page
             self._send_text(
                 HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}", send_body=True
@@ -479,6 +489,9 @@ class _Handler(BaseHTTPRequestHandler):
             except KinetixError as exc:
                 message = f"{exc} (fix: {exc.fix})" if exc.fix else str(exc)
                 self._send_text(HTTPStatus.BAD_REQUEST, message, send_body=send_body)
+                return
+            except (ValueError, LookupError, TypeError) as exc:
+                self._send_text(HTTPStatus.BAD_REQUEST, _bad(exc), send_body=send_body)
                 return
             except OSError as exc:
                 # Without this the connection just drops and the page sees "failed to fetch".

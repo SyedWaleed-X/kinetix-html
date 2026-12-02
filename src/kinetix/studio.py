@@ -404,7 +404,7 @@ def ops_for(
         if kind == "marker":
             return marker_ops(doc, float(request["seconds"]))
         if kind == "speed":
-            i = int(request["cut"])
+            i = whole(request, "cut")
             _span(doc, i)
             return speed_ops(doc, i, request["stops"], clip_s(str(doc["cuts"][i]["clip"])))
         if kind == "fx":
@@ -560,6 +560,19 @@ def read_object(data: bytes, what: str, fix: str) -> dict[str, Any]:
     return value
 
 
+def whole(request: dict[str, Any], name: str, default: Json = None) -> int:
+    """request[name] as an int, or a KinetixError naming the field (F-44: `"i": "x"` was
+    a ValueError, and the server dropped the socket: the page said "failed to fetch")."""
+    value = request.get(name, default)
+    if isinstance(value, bool) or value is None:
+        raise KinetixError(f"field {name!r} is missing or not a number", fix=f'"{name}": 3')
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise KinetixError(f"field {name!r} is not a whole number: {value!r}",
+                           fix=f'"{name}": 3') from exc  # fmt: skip
+
+
 def _request(body: bytes) -> dict[str, Any]:
     return read_object(body, "studio request", 'send a JSON object, e.g. {"kind": "note"}')
 
@@ -627,7 +640,7 @@ def roto_mask(edit: Path, request: Json) -> dict[str, Json]:
     """The mask clicks on cut i's first source frame make: a PNG (white = subject) as a
     data URL, and SAM2's score. Exactly the mask a bake seeds from."""
     doc, _ = timeline.read(edit.parent / api.DATA_FILE)
-    i = int(request["cut"])
+    i = whole(request, "cut")
     src, start, _ = shot_source(edit, doc, i)
     mask, score = roto.click_mask(
         src, start, _points(request.get("include")), _points(request.get("exclude"))
@@ -645,7 +658,7 @@ def bake_matte(edit: Path, request: Json) -> api.Patched:
     over its type there. Guarded on the cut's source, so a moved shot fails instead."""
     data = edit.parent / api.DATA_FILE
     doc, _ = timeline.read(data)
-    i = int(request["cut"])
+    i = whole(request, "cut")
     src, start, end = shot_source(edit, doc, i)
     include, exclude = _points(request.get("include")), _points(request.get("exclude"))
     if not include:
@@ -972,7 +985,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         if request.get("kind") == "note":
             patched = add_note(edit, request)
         elif request.get("kind") == "unpin":
-            patched = remove_note(edit, int(request.get("i", -1)), str(request.get("text", "")))
+            patched = remove_note(edit, whole(request, "i", -1), str(request.get("text", "")))
         elif request.get("kind") == "roto":
             patched = bake_matte(edit, request)
         else:
@@ -1060,7 +1073,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
                 edit, q.get("clip", ""), q.get("t", "0"), q.get("w", "")
             ),
             "/__kinetix/studio/review.png": lambda q: review_image(edit, q.get("which", "sheet")),
-            "/__kinetix/studio/roto/frame": lambda q: roto_frame(edit, int(q.get("cut", "0"))),
+            "/__kinetix/studio/roto/frame": lambda q: roto_frame(edit, whole(q, "cut", "0")),
         }
         posts: dict[str, PostHandler] = {
             "/__kinetix/studio/edit": edit_request,
