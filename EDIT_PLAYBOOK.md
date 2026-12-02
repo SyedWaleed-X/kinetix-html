@@ -38,8 +38,10 @@ Never ship sloppy: fast and efficient, but look, test, re-look, and redo what is
 8. **Look to invent, not to audit (§19).** Every shot's frames get an IDEA pass before and after
    building: what is in this frame (light, eyes, mouth, motion, empty space, texture) and what
    could be built from it right here? Write 2+ ideas per second, build the best.
-9. **Never hand back mediocre.** Watch EVERY frame of out.mp4; score each second. Any second
-   under 9 is redone with a new idea (not a stronger move), exported and watched again; loop
+9. **Never hand back mediocre; watch as a viewer.** Watch EVERY frame of out.mp4 as a stranger
+   scrolling (would I stop, feel it, rewind?), not as an engineer checking a mechanism. Score each
+   second; do not stop the loop while any second is under 8 or the whole is not better than the
+   ask. Any second under 9 is redone with a new idea (not a stronger move), exported and watched again; loop
    until it holds. "The tools can't" counts only after two other ideas the tools CAN sell were
    tried. Meters must pass too; they are the minimum, never the verdict.
 

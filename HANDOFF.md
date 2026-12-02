@@ -7,7 +7,7 @@
   frame, restraint-sized effects, half the session spent on missing engine pieces.
 - **New:** `bench/edit_meter.py --sync --cuts` (Beat This! on the export), PLAYBOOK §17 trick
   menu + §18 truth/perception/invention, WORKFLOW deliberation rule, PLAN F-59..F-73.
-- **Editing job 2026-12-02:** proof edit v6 = 7/10 after the idea pass (v5 4.5). Weak: 8-12 s, 3-5 s. Rules: idea
+- **Editing job 2026-12-02:** proof edit v7 = 8/10 (v5 4.5, v6 7). Rules: idea + viewer
   pass (PLAYBOOK Card 8-9, §19). Gaps: PLAN F-74..F-77.
 - **Pre-read budget:** 30K is full: trim before adding to the Card.
 - **Branches:** leave `v1.1/V11-hear` alone.
