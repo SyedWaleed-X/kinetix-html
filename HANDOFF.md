@@ -7,6 +7,9 @@
   frame, restraint-sized effects, half the session spent on missing engine pieces.
 - **New:** `bench/edit_meter.py --sync --cuts` (Beat This! on the export), PLAYBOOK §17 trick
   menu + §18 truth/perception/invention, WORKFLOW deliberation rule, PLAN F-59..F-73.
+- **Editing job 2026-12-02 (v5):** proof edit reworked (grade, type lockups, char front, ignition
+  cuts, the D3 turn; the fake Roxy/memory constructions are cut). Honest score 4.5/10; review 100,
+  sync 92 %, 62/62 words, peak motion 17.7, luma span 93 ✗. Gaps: PLAN F-74..F-77.
 - **Pre-read budget:** 30K is full: trim before adding to the Card.
 - **Branches:** leave `v1.1/V11-hear` alone.
 - **Next (in order):** 1. V11-03 beat truth in the engine (Beat This!, hit map, review sync on
