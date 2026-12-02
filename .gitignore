@@ -60,3 +60,6 @@ starter-clips*/
 
 # Local tool binaries (gemini-api-cli etc.): fetched per machine, never committed (ADR-112)
 tools/
+
+# local secrets (never commit)
+.env

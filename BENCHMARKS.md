@@ -5,6 +5,81 @@ Measured on one machine (RTX 3060 12 GB, i5-13400F, 32 GB, Windows 11, Chrome 15
 tool's own CLI in a fresh process (what a person or an agent runs), Python/Node start-up
 included.
 
+## TRUTH-BENCH 2026-12-02: today's rivals + a cold-start edit, every stage timed
+Machine as above, Chrome 158.0.8127.37, NVIDIA 610.88, main at ef6a25f (505 tests). Rivals were
+installed in an isolated copy (`../kinetix-work/_truth_bench/rivals/`: this repo's pins and
+lockfiles untouched), same composition and harness as the head to head below, plus a
+timestamp/duration check per output and a separate KinetixHTML full re-render. One run per cell
+unless a repeat is listed; this machine's rival times swing up to 3x run to run (Remotion 60 s
+"warm": 255.6 / 87.1 / 87.0 s), so repeats decide.
+
+**Versions:** HyperFrames 0.10.9 (npm latest, published that morning; 0.10.7 was the ask),
+Remotion 4.0.548 (latest). HyperFrames now downloads its own chrome-headless-shell
+158.0.8127.88 on first render (its first 10 s cold, 158.7 s, included that download).
+
+| 60 s 1080p30 | cold | warm (same again) | full re-render | one change |
+|---|---|---|---|---|
+| **KinetixHTML** | **15.5 s** | **1.1 s** | **10.4 s** (173 fps) | **3.4 s** (2 of 60 segments) |
+| HyperFrames 0.10.9 `--gpu`, workers auto (default) | 334.4 s | 329.8 / 300.5 s | = warm | 276.3 s |
+| HyperFrames 0.10.9 `--gpu --workers 6` | | 74.8 / 76.4 s | = warm | 73.5 s |
+| HyperFrames `--experimental-fast-capture` | 342.3 s | 351.0 s | = warm | 317.5 s |
+| HyperFrames segmented capture + `--resume` | 295.3 s | **9.6 s** (segments reused) | | 311.1 s |
+| Remotion 4.0.548 | 122.1 s | 87.1 / 87.0 s (255.6 outlier) | = warm | 89.1 s |
+
+| 10 s | cold | warm | full re-render | one change |
+|---|---|---|---|---|
+| **KinetixHTML** | **13.4 s** | **1.0 s** | **4.3 s** | **3.4 s** |
+| HyperFrames 0.10.9 default | 24.8 s (Chrome present) | 43.0 s | | 23.0 s |
+| HyperFrames `--workers 6` | 21.9 s | 19.5 s | | 20.0 s |
+| HyperFrames fast-capture / segmented | 28.5 / 48.6 s | 24.4 / 11.2 s | | 26.4 / 106.4 s |
+| Remotion 4.0.548 | 46.5 s | 22.3 s | | 51.2 s |
+
+- **Correctness:** every output of every tool: declared frame count, burned-in counter equal to
+  the frame index on every frame (100 %), pts steps exactly 1/30 s, duration exact.
+- **Where rivals closed the gap:** Remotion 4.0.548 renders this composition ~2.8x faster than
+  4.0.540 did (87 vs 244 s at 60 s). HyperFrames with an explicit `--workers 6` is 1.6x faster
+  than 0.9.9 (75 vs 122 s); its new segmented `--resume` makes an UNCHANGED re-render 9.6 s.
+  Like for like (full re-render) we are now 7.2x HyperFrames and 8.4x Remotion (was 5.6-9x /
+  11-18x).
+- **Where we still dominate:** the one-change re-render: 3.4 s vs 73.5 s (22x) and 89.1 s
+  (26x). HyperFrames' segment resume is crash-resume, not incremental: one changed fade
+  re-renders everything (311 s). Cold: 15.5 s vs 122-334 s.
+- **HyperFrames regressions on Windows:** its default `auto` worker path is 2.5x slower than
+  0.9.9 here (300-334 s) though it logs 6 workers too; `--experimental-fast-capture`
+  (drawElementImage) gives nothing on Windows (on by default only on macOS + HW GPU).
+- **Our own bug (correct-or-loud violation): exports ask 12 Mbit/s and get 3.8-4.4 Mbit/s**
+  on this flat composition (Chrome 158 HW encoder; 13.0 Mbit/s on Chrome 152 in November).
+  SSIM: KinetixHTML vs HyperFrames 0.965, vs Remotion 0.963, HyperFrames vs Remotion 0.988:
+  the missing bits cost real detail. No warning is raised. Until fixed, the speed lead carries
+  this asterisk and README's rival table stays on the 2026-11-18 numbers.
+
+### Cold-start edit (fresh KINETIX_HOME, 63 shots + 1 song, MCP only for engine work)
+`../kinetix-work/_truth_bench/edit/out.mp4`: 30.63 s, 1080p60, 24 cuts, lyric type, roto
+type-behind, depth rack, 3 flow ramps, 2 custom GLSL burn-through transitions, charred peak word,
+11 sfx. Wall 23.6 min from server start to final render (docs reading before that); MCP:
+55 calls, 3 errors, 265 s in tools, 37.7K reply chars.
+
+| Stage | Wall / tool | Result vs truth |
+|---|---|---|
+| Server start + export canary | 13 s | canary ok, 2.0 s |
+| Copy 64 files (200 MB) + ingest, cold | 1.3 + 50.2 s | GPU busy 46 %, 1.7 GB; reply 3.5K. Bug: `size` reports the 720p proxy, not the 1080p source |
+| Shot cuts: `analyze` on the 16 source episodes | 16.6 s | **47 hand-verified cuts: 28 found, 19 missed, 1 false** (recall 0.60). DS(120) flash cuts 0/7, Twixtor clip 11/17. Pre-split shots also carry dissolve heads (8 of 24 used) |
+| Music (inside ingest) | 0 extra | tempo 92.29 vs 93.02 BPM; beats median 29 ms late, 16 % within 1 frame, max 257 ms; drop 2 156 ms late |
+| Music: fresh anchored grid (66 lines, bespoke) | 3.2 s | drum section 92 % within 1 frame, median 11 ms; drops snapped -18 / -17 ms. Drumless build has no pulse: no grid |
+| Lyrics `captions(song)`, cold, Gemini key | 71.4 s, 7.0 GB | gemini-3.5-transcribe + aligner: median 3.45 f, p90 12.5 f, 8 missing / 9 extra |
+| Lyrics: fresh CTC aligner + acoustic judge (93 lines, bespoke) | 10.6 s per run | judge alone picks the mishearing ("I let it burn") the user rejected in SHOWCASE45: median 0.84 f, p90 21 f. With the user's ruling: **median 0.75 f, p90 3.2 f, 0 missing** |
+| Flow, 358 frames | 10.7 s | 32-35 fps (budget 15) |
+| Roto (SAM2 3 clicks + MatAnyone2), 131 frames | 38.6 s | **3.4 fps incl. model load (budget 8: OVER)**; SAM 0.961; matte holds hair strands through the turn |
+| Depth, 140 frames | 9.1 s | 15.4 fps wall, 17.9 model (budget 20: OVER); real values (KX-COLD-20 got none) |
+| Plan (EDIT_PLAN.md) + build | 6.9 min | edit.html 280 lines / 12.6K, timeline.json 8.6K, plus 9.4K of tools: 30.6K chars bespoke |
+| Review loop | 3.6 min, 5 reviews (8.2-19.3 s) | purity refusal (my bug, real) -> 88 -> 94 -> 100 -> 100. Lint caught 2 real contrast flaws; it missed a hook running off frame, a 3-frame word and +2.1 dBTP clipping. One review reply exceeded the MCP client's 1 MB SSE limit and was lost |
+| Sound | 5 audio-only exports, 1.6-2.6 s each (0 segments) | source window -3.8 LUFS / +4.3 dBTP (clipped). Final -10.8 LUFS, -0.3 dBTP (no limiter in the engine); drops -10.7 / -9.9 / -8.4 LUFS-S |
+| Full re-render (segments cleared, warm browser) | 10.0 s | 225 fps render |
+| Cold render, fresh CLI process | 13.1 s | 140 fps end to end, 213 fps render |
+| One-change re-edit (patch + export) | 0.09 + 2.45 s | 2 of 31 segments (budget < 1 s: OVER on a heavy edit) |
+| Final sync (`score.py` vs kx-cold-20 truth) | | words median 0.61 f, p90 2.2 f; cuts median 14.7 ms, p90 28 ms, max 79 ms (bias -13 ms: my grid's centred STFT window; 3 drumless-build cuts 22-79 ms); drops 1/2 |
+| Source safety | | D: 83 files, sizes and mtimes identical before/after |
+
 ## KX-COLD-20 v1: a fresh agent, a cold cache, a real lyric edit (2026-11-24)
 This is the scoreboard every version is judged by (ADR-095; `bench/cold_edit/`).
 
