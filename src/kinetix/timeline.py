@@ -19,10 +19,9 @@ keep the JSON type of what it replaces (a number stays a number; null <-> number
 allowed for optional values), which catches "0.3" strings and paths that point at the
 wrong thing. A patch applies all ops or none.
 
-History: every patch stores the file's content before and after, content-addressed, in
-`<edit>/.kinetix/history/`, and appends one line to `log.jsonl` there. Undo restores the
-`before` of the latest patch whose `after` is the current content; redo reverses the latest
-undo. `.kinetix/` is not part of the render fingerprint: history never dirties an export.
+History: one locked, revisioned, authored log per edit (`<edit>/.kinetix/history/log.jsonl`,
+snapshots beside it, content-addressed): "one writer" below. `.kinetix/` is not part of the
+render fingerprint: history never dirties an export.
 """
 
 from __future__ import annotations
@@ -30,12 +29,17 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import re
+import sys
+import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+import uuid
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from kinetix.errors import KinetixError
 
@@ -283,7 +287,22 @@ def parse_ops(text: str) -> list[dict[str, Json]]:
     return ops
 
 
-# --- files and history ------------------------------------------------------------------
+# --- files and history: one writer (V11-14, ADR-106) --------------------------------------
+#
+# The log is the truth. Every change to a data file happens under an inter-process lock:
+# recover (cut a torn last line; roll a file that lags the log forward), apply, append ONE
+# fsynced log line holding the concrete ops and their inverse, then replace the file
+# atomically. A writer killed at any instant leaves a readable file and loses at most the
+# change it was making. Undo is a cursor over the log, per author: it applies the inverse of
+# that author's latest change still in effect, and refuses (naming the pointers and who
+# changed them) when a later change touched the same data. Before V11-14 two processes
+# patching at once kept 50 of 100 changes, and undo searched by content, so 0 -> 1 -> 2 -> 1
+# undid as 2, 1, 2, 1, ... forever (F-10, F-11).
+
+LOCK_WAIT_S = 10.0  # a writer holds the lock for milliseconds; longer means a hung process
+_REPLACE_ATTEMPTS = 50  # Windows: a reader holding the file blocks a replace for ~ms
+_REPLACE_WAIT_S = 0.01
+AUTHORS = ("agent", "you")  # "you": a person in the Studio (ghost diffs, V13-09)
 
 
 def dumps(doc: Json) -> str:
@@ -299,56 +318,181 @@ def history_dir(edit_dir: Path) -> Path:
     return edit_dir / HIDDEN / "history"
 
 
+def durable(path: Path, data: bytes) -> None:
+    """``data`` at ``path``, all or nothing: a unique temp, fsync, replace (retried while a
+    reader holds the target on Windows). No kill or race leaves a torn file, and two writers
+    never share a temp (the fixed `.timeline.json.tmp` raised PermissionError, F-10)."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:12]}.tmp")
+    try:
+        with tmp.open("wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        for attempt in range(_REPLACE_ATTEMPTS):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError as exc:
+                if attempt == _REPLACE_ATTEMPTS - 1:
+                    raise KinetixError(
+                        f"{path} is held open by another program ({exc.strerror})",
+                        fix=f"close {path.name} in the program holding it, then try again",
+                    ) from exc
+                time.sleep(_REPLACE_WAIT_S)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _snapshot(edit_dir: Path, text: str) -> str:
     key = digest(text)
     target = history_dir(edit_dir) / f"{key}.json"
     if not target.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(text.encode("utf-8"))
+        durable(target, text.encode("utf-8"))
     return key
+
+
+_thread_locks: dict[str, threading.RLock] = {}
+_thread_guard = threading.Lock()
+_held = threading.local()  # folders this thread holds: a caller may read, then append
+
+
+def _thread_lock(folder: Path) -> threading.RLock:
+    # An OS file lock is per process on POSIX: two threads of one process would both "hold" it.
+    with _thread_guard:
+        return _thread_locks.setdefault(str(folder.resolve()), threading.RLock())
+
+
+def _try_lock(handle: IO[bytes]) -> bool:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    import fcntl
+
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(handle: IO[bytes]) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
+def locked(edit_dir: Path) -> Generator[None]:
+    """The edit's one-writer lock, across processes (an OS lock on `.kinetix/history/lock`,
+    dropped by the OS when its holder dies, kill -9 included) and threads."""
+    folder = history_dir(edit_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    held: set[str] = _held.__dict__.setdefault("folders", set())
+    if str(folder) in held:  # re-entered by the same thread: it already holds both locks
+        yield
+        return
+    with _thread_lock(folder), (folder / "lock").open("a+b") as handle:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while not _try_lock(handle):
+            if time.monotonic() > deadline:
+                raise KinetixError(
+                    f"another process has held {folder / 'lock'} for {LOCK_WAIT_S:.0f} s",
+                    fix="stop the hung kinetix process (a Studio, watch or MCP server)",
+                )
+            time.sleep(0.002)
+        held.add(str(folder))
+        try:
+            yield
+        finally:
+            held.discard(str(folder))
+            _unlock(handle)
 
 
 @dataclass(frozen=True, slots=True)
 class Entry:
-    kind: str  # "patch" | "undo" | "redo"
+    rev: int  # 1, 2, ... per edit folder: the log line's number
+    kind: str  # "patch" | "undo" | "redo" | "hand" (a change made outside kinetix)
     file: str  # relative to the edit folder
     before: str  # content key
     after: str
-    ops: list[dict[str, Json]]
+    ops: list[dict[str, Json]]  # the concrete ops applied
+    inverse: list[dict[str, Json]]  # ops that take `after` back to `before`
     at: float  # unix seconds
+    author: str = "agent"
+    target: int = 0  # undo: the rev it reverses; redo: the undo it reverses
 
 
 def log(edit_dir: Path) -> list[Entry]:
+    """Every logged change, oldest first. A torn last line (a writer killed mid-append) is
+    not a change: it is skipped here and cut off by the next writer."""
     path = history_dir(edit_dir) / "log.jsonl"
     if not path.is_file():
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [Entry(**json.loads(line)) for line in lines if line.strip()]
+    entries: list[Entry] = []
+    for line in read_bytes(path).decode("utf-8", errors="replace").split("\n"):
+        if not line.strip():
+            continue
+        try:
+            fields: dict[str, Any] = {"rev": 0, "inverse": [], **json.loads(line)}
+            entries.append(Entry(**fields))
+        except (json.JSONDecodeError, TypeError):
+            break  # only the last line can be torn: nothing after it was written
+    # A log from before V11-14 has no revisions (and no inverses: its patches cannot be
+    # undone by ops; they read as changes made by hand would).
+    return [e if e.rev else replace(e, rev=n) for n, e in enumerate(entries, 1)]
+
+
+def _cut_torn_tail(edit_dir: Path) -> None:
+    path = history_dir(edit_dir) / "log.jsonl"
+    if not path.is_file():
+        return
+    data = read_bytes(path)
+    keep = data[: data.rfind(b"\n") + 1]
+    if keep != data:
+        with path.open("r+b") as handle:
+            handle.truncate(len(keep))
+            os.fsync(handle.fileno())
 
 
 def _append(edit_dir: Path, entry: Entry) -> None:
     path = history_dir(edit_dir) / "log.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
+    fields = ("rev", "kind", "file", "before", "after", "ops", "inverse", "at", "author", "target")
+    line = json.dumps({f: getattr(entry, f) for f in fields}, ensure_ascii=False)
     with path.open("ab") as out:
-        line = json.dumps(
-            {
-                "kind": entry.kind,
-                "file": entry.file,
-                "before": entry.before,
-                "after": entry.after,
-                "ops": entry.ops,
-                "at": entry.at,
-            },
-            ensure_ascii=False,
-        )
         out.write((line + "\n").encode("utf-8"))
+        out.flush()
+        os.fsync(out.fileno())
 
 
-def _write(file: Path, text: str) -> None:
-    # Bytes, not write_text: on Windows text mode would turn LF into CRLF.
-    tmp = file.with_name(f".{file.name}.tmp")
-    tmp.write_bytes(text.encode("utf-8"))
-    tmp.replace(file)
+def read_bytes(path: Path) -> bytes:
+    """A file's bytes, waiting out the moment Windows refuses to open a file that is being
+    replaced or scanned (200 kills of a writer showed a reader one PermissionError)."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            return path.read_bytes()
+        except PermissionError as exc:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise KinetixError(
+                    f"{path} stayed locked for {_REPLACE_ATTEMPTS * _REPLACE_WAIT_S:.1f} s "
+                    f"({exc.strerror})",
+                    fix=f"close {path.name} in the program holding it",
+                ) from exc
+            time.sleep(_REPLACE_WAIT_S)
+    raise AssertionError("unreachable: the loop returns or raises")
 
 
 def read(file: Path) -> tuple[Json, str]:
@@ -357,7 +501,7 @@ def read(file: Path) -> tuple[Json, str]:
             f"no data file {file.name} in {file.parent}",
             fix="drafts write timeline.json; or pass file= the JSON your edit reads",
         )
-    text = file.read_bytes().decode("utf-8")
+    text = read_bytes(file).decode("utf-8")
     try:
         return json.loads(text), text
     except json.JSONDecodeError as exc:
@@ -366,36 +510,219 @@ def read(file: Path) -> tuple[Json, str]:
         ) from exc
 
 
-def patch_file(file: Path, ops: list[dict[str, Json]]) -> tuple[str, str]:
-    """Apply ops to ``file`` and record them. Returns (before key, after key)."""
-    doc, before_text = read(file)
-    after_text = dumps(apply(doc, ops))
+def recover(file: Path) -> list[Entry]:
+    """Bring ``file`` and its log into step (writers call it under `locked`): cut a torn log
+    line; roll the file forward when a writer died between its log line and the file; log a
+    change made outside kinetix as kind "hand" (no undo reaches back across it). Returns
+    the log."""
     edit_dir = file.parent
-    before = _snapshot(edit_dir, before_text)
-    after = _snapshot(edit_dir, after_text)
-    if after != before:
-        _write(file, after_text)
-        _append(edit_dir, Entry("patch", file.name, before, after, ops, time.time()))
-    return before, after
-
-
-def step_back(file: Path, *, redo: bool) -> tuple[str, str] | None:
-    """Undo (or redo) the latest change to ``file``. Returns (from key, to key), or None
-    when there is nothing to undo/redo. Content-addressed: a hand edit made after the last
-    patch is snapshotted first, so undo never loses it without a way back."""
-    edit_dir = file.parent
+    _cut_torn_tail(edit_dir)
+    entries = log(edit_dir)
+    mine = [e for e in entries if e.file == file.name]
     _, text = read(file)
-    current = _snapshot(edit_dir, text)
-    entries = [e for e in log(edit_dir) if e.file == file.name]
-    # Newest first: undo walks back over patches (and redos); redo walks back over undos.
-    kinds = ("undo",) if redo else ("patch", "redo")
-    target = next((e for e in reversed(entries) if e.after == current and e.kind in kinds), None)
-    if target is None:
-        return None
-    restored = (history_dir(edit_dir) / f"{target.before}.json").read_bytes().decode("utf-8")
-    _write(file, restored)
-    _append(
-        edit_dir,
-        Entry("redo" if redo else "undo", file.name, current, target.before, [], time.time()),
+    now = digest(text)
+    if not mine or mine[-1].after == now:
+        return entries
+    last = mine[-1]
+    ahead = history_dir(edit_dir) / f"{last.after}.json"
+    if now == last.before and ahead.is_file():
+        durable(file, read_bytes(ahead))  # the log line landed, the file did not
+        return entries
+    _snapshot(edit_dir, text)
+    hand = Entry(len(entries) + 1, "hand", file.name, last.after, now, [], [], time.time(), "you")
+    _append(edit_dir, hand)
+    return [*entries, hand]
+
+
+def _touched(op: dict[str, Json]) -> list[str]:
+    """What an op reads or changes, as tokens. An add or remove in an array shifts the
+    indices of everything after it, so it touches the whole array."""
+    parts = tokens(str(op.get("path", "")))
+    if op.get("op") in ("add", "remove") and parts and (parts[-1].isdigit() or parts[-1] == "-"):
+        return parts[:-1]
+    return parts
+
+
+def _overlap(a: list[str], b: list[str]) -> bool:
+    shorter = min(len(a), len(b))
+    return a[:shorter] == b[:shorter]
+
+
+def _clashes(ops: list[dict[str, Json]], later: list[Entry]) -> list[tuple[str, Entry]]:
+    found: list[tuple[str, Entry]] = []
+    for entry in later:
+        if entry.kind == "hand" or (entry.kind == "patch" and not entry.inverse and entry.ops):
+            found.append(("/ (changed outside this log's ops)", entry))
+            continue
+        theirs = [_touched(o) for o in entry.ops]
+        for op in ops:
+            if any(_overlap(_touched(op), t) for t in theirs):
+                found.append((str(op.get("path")), entry))
+                break
+    return found
+
+
+def _conflict(what: str, clashes: list[tuple[str, Entry]]) -> KinetixError:
+    named = "; ".join(f"{p} (rev {e.rev}, {e.author})" for p, e in clashes[:4])
+    return KinetixError(
+        f"{what}: a later change touched the same data: {named}",
+        fix="read the file again and build the change on what is there now",
     )
-    return current, target.before
+
+
+def apply_inverse(doc: Json, ops: list[dict[str, Json]]) -> tuple[Json, list[dict[str, Json]]]:
+    """`apply`, plus the ops that undo it, computed op by op on the changing document."""
+    if not isinstance(ops, list) or not all(isinstance(op, dict) for op in ops):
+        raise KinetixError("ops must be a JSON list of objects", fix=FIX)
+    out = copy.deepcopy(doc)
+    undo: list[dict[str, Json]] = []
+    for n, op in enumerate(ops):
+        try:
+            back = _inverse_one(out, op)
+            _apply_one(out, op)
+        except KinetixError as exc:
+            where = f"op {n} ({op.get('op')} {op.get('path')})"
+            raise KinetixError(f"{where}: {exc}", fix=exc.fix) from exc
+        undo = back + undo
+    return out, undo
+
+
+def _inverse_one(doc: Json, op: dict[str, Json]) -> list[dict[str, Json]]:
+    name, pointer = op.get("op"), op.get("path")
+    if name not in ("add", "remove", "replace") or not isinstance(pointer, str):
+        return []  # test (or a bad op, which _apply_one names)
+    if name == "replace":
+        return [{"op": "replace", "path": pointer, "value": copy.deepcopy(get(doc, pointer))}]
+    if name == "remove":
+        return [{"op": "add", "path": pointer, "value": copy.deepcopy(get(doc, pointer))}]
+    parent, last = _parent(doc, pointer)
+    if isinstance(parent, list):
+        index = len(parent) if last == "-" else int(last)
+        return [{"op": "remove", "path": _pointer([*tokens(pointer)[:-1], str(index)])}]
+    if isinstance(parent, dict) and last in parent:  # an add over a key replaces it
+        return [{"op": "replace", "path": pointer, "value": copy.deepcopy(parent[last])}]
+    return [{"op": "remove", "path": pointer}]
+
+
+@dataclass(frozen=True, slots=True)
+class Written:
+    rev: int  # the log's head after this call (unchanged when nothing changed)
+    before: str  # content keys
+    after: str
+    changed: bool
+
+
+def head_rev(edit_dir: Path) -> int:
+    entries = log(edit_dir)
+    return entries[-1].rev if entries else 0
+
+
+def append(
+    file: Path, ops: list[dict[str, Json]], *, author: str = "agent", base_rev: int = -1
+) -> Written:
+    """Apply ``ops`` to ``file`` as ONE logged change. ``base_rev``: the revision the ops
+    were built on (-1: whatever is current). Changes logged since then are rebased over
+    when no pointer overlaps; else a conflict names them (pointer, rev, author)."""
+    if author not in AUTHORS:
+        raise KinetixError(f"unknown author {author!r}", fix=f"one of {', '.join(AUTHORS)}")
+    with locked(file.parent):
+        entries = recover(file)
+        head = entries[-1].rev if entries else 0
+        if 0 <= base_rev < head:
+            later = [e for e in entries if e.rev > base_rev and e.file == file.name]
+            if clashes := _clashes(ops, later):
+                raise _conflict(f"built on rev {base_rev}, now rev {head}", clashes)
+        doc, before_text = read(file)
+        new, inverse = apply_inverse(doc, ops)
+        return _commit(file, before_text, dumps(new), (ops, inverse), ("patch", author, 0), head)
+
+
+def _commit(
+    file: Path,
+    before_text: str,
+    after_text: str,
+    change: tuple[list[dict[str, Json]], list[dict[str, Json]]],
+    who: tuple[str, str, int],
+    head: int,
+) -> Written:
+    """Log first, then the file: a kill between the two is rolled forward by `recover`."""
+    edit_dir = file.parent
+    before, after = _snapshot(edit_dir, before_text), _snapshot(edit_dir, after_text)
+    if after == before and who[0] == "patch":
+        return Written(head, before, after, False)  # a no-op is not a change
+    kind, author, target = who
+    entry = Entry(head + 1, kind, file.name, before, after, change[0], change[1], time.time(),
+                  author, target)  # fmt: skip
+    _append(edit_dir, entry)
+    durable(file, after_text.encode("utf-8"))
+    return Written(entry.rev, before, after, True)
+
+
+def _in_effect(entries: list[Entry]) -> dict[int, bool]:
+    """rev -> still in the file, for every patch and redo (an undo takes one out)."""
+    live: dict[int, bool] = {}
+    for e in entries:
+        if e.kind in ("patch", "redo"):
+            live[e.rev] = True
+        elif e.kind == "undo":
+            live[e.target] = False
+    return live
+
+
+def _since(mine: list[Entry], ref: int, live: dict[int, bool]) -> list[Entry]:
+    """Changes after rev ``ref`` still in the file. A redo of an undo that itself came after
+    ``ref`` but reversed something from before it cancels out with that undo: 0 -> 1 -> 2,
+    undo, undo, redo leaves the file as it was after the first undo."""
+    by_rev = {e.rev: e for e in mine}
+    out: list[Entry] = []
+    for e in mine:
+        if e.rev <= ref or not (live.get(e.rev) or e.kind == "hand"):
+            continue
+        undone = by_rev.get(e.target) if e.kind == "redo" else None
+        if undone is not None and undone.rev > ref and undone.target < ref:
+            continue
+        out.append(e)
+    return out
+
+
+def _redoable(mine: list[Entry], author: str) -> Entry | None:
+    """The author's latest undo not yet redone, unless a new change of theirs came after."""
+    redone = {e.target for e in mine if e.kind == "redo"}
+    for e in reversed(mine):
+        if e.author != author:
+            continue
+        if e.kind == "patch":
+            return None  # a new change drops the redo branch, as in any editor
+        if e.kind == "undo" and e.rev not in redone:
+            return e
+    return None
+
+
+def step_back(file: Path, *, redo: bool, author: str = "agent") -> Written | None:
+    """Undo ``author``'s latest change to ``file`` still in effect; redo=True re-applies
+    their latest undone one. Applies ops, so other authors' later changes stay; a later
+    change to the same data is a conflict naming it. None: nothing to undo/redo."""
+    with locked(file.parent):
+        entries = recover(file)
+        head = entries[-1].rev if entries else 0
+        mine = [e for e in entries if e.file == file.name]
+        live = _in_effect(mine)
+        if redo:
+            target = _redoable(mine, author)
+        else:
+            target = next(
+                (e for e in reversed(mine)
+                 if e.author == author and e.kind in ("patch", "redo") and live.get(e.rev)),
+                None,
+            )  # fmt: skip
+        if target is None or (not redo and not target.inverse and target.ops):
+            return None  # nothing, or a pre-V11-14 patch with no inverse
+        ops = target.inverse
+        later = _since(mine, target.rev, live)
+        if clashes := _clashes(ops, later):
+            raise _conflict("redo" if redo else "undo", clashes)
+        doc, before_text = read(file)
+        new, inverse = apply_inverse(doc, ops)
+        kind = "redo" if redo else "undo"
+        return _commit(file, before_text, dumps(new), (ops, inverse), (kind, author, target.rev),
+                       head)  # fmt: skip

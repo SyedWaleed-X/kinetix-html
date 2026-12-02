@@ -625,7 +625,7 @@ def bake_matte(edit: Path, request: Json) -> api.Patched:
         {"op": "test", "path": f"/cuts/{i}/src", "value": doc["cuts"][i]["src"]},
         {"op": "add", "path": f"/cuts/{i}/matte", "value": {"src": name, "start": start}},
     ]
-    return api.patch(str(edit.parent), json.dumps(ops))
+    return api.patch(str(edit.parent), json.dumps(ops), author="you")
 
 
 def review_image(edit: Path, which: str) -> Route:
@@ -775,14 +775,14 @@ def add_note(edit: Path, request: Json) -> api.Patched:
     if not file.is_file():
         file.write_bytes(timeline.dumps({"notes": []}).encode("utf-8"))
     ops = [{"op": "add", "path": "/notes/-", "value": value}]
-    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE)
+    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE, author="you")
 
 
 def remove_note(edit: Path, i: int, text: str) -> api.Patched:
     """Delete pin /notes/i, guarded by its words (a lost race fails), as a logged patch."""
     ops = [{"op": "test", "path": f"/notes/{i}/text", "value": text},
            {"op": "remove", "path": f"/notes/{i}"}]  # fmt: skip
-    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE)
+    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE, author="you")
 
 
 def _is_stack(value: Json) -> bool:
@@ -936,7 +936,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             patched = bake_matte(edit, request)
         else:
             ops = ops_for(doc, request, lambda name: clip_seconds(edit, doc, name))
-            patched = api.patch(folder, json.dumps(ops))
+            patched = api.patch(folder, json.dumps(ops), author="you")
         answer = {"ops": patched.ops, "paths": patched.paths, "changed": patched.changed,
                   "key": data_key(edit)}  # fmt: skip
         if request.get("kind") == "roto" and "MATTES" not in edit.read_text(encoding="utf-8"):
@@ -985,7 +985,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
                       "seconds": done.seconds, "key": data_key(edit)})  # fmt: skip
 
     def undo_request(query: dict[str, str], _body: bytes) -> Route:
-        done = api.undo(folder, redo=query.get("redo") == "1")
+        done = api.undo(folder, redo=query.get("redo") == "1", author="you")
         return _json({"done": done.done, "key": data_key(edit)})
 
     with ExitStack() as stack:

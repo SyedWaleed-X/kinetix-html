@@ -1702,6 +1702,7 @@ MAX_VARIANTS = 4
 @dataclass(frozen=True, slots=True)
 class Patched:
     file: str  # the data file that changed
+    rev: int  # the edit's log revision after this patch: pass it as base_rev next time
     ops: int  # concrete ops applied (a [selector] op counts once per item it selected)
     paths: list[str]  # the JSON pointers they touched, in order (first 40)
     before: str  # content keys: `undo` returns to `before`
@@ -1749,29 +1750,40 @@ def _data_file(edit: str, file: str) -> Path:
     return target
 
 
-def patch(edit: str, ops: str, file: str = DATA_FILE) -> Patched:
+def patch(
+    edit: str, ops: str, file: str = DATA_FILE, author: str = "agent", base_rev: int = -1
+) -> Patched:
     """Change an edit's data instead of rewriting files: ops is a JSON Patch list,
     e.g. [{"op": "replace", "path": "/cuts/3/src", "value": 2.5}, {"op": "remove", "path":
     "/drops/2"}]; add/remove/replace (keeps the JSON type)/test (fails if the value is not
     what you read). Many items at once: a [selector] in the path, e.g. "/cuts/[drops]/whip",
     "/cuts/[2-5,9]/speed/0/1", [all], [every:4], [section:run], [clip:x.mp4], [beats:4].
-    All ops apply or none; logged (`undo` walks back). ~10 ms; then `review`. A vertical
-    draft's cut whose clip/src/speed/length changes gets its crop recomputed (in `paths`).
+    All ops apply or none; logged with an author ("agent"/"you"; `undo` walks back your
+    own). base_rev: the `rev` you read; later changes elsewhere are rebased over, the same
+    data is a conflict. ~10 ms; then `review`. A vertical draft's cut whose
+    clip/src/speed/length changes gets its crop recomputed (in `paths`).
     """
     started = time.perf_counter()
     target = _data_file(edit, file)
-    doc, _ = timeline.read(target)
-    concrete = timeline.expand(doc, timeline.parse_ops(ops), lambda: timeline_beats(doc, target))
-    if file == DATA_FILE:
-        concrete += _recrop_ops(target.parent, doc, concrete)
-    before, after = timeline.patch_file(target, concrete)
+    # One lock from the read to the write: selectors and crops are expanded against the
+    # data the change lands on, never a copy another writer has moved since (F-10).
+    with timeline.locked(target.parent):
+        timeline.recover(target)
+        doc, _ = timeline.read(target)
+        concrete = timeline.expand(
+            doc, timeline.parse_ops(ops), lambda: timeline_beats(doc, target)
+        )
+        if file == DATA_FILE:
+            concrete += _recrop_ops(target.parent, doc, concrete)
+        done = timeline.append(target, concrete, author=author, base_rev=base_rev)
     return Patched(
         file=str(target),
+        rev=done.rev,
         ops=len(concrete),
         paths=[str(op.get("path")) for op in concrete[:PATCH_PATHS]],
-        before=before,
-        after=after,
-        changed=before != after,
+        before=done.before,
+        after=done.after,
+        changed=done.changed,
         seconds=round(time.perf_counter() - started, 4),
     )
 
@@ -1782,19 +1794,22 @@ class Undone:
     done: bool  # False: nothing to undo (or redo)
     restored: str  # content key now in the file
     previous: str  # content key it had ("" when nothing was done)
+    rev: int  # the log's revision now
 
 
-def undo(edit: str, file: str = DATA_FILE, redo: bool = False) -> Undone:
-    """Undo the latest patch to an edit's data file (default timeline.json); call again
-    to go further back; redo=True reverses the latest undo. History is shared with the
-    Studio. ~ms; then `review`.
+def undo(edit: str, file: str = DATA_FILE, redo: bool = False, author: str = "agent") -> Undone:
+    """Undo YOUR latest change to an edit's data file (default timeline.json; author
+    "agent", the Studio's person is "you"): a person's later edits stay. Call again to go
+    further back; redo=True re-applies your latest undo. If someone changed the same data
+    since, it is a conflict naming it. ~ms; then `review`.
     """
     target = _data_file(edit, file)
-    moved = timeline.step_back(target, redo=redo)
+    moved = timeline.step_back(target, redo=redo, author=author)
     if moved is None:
         _, text = timeline.read(target)
-        return Undone(str(target), False, timeline.digest(text), "")
-    return Undone(str(target), True, moved[1], moved[0])
+        rev = timeline.head_rev(target.parent)
+        return Undone(str(target), False, timeline.digest(text), "", rev)
+    return Undone(str(target), True, moved.after, moved.before, moved.rev)
 
 
 @dataclass(frozen=True, slots=True)
