@@ -114,6 +114,7 @@
 - ADR-113 Standards by evidence: SECURITY.md and the living EDIT_PLAN.md in; Hypothesis, CI and a trace deferred
 - ADR-114 Agent diet: pre-read docs under a tested 30K; native `.mcp.json` over HTTP; ingest as rows + a details file
 - ADR-115 Agent diet II: errors are {message, fix}; pictures inline and <= 1,000 px; batch; audio-only analyze; state in README
+- ADR-116 One writer: a locked revisioned authored log, undo a per-author cursor, cut ids, SSE, cache prune
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
 Decision: `requires-python >=3.12,<3.13`; default `uv sync` has no torch; AI lives in extras.
@@ -985,3 +986,35 @@ Decision:
 - **Not done:** `run_script` (item 8) waits for KX-COLD-20 (the user's call, ~150K tokens);
   per-word type boxes and eye overlap need runtime measurement (future card).
 Revisit: when KX-COLD-20 shows the turns these were meant to save were not saved.
+
+**ADR-116: One writer (2026-12-02, V11-14a + part of 14b; realises ADR-106)**
+Decision:
+- **The log is the truth.** `timeline.append(file, ops, author, base_rev)` runs under an
+  inter-process lock (an OS byte lock on `.kinetix/history/lock`, re-entrant per thread, 10 s
+  deadline): recover (cut a torn last line; roll a file that lags its log forward; log a hand
+  edit as kind "hand"), apply, append ONE fsynced line (rev, author, ops, inverse ops), then
+  replace the file through a unique fsynced temp (replace and reads retried while Windows holds
+  the file). `api.patch` holds the lock from its read to its write, so selectors expand on the
+  data they land on. A stale `base_rev` rebases when no pointer overlaps (an add/remove in an
+  array touches the whole array), else a conflict names pointer, rev and author.
+- **Undo is a cursor, per author** ("agent", "you" = the Studio): it applies the inverse of
+  that author's latest change still in effect; a later change to the same data is a conflict.
+- **Cuts carry random ids** (drafts are born with them, the Studio adds them on open, a patch
+  that adds a cut names it); the Studio names cuts by id, resolved under the lock, and queues
+  its edits in order, choosing "the cut under the playhead" at each edit's turn.
+- **SSE** `/__kinetix/studio/events` replaces the 300 ms poll (ADR-057): behind the ADR-111
+  gate, 8 streams per server, a 300 s deadline (EventSource reconnects), 50 ms stat ticks.
+- **Cache:** the hash memo is one small file per file state (no shared JSON); `kinetix cache
+  --prune 10GB` drops least-recently-used entries (exports touch their segments), never the
+  newest export's segments per output nor files younger than 2 minutes.
+- Also: an open out.mp4 is named and the render kept; one YuNet per thread; images by bytes
+  (non-ASCII folders); Studio input errors are 400s naming the field.
+Why (PLAN.md F-10, F-11, F-17, F-18, F-19, F-30, F-36, F-44, F-51): 50 of 100 patches lost;
+undo looped; 10 X presses deleted 1 cut; a shared memo lost 130 of 200 entries; 22 GB of cache.
+Measured: 4 processes x 100 patches 400 of 400; 200 kill -9 mid-patch always readable and file
+== log (524 patches, 123 s); 10 X presses 10 cuts; a patch reaches the Studio < 0.3 s (50 ms tick).
+Rejected: a CRDT (one machine, one log suffices: ADR-106); counted ids (a deleted cut's id was
+handed to a new one, so a stale name hit another cut); snapshot-restoring undo (F-11).
+Open (14b rest): F-16 deadlines on ready/plan/snapshots, F-45's five items, mutants of the
+lock, rebase, undo cursor and prune.
+Revisit: several people editing offline (then a CRDT); ghost diffs by author (V13-09).

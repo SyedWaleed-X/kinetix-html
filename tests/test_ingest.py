@@ -1,5 +1,6 @@
 """Ingest a folder of clips, contact sheets, frame specs, and the parallel-request cache race."""
 
+import hashlib
 import json
 import threading
 from dataclasses import asdict
@@ -59,8 +60,7 @@ def test_parallel_hashing_does_not_race(tmp_path: Path) -> None:
     for thread in threads:
         thread.join()
     assert not failures
-    memo = json.loads((cache.entry("index", "sha256", ".json")).read_text(encoding="utf-8"))
-    assert all(any(str(f.resolve()) in key for key in memo) for f in files)
+    assert all(cache.memo_of(f) == hashlib.sha256(f.read_bytes()).hexdigest() for f in files)
 
 
 @pytest.fixture(scope="module")
