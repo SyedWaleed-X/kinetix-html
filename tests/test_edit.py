@@ -254,3 +254,34 @@ def test_an_open_out_mp4_is_named_and_the_render_is_kept(tmp_path: Path) -> None
     assert "out.mp4" in str(held.value) and "close" in held.value.fix
     again = api.export(str(edit), bitrate_mbps=2.0)
     assert again.segments_rendered == 0, "the render before the lock was kept"
+
+
+def test_a_page_that_never_gets_ready_is_cut_off_and_the_session_lives_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-16: `k.data` on a request that never answered held the one browser thread forever;
+    an unrelated render behind it never ran (MCP was dead). Known answer: the hung edit
+    fails by its deadline, naming the cause, and the next render in the same session works."""
+    import time
+
+    from kinetix import serve, session
+
+    real_inside = serve.inside
+
+    def hanging(root: Path, parts: list[str]) -> Path | None:
+        if parts[-1] == "hang.json":
+            time.sleep(8)  # longer than the deadline below: the request never answers in time
+        return real_inside(root, parts)
+
+    monkeypatch.setattr(serve, "inside", hanging)
+    monkeypatch.setattr(export, "READY_S", 2.0)
+    hung = make_edit(tmp_path / "hung", "const d = k.data('hang.json');\n" + basic())
+    (hung / "hang.json").write_text("{}", encoding="utf-8")
+    fine = make_edit(tmp_path / "fine", basic())
+    with session.activated():
+        started = time.perf_counter()
+        with pytest.raises(KinetixError, match="not ready after 2 s"):
+            api.render_frames(str(hung), "0")
+        assert time.perf_counter() - started < 6
+        shot = api.render_frames(str(fine), "0,10")
+        assert Path(shot.path).is_file() and shot.frames == [0, 10]

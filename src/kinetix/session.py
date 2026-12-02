@@ -154,6 +154,11 @@ class Session:
             raise page_start_error(tab.errors[0])
         yield tab.page, tab.server
 
+    def recycle(self, edit: Path) -> None:
+        """Close the edit's tab (and its server): the next use opens a fresh one. For a page
+        that broke or hung: its requests may still be pending on the server's threads."""
+        self._drop(edit)
+
     def _drop(self, edit: Path) -> None:
         tab = self._tabs.pop(edit, None)
         if tab is not None:

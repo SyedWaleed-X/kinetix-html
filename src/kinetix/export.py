@@ -46,7 +46,10 @@ SEGMENT_SECONDS: float = 1.0
 PROBE_FRAMES = 3
 _COPY_CHUNK = 1 << 20
 # A module may await something (a texture, a model) before Kinetix.edit(); the page counts as
-# loaded without it. Waited for, with a deadline, unless the script already failed.
+# loaded without it. Waited for, with a deadline, unless the script already failed. Then the
+# page's own readiness (its k.data, k.video, fonts) is only WATCHED here: the wait is Python's,
+# with READY_S as its deadline (F-16: a k.data request that never answered held the one
+# browser thread forever, and every later render and MCP call queued behind it).
 _READY = """async () => {
   const module = document.querySelector('script[type=module]');
   const waiting = () => module && !window.__kinetix && !(window.__kinetixErrors || []).length;
@@ -55,9 +58,28 @@ _READY = """async () => {
   }
   if (!window.__kinetix) throw new Error('edit.html never called Kinetix.edit()');
   window.__kinetix.driven = true;
-  await window.__kinetix.ready;
-  return window.__kinetix.info;
+  window.__kxReady = undefined;
+  window.__kinetix.ready.then(() => { window.__kxReady = true; },
+    (error) => { window.__kxReady = String(error && error.message || error); });
 }"""
+READY_S = 180.0  # a 20-minute clip's first proxy build is ~51 s of it: generous, not endless
+
+
+def _ready(page: Page) -> dict[str, Any]:
+    """Wait for the edit to be ready, at most READY_S; its info, or a KinetixError."""
+    _page_call(page, _READY)
+    deadline = time.monotonic() + READY_S
+    while (state := page.evaluate("() => window.__kxReady")) is None:
+        if time.monotonic() > deadline:
+            raise KinetixError(
+                f"edit.html was not ready after {READY_S:.0f} s: a k.data, k.video or font "
+                "request never answered",
+                fix="check the paths the edit loads (a file on a slow or offline drive?)",
+            )
+        page.wait_for_timeout(20)
+    if state is not True:
+        raise _failed(str(state).removeprefix("Error: "))
+    return _page_call(page, "() => window.__kinetix.info")
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,12 +132,16 @@ def _page_call(page: Page, script: str, argument: object = None) -> Any:  # noqa
         return page.evaluate(script, argument)
     except PlaywrightError as exc:
         message = str(exc).splitlines()[0].removeprefix("Page.evaluate: ").removeprefix("Error: ")
-        # The runtime's watchdog (V11-00): a stall is the browser's or the GPU's, not the edit's.
-        machine = message.startswith("export stalled") or GPU_RESET in message
-        fix = "uv run kinetix doctor" if machine else "fix edit.html and run again"
-        if IMPURE in message:
-            fix = "draw from s.frame alone: nothing counted up or left on a canvas between calls"
-        raise KinetixError(f"edit failed: {message}", fix=fix) from exc
+        raise _failed(message) from exc
+
+
+def _failed(message: str) -> KinetixError:
+    # The runtime's watchdog (V11-00): a stall is the browser's or the GPU's, not the edit's.
+    machine = message.startswith("export stalled") or GPU_RESET in message
+    fix = "uv run kinetix doctor" if machine else "fix edit.html and run again"
+    if IMPURE in message:
+        fix = "draw from s.frame alone: nothing counted up or left on a canvas between calls"
+    return KinetixError(f"edit failed: {message}", fix=fix)
 
 
 @contextmanager
@@ -124,7 +150,12 @@ def served(edit: Path) -> Generator[tuple[Page, str, dict[str, Any], LocalServer
     active = session.ACTIVE
     if active is not None and active.on_thread():
         with active.page(edit) as (page, server):
-            yield page, active.browser_name, _page_call(page, _READY), server
+            try:
+                info = _ready(page)
+            except KinetixError:
+                active.recycle(edit)  # a tab stuck waiting is closed, never reused
+                raise
+            yield page, active.browser_name, info, server
         return
     from kinetix.browser import chromium_page
 
@@ -134,7 +165,7 @@ def served(edit: Path) -> Generator[tuple[Page, str, dict[str, Any], LocalServer
         project.hosted(edit, sink=paths.cache_dir()) as server,
         chromium_page(project.page_url(server, edit), width=1280, height=720) as (page, name),
     ):
-        yield page, name, _page_call(page, _READY), server
+        yield page, name, _ready(page), server
 
 
 @contextmanager
