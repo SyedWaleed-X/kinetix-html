@@ -137,7 +137,8 @@ KNOWN = {
     "export": [("GET", "/edit.html"), ("GET", "/kinetix.js"), ("GET", "/timeline.json"),
                ("GET", "/__kinetix/json?src=timeline.json&as=T"), ("PUT", "/__sink/segments/x")],
     "studio": [("GET", "/__kinetix/studio"), ("GET", "/__kinetix/studio/model"),
-               ("POST", "/__kinetix/studio/edit"), ("POST", "/__kinetix/studio/undo")],
+               ("POST", "/__kinetix/studio/edit"), ("POST", "/__kinetix/studio/undo"),
+               ("GET", "/__kinetix/studio/events")],
     "home": [("GET", "/"), ("GET", "/__kinetix/home/state"), ("POST", "/__kinetix/home/open")],
 }  # fmt: skip
 

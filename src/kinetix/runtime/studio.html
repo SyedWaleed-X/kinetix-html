@@ -730,14 +730,16 @@
     if (cropState) drawCrop();
     document.dispatchEvent(new CustomEvent('studio:model'));
   }
-  async function poll() { // anyone's change (an agent's patch, an editor) shows up here
-    try {
-      const now = await fetch('/__kinetix/studio/key').then((r) => r.json());
-      if (model && now.key !== key) { await refresh(true); say('timeline.json changed: reloaded'); }
-    } catch (error) { // a fetch TypeError = the server stopped: keep the last picture
-      if (!(error instanceof TypeError && /fetch/i.test(error.message))) fault('reload', error);
-    }
-    setTimeout(poll, 300);
+  // Anyone's change (an agent's patch, a note, code, a review) arrives as an event within
+  // ~50 ms (V11-14; it was a 300 ms poll). The stream has a deadline and EventSource
+  // reconnects by itself; while the server is down the last picture stays. Refreshes join
+  // the edit queue, so a model never lands between an edit and its own refresh.
+  function poll() {
+    const feed = new EventSource('/__kinetix/studio/events');
+    feed.onmessage = (e) => inTurn(async () => {
+      if (!model || e.data === key) return;
+      try { await refresh(true); say('timeline.json changed: reloaded'); } catch (error) { fault('reload', error); }
+    });
   }
 
   // ---- the apply bar (B2): "<selector> <field>=<json>", or "<field>=<json>" for the

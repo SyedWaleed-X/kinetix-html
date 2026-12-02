@@ -15,7 +15,8 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Generator
+import time
+from collections.abc import Callable, Generator, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from itertools import pairwise
@@ -501,6 +502,32 @@ def data_key(edit: Path) -> str:
         stat = file.stat() if file.is_file() else None
         stamps.append(f"{stat.st_mtime_ns}-{stat.st_size}" if stat else "-")
     return "/".join(stamps)
+
+
+EVENTS_TICK_S = 0.05  # how often the stream looks at the stamps: a change shows within 50 ms
+EVENTS_LIFE_S = 300.0  # a stream's deadline; the page's EventSource reconnects by itself
+EVENTS_PING_S = 10.0  # a comment line keeps a quiet stream inside SOCKET_TIMEOUT_S
+
+
+def events(
+    edit: Path, life_s: float = EVENTS_LIFE_S, tick_s: float = EVENTS_TICK_S
+) -> Iterator[bytes]:
+    """The Studio's change feed (server-sent events, V11-14; it replaced the page's 300 ms
+    poll of /key, ADR-057): `data: <key>` now and whenever an agent's patch, a note, the
+    code or a review changes the stamps. Stat calls only, 50 ms apart, in this server's
+    own thread; ends at its deadline."""
+    started = last_ping = time.monotonic()
+    sent = ""
+    yield b"retry: 1000\n\n"
+    while time.monotonic() - started < life_s:
+        key = data_key(edit)
+        if key != sent:
+            sent = key
+            yield f"data: {key}\n\n".encode()
+        elif time.monotonic() - last_ping > EVENTS_PING_S:
+            last_ping = time.monotonic()
+            yield b": ping\n\n"
+        time.sleep(tick_s)
 
 
 def notes(edit: Path) -> list[dict[str, Json]]:
@@ -1044,8 +1071,9 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             "/__kinetix/studio/words/vocals": vocals_request,
             "/__kinetix/studio/roto/mask": lambda _q, body: _json(roto_mask(edit, _request(body))),
         }
+        streams = {"/__kinetix/studio/events": lambda _q: events(edit)}
         server = stack.enter_context(
-            serve(handlers=handlers, posts=posts, csp=studio_csp(player.origin))
+            serve(handlers=handlers, posts=posts, csp=studio_csp(player.origin), streams=streams)
         )
         studio_origin.append(server.origin)
         try:

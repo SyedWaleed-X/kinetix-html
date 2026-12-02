@@ -30,7 +30,7 @@ import secrets
 import socket
 import sys
 import threading
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -108,6 +108,10 @@ Route = tuple[bytes, str]  # (body, content-type)
 Handler = Callable[[dict[str, str]], Route | Path]
 # A post handler answers POST <path>?<query> with the request body (the Studio's edits).
 PostHandler = Callable[[dict[str, str], bytes], Route]
+# A stream answers GET <path> with server-sent events: each item it yields is written and
+# flushed as it comes (the Studio's /events, V11-14). It ends when the generator does.
+Stream = Callable[[dict[str, str]], Iterator[bytes]]
+MAX_STREAMS = 8  # open event streams per server: each holds a thread of MAX_THREADS
 _MAX_POST = 1 << 20  # edits are a few hundred bytes of JSON
 
 
@@ -183,11 +187,14 @@ class _Server(ThreadingHTTPServer):
         handlers: Mapping[str, Handler],
         posts: Mapping[str, PostHandler],
         csp: str,
+        streams: Mapping[str, Stream],
     ) -> None:
         super().__init__((LOOPBACK, 0), _Handler)
         self.routes = dict(routes)
         self.handlers = dict(handlers)
         self.posts = dict(posts)
+        self.streams = dict(streams)
+        self.stream_slots = threading.BoundedSemaphore(MAX_STREAMS)
         self.root = root.resolve() if root else None
         self.sink = sink.resolve() if sink else None
         self.mounts = {f"/{name.strip('/')}/": folder.resolve() for name, folder in mounts.items()}
@@ -202,7 +209,7 @@ class _Server(ThreadingHTTPServer):
 
     def table(self) -> tuple[tuple[str, str], ...]:
         """Every (method, path) this server answers: a route nobody listed cannot exist."""
-        rows = [("GET", path) for path in [*self.routes, *self.handlers]]
+        rows = [("GET", path) for path in [*self.routes, *self.handlers, *self.streams]]
         rows += [("POST", path) for path in self.posts]
         rows += [("GET", f"{prefix}<file>") for prefix in self.mounts]
         rows += [("GET", "/<file>")] if self.root else []
@@ -392,7 +399,10 @@ class _Handler(BaseHTTPRequestHandler):
         partial.replace(sink / name)
         self._head(HTTPStatus.NO_CONTENT, "text/plain", 0, {})
 
-    def _head(self, status: HTTPStatus, ctype: str, length: int, extra: Mapping[str, str]) -> None:
+    def _head(
+        self, status: HTTPStatus, ctype: str, length: int | None, extra: Mapping[str, str]
+    ) -> None:
+        """Status and headers. ``length`` None: a stream, sent until it ends, then closed."""
         if status >= 400 and 0 < self.unread <= _MAX_POST:
             # Read (never parse) a small refused body before closing: a socket closed with
             # bytes still unread is reset, and the client sees an abort, not our answer.
@@ -400,7 +410,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.unread = 0
         self.send_response(status)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(length))
+        if length is None:
+            self.close_connection = True
+            self.send_header("Connection", "close")
+        else:
+            self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
@@ -423,8 +437,33 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
 
+    def _stream(self, stream: Stream, *, send_body: bool) -> None:
+        """Server-sent events, bounded: MAX_STREAMS at once (the next is told to retry), and
+        the stream itself has a deadline (the page's EventSource reconnects by itself)."""
+        app = self._app
+        if not app.stream_slots.acquire(blocking=False):
+            full = HTTPStatus.SERVICE_UNAVAILABLE
+            self._send_text(full, "too many event streams", send_body=True)
+            return
+        try:
+            query = {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            self._head(HTTPStatus.OK, "text/event-stream; charset=utf-8", None, {})
+            if not send_body:
+                return
+            for chunk in stream(query):
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, TimeoutError):
+            return  # the page went away (or stopped reading for SOCKET_TIMEOUT_S)
+        finally:
+            app.stream_slots.release()
+
     def _respond(self, *, send_body: bool) -> None:
         url_path = unquote(urlsplit(self.path).path)
+        stream = self._app.streams.get(url_path)
+        if stream is not None:
+            self._stream(stream, send_body=send_body)
+            return
         route = self._app.routes.get(url_path)
         if route is not None:
             body, ctype = route
@@ -586,6 +625,7 @@ def serve(
     handlers: Mapping[str, Handler] | None = None,
     posts: Mapping[str, PostHandler] | None = None,
     csp: str = "",
+    streams: Mapping[str, Stream] | None = None,
 ) -> Generator[LocalServer]:
     """Serve ``routes`` and/or files under ``root`` on an ephemeral loopback port.
 
@@ -593,10 +633,13 @@ def serve(
     ``mounts``: URL prefix -> directory, e.g. {"assets": proxy_dir} serves /assets/<file>.
     ``handlers``: exact path -> function(query) for dynamic GET endpoints.
     ``posts``: exact path -> function(query, body) for POST endpoints (Studio edits).
+    ``streams``: exact path -> function(query) yielding server-sent event bytes.
     ``csp``: Content-Security-Policy of the HTML pages handlers make (`CSP_SCRIPTS` in it
     becomes the hashes of the page's inline scripts).
     """
-    server = _Server(routes or {}, root, sink, mounts or {}, handlers or {}, posts or {}, csp)
+    server = _Server(
+        routes or {}, root, sink, mounts or {}, handlers or {}, posts or {}, csp, streams or {}
+    )
     # shutdown() waits for serve_forever's next poll: at the default 0.5 s every closed tab
     # (a session keeps 4, so each new edit closes one) cost ~0.25 s on average, measured
     # 290 -> 513-800 ms per look at a fresh edit (bench/bench_look.py). An idle wake-up

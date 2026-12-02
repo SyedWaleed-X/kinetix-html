@@ -773,3 +773,48 @@ def test_ten_quick_deletes_delete_ten_cuts(clip: Path, tmp_path: Path) -> None:
     gone = {c["id"] for c in cuts} - {c["id"] for c in left}
     latest = sorted(cuts, key=lambda c: c["at"])[-10:]
     assert gone == {c["id"] for c in latest}, "the last ten, one per press, back from the end"
+
+
+def _minimal_edit(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    edit = folder / "edit.html"
+    edit.write_text("<!doctype html>", encoding="utf-8")
+    doc = {"frames": 60, "cuts": [{"at": 0, "clip": "a.mp4", "src": 0, "id": "c1"}]}
+    (folder / "timeline.json").write_bytes(timeline.dumps(doc).encode())
+    return edit
+
+
+def test_a_change_reaches_the_open_studio_as_an_event_within_a_tick(tmp_path: Path) -> None:
+    """V11-14: /events replaced the page's 300 ms poll. Known answer: an agent's patch is an
+    event within ~50 ms; the 9th stream is refused (a cap); a stream ends at its deadline."""
+    import time
+
+    from kinetix import serve
+
+    edit = _minimal_edit(tmp_path / "ev")
+    with studio.hosted(edit) as server:
+        url = server.url("__kinetix/studio/events")
+        with urllib.request.urlopen(url, timeout=10) as feed:
+            assert feed.headers["Content-Type"].startswith("text/event-stream")
+
+            def next_data() -> str:
+                while not (line := feed.readline().decode()).startswith("data: "):
+                    pass
+                return line.removeprefix("data: ").strip()
+
+            first = next_data()
+            assert first == studio.data_key(edit)
+            started = time.perf_counter()
+            api.patch(str(edit.parent), '{"op": "replace", "path": "/frames", "value": 61}')
+            assert next_data() != first
+            assert time.perf_counter() - started < 0.3
+            more = [urllib.request.urlopen(url, timeout=10) for _ in range(serve.MAX_STREAMS - 1)]
+            try:
+                with pytest.raises(urllib.error.HTTPError) as full:
+                    urllib.request.urlopen(url, timeout=10)
+                assert full.value.code == 503
+            finally:
+                for extra in more:
+                    extra.close()
+    ended = list(studio.events(edit, life_s=0.2, tick_s=0.05))
+    assert ended[0].startswith(b"retry:") and ended[1].startswith(b"data: ")

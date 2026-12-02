@@ -34,7 +34,11 @@ def send_file(
 
 
 def head(
-    self: serve._Handler, status: HTTPStatus, ctype: str, length: int, extra: Mapping[str, str]
+    self: serve._Handler,
+    status: HTTPStatus,
+    ctype: str,
+    length: int | None,
+    extra: Mapping[str, str],
 ) -> None:
     if not self.path.startswith("/__assets") and self.path not in seen:
         seen[self.path] = (self.headers.get("Sec-Fetch-Dest", "?"), length, 0.0, None)
