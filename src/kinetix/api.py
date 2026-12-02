@@ -1179,6 +1179,9 @@ def _draft_one(
         made, clips, rel(music.name), title or named, band, flows, captions_file, tone,
         effects, spoken, size, crops, _fills(root, [f.name for f in footage], size),
     )  # fmt: skip
+    born = json.loads(data)  # every cut is born with its stable id (F-51)
+    if id_ops := timeline.cut_id_ops(born):
+        data = timeline.dumps(timeline.apply(born, id_ops))
     notes += vendor.ensure_assets()  # the draft loads GSAP and library type
     # Bytes: text mode on Windows would write CRLF, and patches rewrite the file as LF.
     (edit_dir / DATA_FILE).write_bytes(data.encode("utf-8"))
@@ -1775,6 +1778,8 @@ def patch(
         )
         if file == DATA_FILE:
             concrete += _recrop_ops(target.parent, doc, concrete)
+            if timeline.uses_ids(doc):  # a cut a patch adds gets its id in the same change
+                concrete += timeline.cut_id_ops(timeline.apply(doc, concrete))
         done = timeline.append(target, concrete, author=author, base_rev=base_rev)
     return Patched(
         file=str(target),

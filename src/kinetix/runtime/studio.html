@@ -335,16 +335,30 @@
       return answer;
     } catch (error) { say(String(error), true); return null; }
   }
-  async function edit(request, label) {
-    const answer = await post('/__kinetix/studio/edit', request);
-    if (answer) say(`${label}: ${[...new Set(answer.paths)].slice(0, 4).join(', ')}`
-      + (answer.ops > 4 ? ` … ${answer.ops} ops` : ''));
-    return answer;
+  // Edits run one at a time, in the order asked (F-51: ten quick X presses each posted at
+  // once with an index from the old model, and one cut went). Each waits for the edit before
+  // it AND that edit's refreshed model; `request` may be a function, called at its turn, so
+  // "the cut under the playhead" means the cut there now. Cuts are named by id, not index.
+  let queue = Promise.resolve(null);
+  function inTurn(job) {
+    const run = queue.then(job);
+    queue = run.catch(() => null);
+    return run;
   }
-  const undo = async (redo) => {
+  function edit(request, label) {
+    return inTurn(async () => {
+      const [asked, named] = typeof request === 'function' ? request() : [request, label];
+      if (!asked) return null;
+      const answer = await post('/__kinetix/studio/edit', asked);
+      if (answer) say(`${named}: ${[...new Set(answer.paths)].slice(0, 4).join(', ')}`
+        + (answer.ops > 4 ? ` … ${answer.ops} ops` : ''));
+      return answer;
+    });
+  }
+  const undo = (redo) => inTurn(async () => {
     const answer = await post(`/__kinetix/studio/undo?redo=${redo ? 1 : 0}`);
     if (answer) say(answer.done ? (redo ? 'redone' : 'undone') : `nothing to ${redo ? 'redo' : 'undo'}`);
-  };
+  });
 
   function onKey(e) {
     if (!model) return;
@@ -372,7 +386,10 @@
       case 'KeyJ': shuttleBy(-1); break;
       case 'KeyK': stopShuttle(); if (playing()) togglePlay(); break;
       case 'KeyL': shuttleBy(1); break;
-      case 'KeyS': edit({ kind: 'split', cut: cut.i, frame }, `split #${cut.i}`); break;
+      case 'KeyS': edit(() => {
+        const at = cutAt(frame);
+        return [{ kind: 'split', cut: at.id, frame }, `split #${at.i}`];
+      }); break;
       case 'KeyX': case 'Delete': {
         if (effect) { // a selected sound effect, not a cut
           const { i, src } = effect;
@@ -380,9 +397,17 @@
           edit({ kind: 'remove_sfx', i, src }, `removed /sfx/${i}`);
           break;
         }
-        const targets = selected.size ? [...selected] : [cut.i];
-        selected = new Set();
-        edit({ kind: 'delete', cuts: targets }, `deleted ${targets.map((i) => `#${i}`).join(' ')}`);
+        if (selected.size) { // the cuts picked now, by id: they are these cuts whatever moves
+          const picked = model.cuts.filter((c) => selected.has(c.i));
+          selected = new Set();
+          edit({ kind: 'delete', cuts: picked.map((c) => c.id) },
+            `deleted ${picked.map((c) => `#${c.i}`).join(' ')}`);
+          break;
+        }
+        edit(() => { // the cut under the playhead when this delete's turn comes
+          const at = cutAt(frame);
+          return [{ kind: 'delete', cuts: [at.id] }, `deleted #${at.i}`];
+        });
         break;
       }
       case 'KeyA': case 'Slash': e.preventDefault(); openApply(); break;
@@ -408,7 +433,7 @@
       case 'Digit6': case 'Digit7': case 'Digit8': case 'Digit9': {
         if (!inspectEl.classList.contains('open')) return;
         const n = Number(e.code.slice(5)) - 1, c = inspected();
-        if (n < c.fx.length) edit({ kind: 'fx', cut: c.i, toggle: n }, `fx ${n + 1} on #${c.i}`);
+        if (n < c.fx.length) edit({ kind: 'fx', cut: c.id, toggle: n }, `fx ${n + 1} on #${c.i}`);
         break;
       }
       default: return;
@@ -483,7 +508,7 @@
     const { cut, t } = drag;
     drag = null;
     const to = Math.round(t * model.fps);
-    if (to !== Math.round(cut.at * model.fps)) edit({ kind: 'roll', cut: cut.i, frame: to }, `rolled #${cut.i}`);
+    if (to !== Math.round(cut.at * model.fps)) edit({ kind: 'roll', cut: cut.id, frame: to }, `rolled #${cut.i}`);
     draw();
   });
   canvas.addEventListener('wheel', (e) => {
@@ -1081,7 +1106,7 @@
     drawInspect();
   });
   async function sendCurve(c, stops, label) {
-    const answer = await edit({ kind: 'speed', cut: c.i, stops }, label);
+    const answer = await edit({ kind: 'speed', cut: c.id, stops }, label);
     edited = null;
     drawInspect();
     return answer;
@@ -1134,17 +1159,17 @@
   }
   fxEl.addEventListener('click', (e) => {
     const t = e.target, c = inspected();
-    if (t.dataset.toggle !== undefined) edit({ kind: 'fx', cut: c.i, toggle: Number(t.dataset.toggle) }, `fx on #${c.i}`);
+    if (t.dataset.toggle !== undefined) edit({ kind: 'fx', cut: c.id, toggle: Number(t.dataset.toggle) }, `fx on #${c.i}`);
     if (t.dataset.up !== undefined && Number(t.dataset.up) > 0) {
       const n = Number(t.dataset.up);
-      edit({ kind: 'fx', cut: c.i, move: [n, n - 1] }, `fx moved on #${c.i}`);
+      edit({ kind: 'fx', cut: c.id, move: [n, n - 1] }, `fx moved on #${c.i}`);
     }
-    if (t.dataset.remove !== undefined) edit({ kind: 'fx', cut: c.i, remove: Number(t.dataset.remove) }, `fx removed on #${c.i}`);
+    if (t.dataset.remove !== undefined) edit({ kind: 'fx', cut: c.id, remove: Number(t.dataset.remove) }, `fx removed on #${c.i}`);
   });
   fxEl.addEventListener('change', (e) => {
     if (e.target.id === 'fx-add' && e.target.value) {
       const c = inspected();
-      edit({ kind: 'fx', cut: c.i, add: e.target.value }, `${e.target.value} on #${c.i}`);
+      edit({ kind: 'fx', cut: c.id, add: e.target.value }, `${e.target.value} on #${c.i}`);
     }
   });
   fxEl.addEventListener('keydown', (e) => e.stopPropagation()); // the menu's own keys

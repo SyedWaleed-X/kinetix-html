@@ -271,6 +271,46 @@ def expand(
     return out
 
 
+def cut_id_ops(after: Json) -> list[dict[str, Json]]:
+    """Ops giving every cut of ``after`` (the data once a patch applies) a stable id. An
+    index names a cut only until the list changes: ten quick deletes by index from a
+    Studio model one change old deleted one cut (F-51). Random, never counted up: "the
+    highest + 1" handed a deleted cut's id to a new one, so a stale name hit another cut."""
+    cuts = after.get("cuts") if isinstance(after, dict) else None
+    if not isinstance(cuts, list):
+        return []
+    return [
+        {"op": "add", "path": f"/cuts/{i}/id", "value": f"c{uuid.uuid4().hex[:8]}"}
+        for i, cut in enumerate(cuts)
+        if isinstance(cut, dict) and not cut.get("id")
+    ]
+
+
+def uses_ids(doc: Json) -> bool:
+    """Data whose cuts carry ids (drafts are born with them; the Studio adds them on open)."""
+    cuts = doc.get("cuts") if isinstance(doc, dict) else None
+    return isinstance(cuts, list) and any(isinstance(c, dict) and c.get("id") for c in cuts)
+
+
+def cut_index(doc: Json, cut: Json) -> int:
+    """A cut named by its id ("c12") or, from older callers, its index: its index now."""
+    cuts = doc.get("cuts") if isinstance(doc, dict) else None
+    if not isinstance(cuts, list):
+        raise KinetixError("this data has no /cuts", fix="name a cut of timeline.json")
+    if isinstance(cut, str) and not cut.isdigit():
+        for i, item in enumerate(cuts):
+            if isinstance(item, dict) and item.get("id") == cut:
+                return i
+        raise KinetixError(
+            f"cut {cut} is gone: the timeline changed since it was read",
+            fix="read the timeline again (the Studio reloads by itself)",
+        )
+    i = int(cut)
+    if not 0 <= i < len(cuts):
+        raise KinetixError(f"no cut #{i} (0..{len(cuts) - 1})", fix="name a cut that exists")
+    return i
+
+
 def _pointer(parts: list[str]) -> str:
     return "".join("/" + t.replace("~", "~0").replace("/", "~1") for t in parts)
 

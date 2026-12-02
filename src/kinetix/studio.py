@@ -383,6 +383,12 @@ def ops_for(
     """A Studio request ({"kind": "split", "cut": 4, "frame": 310}, ...) as patch ops.
     `clip_s`: a clip's length in seconds (a speed curve must not run past it)."""
     kind = request.get("kind") if isinstance(request, dict) else None
+    named: dict[str, Json] = dict(request) if isinstance(request, dict) else {}
+    if "cut" in named:  # an id ("c12") -> its index in the data now
+        named["cut"] = timeline.cut_index(doc, named["cut"])
+    if isinstance(named.get("cuts"), list):
+        named["cuts"] = [timeline.cut_index(doc, c) for c in named["cuts"]]
+    request = named
     try:
         if kind == "split":
             return split_ops(doc, int(request["cut"]), int(request["frame"]))
@@ -823,7 +829,8 @@ def model(edit: Path) -> dict[str, Json]:
     for k, i in enumerate(order):
         cut = doc["cuts"][i]
         end = doc["cuts"][order[k + 1]]["at"] if k + 1 < len(order) else frames / FPS
-        cuts.append({"i": i, "at": cut["at"], "end": end, "clip": str(cut.get("clip", "")),
+        cuts.append({"i": i, "id": str(cut.get("id", "")), "at": cut["at"], "end": end,
+                     "clip": str(cut.get("clip", "")),
                      "src": float(cut.get("src", 0)), "drop": bool(cut.get("drop")),
                      "section": str(cut.get("section", "")), **studio_shapes(cut),
                      "matte": bool(cut.get("matte"))})  # fmt: skip
@@ -926,8 +933,15 @@ def hosted(edit: Path) -> Generator[LocalServer]:
     folder = str(edit.parent)
 
     def edit_request(_query: dict[str, str], body: bytes) -> Route:
-        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
         request = _request(body)
+        # The writer lock from the read to the write: a cut named by id is resolved to its
+        # index in the data the change lands on (re-entered by api.patch below).
+        with timeline.locked(edit.parent):
+            return _edited(request)
+
+    def _edited(request: dict[str, Any]) -> Route:
+        timeline.recover(edit.parent / api.DATA_FILE)
+        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
         if request.get("kind") == "note":
             patched = add_note(edit, request)
         elif request.get("kind") == "unpin":
@@ -988,6 +1002,9 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         done = api.undo(folder, redo=query.get("redo") == "1", author="you")
         return _json({"done": done.done, "key": data_key(edit)})
 
+    data = edit.parent / api.DATA_FILE
+    if data.is_file() and (ids := timeline.cut_id_ops(timeline.read(data)[0])):
+        api.patch(folder, json.dumps(ids))  # cuts made before ids get them: one change, once
     with ExitStack() as stack:
         player = stack.enter_context(project.hosted(edit))
         studio_origin: list[str] = []  # the player names who may drive it; known once up

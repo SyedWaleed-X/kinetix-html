@@ -734,3 +734,42 @@ def test_a_bad_studio_body_is_a_named_error_not_a_dropped_socket(body: bytes, sa
     assert "studio request" in str(raised.value) and said in str(raised.value)
     assert raised.value.fix
     assert studio._request(b"") == {} and studio._request(b'{"kind":"x"}') == {"kind": "x"}
+
+
+@pytest.mark.slow
+def test_ten_quick_deletes_delete_ten_cuts(clip: Path, tmp_path: Path) -> None:
+    """F-51: 10 X presses on a draft deleted ONE cut, silently: every press posted at once
+    with an index from the model before the first delete. Now presses queue in order and
+    each names, by id, the cut under the playhead when its turn comes."""
+    folder = tmp_path / "x" / "clips"
+    folder.mkdir(parents=True)
+    shutil.copyfile(clip, folder / "a.mp4")
+    edit = Path(api.draft(str(folder), title="X").path)
+    data = edit.parent / "timeline.json"
+    drafted = json.loads(data.read_text(encoding="utf-8"))
+    assert all(c["id"] for c in drafted["cuts"]), "a draft's cuts are born with ids"
+    # 14 cuts of 0.25 s (no ids: patch gives them theirs), inside the draft's length.
+    one = {k: v for k, v in drafted["cuts"][0].items() if k not in ("id", "crop")}
+    one["speed"] = [[0, 1]]
+    many = [{**one, "at": k / 4, "src": k / 8} for k in range(14)]
+    assert drafted["frames"] >= 14 * 15
+    api.patch(str(edit.parent), json.dumps({"op": "replace", "path": "/cuts", "value": many}))
+    cuts = json.loads(data.read_text(encoding="utf-8"))["cuts"]
+    ids = [c["id"] for c in cuts]
+    assert len(set(ids)) == 14 and not set(ids) & {c["id"] for c in drafted["cuts"]}
+    with (
+        studio.hosted(edit) as server,
+        chromium_page(server.url("__kinetix/studio"), width=1280, height=720) as (page, _),
+    ):
+        page.evaluate("() => studio.ready")
+        last = round(max(c["at"] for c in cuts) * studio.FPS) + 2  # inside the last shot
+        page.evaluate(f"() => studio.seek({last})")
+        for _ in range(10):
+            page.keyboard.press("x")  # no waiting between presses
+        want = f"() => studio.model.cuts.length === {len(cuts) - 10}"
+        page.wait_for_function(want, timeout=30_000)
+    left = json.loads(data.read_text(encoding="utf-8"))["cuts"]
+    assert len(left) == len(cuts) - 10
+    gone = {c["id"] for c in cuts} - {c["id"] for c in left}
+    latest = sorted(cuts, key=lambda c: c["at"])[-10:]
+    assert gone == {c["id"] for c in latest}, "the last ten, one per press, back from the end"
