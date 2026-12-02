@@ -35,10 +35,13 @@ Never ship sloppy: fast and efficient, but look, test, re-look, and redo what is
 7. **One film, one light, one peak** (§16): the last drop is the maximum of motion, brightness,
    saturation and loudness, measured. Withhold ONE thing for it, not everything. Grade with real
    blacks and colour separation, never a lifted grey or sepia wash over every shot.
-8. **The final watch (§19), every edit, no exceptions:** look at EVERY frame of out.mp4 again
-   (strips of every frame, full size on each construction), as a viewer, not an engineer. Score
-   it honestly against "global phenomenon"; any second below it gets redone, then watch again.
-   Meters (energy, `--sync`, coverage) must pass too; they are the minimum, never the verdict.
+8. **Look to invent, not to audit (§19).** Every shot's frames get an IDEA pass before and after
+   building: what is in this frame (light, eyes, mouth, motion, empty space, texture) and what
+   could be built from it right here? Write 2+ ideas per second, build the best.
+9. **Never hand back mediocre.** Watch EVERY frame of out.mp4; score each second. Any second
+   under 9 is redone with a new idea (not a stronger move), exported and watched again; loop
+   until it holds. "The tools can't" counts only after two other ideas the tools CAN sell were
+   tried. Meters must pass too; they are the minimum, never the verdict.
 
 ---
 
@@ -683,14 +686,32 @@ construction and the judging were the failure.
 whole is something people would share: story that grips, sync that lands, constructions that read
 as sorcery, type that is designed. Not one or two good moments in a lyric video.
 
+**The idea pass (user, 2026-12-02: "why do you not look at the frames and think 'x would be
+great here'?").** The proof edit's v5 watch produced a verdict per second and no ideas, and it
+shipped at 4.5/10 with three weak seconds "explained" instead of fixed. Watching is for inventing.
+For every shot, on its own frames, before building and after every export:
+1. **Inventory the frame:** its light source, the eyes, the mouth, the hands, the direction of
+   motion, the empty space, the texture (rain, smoke, fire, blood, cloth), what changes inside it.
+2. **Ask what each of those could DO on this beat and this word:** the light spills onto the next
+   shot; the mouth's scream ripples the frame; the empty sky holds the word; the motion carries
+   the cut; the texture becomes the transition; the frame splits into panels; time freezes on the
+   pose. Write 2-3 ideas per second in the plan, the wild one included.
+3. **Pick by story and novelty,** build it, look at it at full size, frame by frame. If it reads
+   fake, replace it with the next idea, never with nothing.
+4. **Escalate a motif:** an idea that returns 3 times, bigger each time, beats 3 unrelated tricks.
+5. **A held shot is a question, not a rest:** a shot over ~0.8 s with nothing happening inside it
+   needs a reason written down, or an idea.
+
 **The final watch (mandatory, after the last export, before saying "done").**
 1. Pull EVERY frame: strips of consecutive frames covering the whole edit at a size where faces
    and type read (no 0.25 s sampling), plus full-size frames across every construction, every
    transition and every drop.
 2. Watch as a viewer. For each second write one honest line: what it makes the viewer feel, and
    whether it clears the floor. "It works" / "the mechanism runs" is not an answer.
-3. Score the edit 1-10 against the floor, with the three weakest seconds named. Below 9: redo
-   those seconds (or cut the idea), export, and watch again. Report the score and what was redone.
+3. Score the edit 1-10 against the floor, with the three weakest seconds named. Below 9: run the
+   idea pass on those seconds, build a new idea, export, watch again, and repeat: one redo round is
+   not the loop. Hand back below 9 only when the user stops you; say so plainly and list exactly
+   what is missing.
 4. If the tools cannot make an idea look real, cut the idea or say so before building it. Never
    ship a construction that reads as an overlay.
 
