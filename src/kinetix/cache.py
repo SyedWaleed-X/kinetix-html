@@ -11,12 +11,15 @@ import ctypes
 import functools
 import hashlib
 import json
+import os
+import re
 import sys
 import threading
 import time
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -45,17 +48,28 @@ def lock(key: str) -> Generator[None]:
         yield
 
 
-def _memo_path() -> Path:
-    return paths.cache_dir() / "index" / "sha256.json"
+_HEX64 = frozenset("0123456789abcdef")
 
 
-def _load_memo() -> dict[str, str]:
-    memo = _memo_path()
-    if not memo.is_file():
-        return {}
-    with memo.open(encoding="utf-8") as handle:
-        loaded = json.load(handle)
-    return {str(k): str(v) for k, v in loaded.items()}
+def memo_entry(path: Path) -> Path:
+    """Where the hash of ``path`` in its current `file_state` is kept: one small file per
+    state (V11-14). One shared sha256.json lost 130 of 200 entries to 5 processes writing it
+    at once, and one torn write of it broke every later probe (F-17)."""
+    resolved = path.resolve()
+    state = "|".join(map(str, (resolved, *file_state(resolved))))
+    name = hashlib.sha256(state.encode("utf-8")).hexdigest()[:_KEY_HEX]
+    return paths.cache_dir() / "index" / "sha256" / name[:2] / f"{name}.txt"
+
+
+def memo_of(path: Path) -> str | None:
+    """The kept hash of ``path`` as it is now; None when there is none or it is not a hash
+    (a torn or foreign file is a miss, never an error)."""
+    entry = memo_entry(path)
+    try:
+        text = entry.read_text(encoding="ascii").strip()
+    except (FileNotFoundError, UnicodeDecodeError):
+        return None
+    return text if len(text) == 64 and set(text) <= _HEX64 else None
 
 
 def _change_time(path: Path) -> int:
@@ -108,19 +122,20 @@ def file_sha256(path: Path) -> str:
     The memo is a shortcut to the real hash, never a substitute for it: any change in size,
     mtime or change time misses the memo and the file is read again (ADR-016).
     """
-    resolved = path.resolve()
-    state = "|".join(map(str, (resolved, *file_state(resolved))))
-    with lock("sha256-memo"):
-        known = _load_memo().get(state)
+    known = memo_of(path)
     if known:
         return known
-    with resolved.open("rb") as handle:
+    with path.resolve().open("rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
-    with lock("sha256-memo"):  # re-read inside the lock: another thread may have added keys
-        memo = _load_memo()
-        memo[state] = digest
-        with atomic_output(_memo_path()) as tmp:
-            tmp.write_text(json.dumps(memo, indent=0), encoding="utf-8")
+    entry = memo_entry(path)
+    try:
+        with atomic_output(entry) as tmp:
+            tmp.write_text(digest, encoding="ascii")
+    except KinetixError:
+        # Another process holds the entry it is writing: the same 64 characters, since the
+        # name is the file's state. Keeping that one is the same as keeping ours.
+        if memo_of(path) != digest:
+            raise
     return digest
 
 
@@ -170,3 +185,94 @@ def atomic_output(final: Path) -> Generator[Path]:
                 time.sleep(_REPLACE_WAIT_S)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+# --- budget: `kinetix cache` (V11-14, F-18: 22 GB here, 14.4 GB of it orphaned segments) ---
+
+_UNITS = {"": 1, "B": 1, "KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30, "TB": 1 << 40}
+FRESH_S = 120.0  # a file written this recently may belong to a run in progress: never pruned
+
+
+_SIZE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMGT]?B?)\s*$", re.IGNORECASE)
+
+
+def parse_size(text: str) -> int:
+    """'10GB', '500 MB', '2.5gb', '0' -> bytes."""
+    found = _SIZE.match(text)
+    if not found:
+        raise KinetixError(f"not a size: {text!r}", fix="e.g. --prune 10GB or 500MB")
+    unit = found[2].upper()
+    unit = unit if unit.endswith("B") or not unit else unit + "B"
+    return int(float(found[1]) * _UNITS[unit])
+
+
+def used(path: Path) -> None:
+    """Mark a cache entry as just used: prune removes the least recently used first. (Access
+    times are off on most Windows volumes, so use is written as the mtime.)"""
+    try:
+        os.utime(path)
+    except FileNotFoundError:
+        return  # pruned between the check and here: the next run rebuilds it
+
+
+def protected() -> set[Path]:
+    """The segments of the current export of every output: the newest export memo per out
+    path names them. Pruning those would make the next one-change re-export a full one."""
+    newest: dict[str, tuple[float, list[str]]] = {}
+    for memo in (paths.cache_dir() / "exports").glob("*.json"):
+        try:
+            saved = json.loads(memo.read_bytes())
+            out = str(saved["out"][0]) if saved.get("out") else memo.name
+            when = memo.stat().st_mtime
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            continue  # a torn or foreign memo protects nothing (and is itself prunable)
+        if when >= newest.get(out, (-1.0, []))[0]:
+            newest[out] = (when, [str(s) for s in saved.get("segments", [])])
+    return {Path(s).resolve() for _, segments in newest.values() for s in segments}
+
+
+@dataclass(frozen=True, slots=True)
+class Usage:
+    kind: str  # the cache folder: segments, proxy, analysis, ...
+    files: int
+    mb: float
+
+
+def usage() -> list[Usage]:
+    """Size per kind, biggest first."""
+    root = paths.cache_dir()
+    sizes: dict[str, list[int]] = {}
+    for file in root.rglob("*"):
+        if file.is_file():
+            kind = file.relative_to(root).parts[0] if len(file.relative_to(root).parts) > 1 else "."
+            sizes.setdefault(kind, []).append(file.stat().st_size)
+    rows = [Usage(k, len(v), round(sum(v) / 2**20, 1)) for k, v in sizes.items()]
+    return sorted(rows, key=lambda u: u.mb, reverse=True)
+
+
+def prune(budget: int) -> tuple[int, int, int]:
+    """Delete least recently used entries until the cache holds at most ``budget`` bytes.
+    Never the current export's segments, nor anything written in the last FRESH_S. Returns
+    (files deleted, bytes freed, bytes kept)."""
+    keep = protected()
+    files = [f for f in paths.cache_dir().rglob("*") if f.is_file()]
+    stats = {f: f.stat() for f in files}
+    total = sum(s.st_size for s in stats.values())
+    now = time.time()
+    candidates = sorted(
+        (f for f in files if f.resolve() not in keep and now - stats[f].st_mtime > FRESH_S),
+        key=lambda f: max(stats[f].st_mtime, stats[f].st_atime),
+    )
+    deleted = freed = 0
+    for f in candidates:
+        if total - freed <= budget:
+            break
+        try:
+            f.unlink()
+        except FileNotFoundError:
+            continue
+        except PermissionError:
+            continue  # open in another process right now: it is in use, so not least used
+        deleted += 1
+        freed += stats[f].st_size
+    return deleted, freed, total - freed

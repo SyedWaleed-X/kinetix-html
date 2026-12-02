@@ -1818,6 +1818,32 @@ def undo(edit: str, file: str = DATA_FILE, redo: bool = False, author: str = "ag
 
 
 @dataclass(frozen=True, slots=True)
+class CacheReport:
+    folder: str
+    mb: float  # the whole cache now
+    kinds: list[cache.Usage]  # biggest first
+    deleted: int  # files pruned by this call (0 without prune)
+    freed_mb: float
+    kept_segments: int  # segments of current exports that prune never touches
+
+
+def cache_budget(prune: str = "") -> CacheReport:
+    """The content cache (.kinetix-cache): size per kind. prune="10GB" deletes the least
+    recently used entries until it fits, never a current export's segments (the next
+    one-change re-export stays fast) nor anything written in the last 2 minutes. Every
+    entry is rebuilt on demand, so pruning loses time, never work. ~1 s per 10K files.
+    """
+    deleted = freed = 0
+    if prune:
+        deleted, freed, _ = cache.prune(cache.parse_size(prune))
+    kinds = cache.usage()
+    return CacheReport(
+        str(paths.cache_dir()), round(sum(k.mb for k in kinds), 1), kinds[:12], deleted,
+        round(freed / 2**20, 1), len(cache.protected()),
+    )  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
 class Variants:
     sheet: str  # PNG: one row per value (labelled), one column per frame
     values: list[str]  # as JSON, in row order

@@ -261,6 +261,8 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pa
         earlier_notes = list(saved.get("notes", []))
         unchanged = saved["media"] == _file_states(edit, saved["sources"])
         if unchanged and all(Path(p).is_file() for p in saved["segments"]):
+            for used in [memo, *map(Path, saved["segments"])]:
+                cache.used(used)  # the current export: the last thing `cache --prune` drops
             return saved, 0, _Pass(saved, 0, "", "none"), memo
     made = _render_missing(edit, out, runtime, bitrate)
     resumed: list[str] = []
@@ -283,6 +285,8 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pa
     }
     with cache.atomic_output(memo) as tmp:
         tmp.write_text(json.dumps(plan), encoding="utf-8")
+    for used in plan["segments"]:
+        cache.used(Path(used))  # reused ones too: in use now, whatever their age
     return plan, rendered, made, memo
 
 

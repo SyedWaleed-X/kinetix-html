@@ -1,0 +1,88 @@
+"""V11-14b: the content cache across processes, torn files and a budget (F-17, F-18)."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from kinetix import cache, paths
+
+HASHER = """
+import sys
+from pathlib import Path
+from kinetix import cache, paths
+for f in sorted(Path(sys.argv[1]).glob("*.bin")):
+    cache.file_sha256(f)
+"""
+
+
+@pytest.mark.slow
+def test_five_processes_hashing_at_once_keep_every_memo_entry(tmp_path: Path) -> None:
+    """F-17: 5 processes x 40 files gave 8 PermissionErrors and kept 70 of 200 entries."""
+    for n in range(5):
+        folder = tmp_path / f"f{n}"
+        folder.mkdir()
+        for k in range(40):
+            (folder / f"{k}.bin").write_bytes(f"{n}-{k}".encode())
+    env = dict(os.environ)  # KINETIX_HOME: the suite's isolated cache
+    runs = [subprocess.Popen([sys.executable, "-c", HASHER, str(tmp_path / f"f{n}")], env=env,
+                             stderr=subprocess.PIPE) for n in range(5)]  # fmt: skip
+    errors = [r.communicate(timeout=120)[1] for r in runs]
+    assert all(r.returncode == 0 for r in runs), errors
+    started = time.perf_counter()
+    for f in tmp_path.rglob("*.bin"):
+        assert cache.memo_of(f) == hashlib.sha256(f.read_bytes()).hexdigest(), f
+    assert time.perf_counter() - started < 5
+
+
+def test_a_torn_memo_entry_is_a_miss_not_an_error(tmp_path: Path) -> None:
+    f = tmp_path / "a.bin"
+    f.write_bytes(b"abc")
+    truth = hashlib.sha256(b"abc").hexdigest()
+    assert cache.file_sha256(f) == truth
+    entry = cache.memo_entry(f)
+    entry.write_bytes(b'{"a')  # a torn write, a foreign editor, a bad disk
+    assert cache.memo_of(f) is None and cache.file_sha256(f) == truth
+    assert cache.memo_of(f) == truth, "rewritten"
+
+
+def test_prune_drops_the_least_used_and_never_the_current_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-18: no GC at all (22 GB here). Known answer: 10 x 1 MB segments aged 10..1 days, the
+    two OLDEST named by the newest export memo; prune to 5 MB keeps those two, deletes the 5
+    oldest others, keeps the 3 newest; a file written now is never pruned."""
+    monkeypatch.setenv(paths.ENV_HOME, str(tmp_path))  # a cache of its own: prune is real
+    root = paths.cache_dir() / "prune-test"
+    seg = root / "segments"
+    seg.mkdir(parents=True)
+    day = 86400
+    files = []
+    for k in range(10):
+        f = seg / f"s{k}.h264"
+        f.write_bytes(b"x" * 2**20)
+        os.utime(f, (time.time() - (10 - k) * day, time.time() - (10 - k) * day))
+        files.append(f)
+    memo = paths.cache_dir() / "exports" / "prune-test.json"
+    memo.parent.mkdir(parents=True, exist_ok=True)
+    memo.write_text(json.dumps({"out": ["X:/edit/out.mp4"], "segments": [str(files[0]),
+                                str(files[1])]}), encoding="utf-8")  # fmt: skip
+    older = paths.cache_dir() / "exports" / "prune-old.json"  # an older export of the same out
+    older.write_text(json.dumps({"out": ["X:/edit/out.mp4"], "segments": [str(files[2])]}),
+                     encoding="utf-8")  # fmt: skip
+    os.utime(older, (time.time() - 20 * day, time.time() - 20 * day))
+    fresh = seg / "fresh.h264"
+    fresh.write_bytes(b"x" * 2**20)
+    small = memo.stat().st_size + older.stat().st_size
+    deleted, freed, _ = cache.prune(6 * 2**20 + small)
+    alive = [f.exists() for f in files]
+    assert alive == [True, True, False, False, False, False, False, True, True, True], alive
+    assert fresh.exists() and deleted >= 5 and freed >= 5 * 2**20
+    assert cache.parse_size("10GB") == 10 * 2**30 and cache.parse_size("500 mb") == 500 * 2**20
+    with pytest.raises(Exception, match="not a size"):
+        cache.parse_size("lots")
