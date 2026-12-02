@@ -143,3 +143,24 @@ def test_mass_abstains_where_it_cannot_tell_subject_from_background() -> None:
     tiny = _snow()
     tiny[40:44, 80:84] = 20  # 0.1 % of the frame
     assert reframe.mass_centre(tiny) is None
+
+
+def test_sixty_parallel_face_detections_never_share_a_net() -> None:
+    """F-30: one cached YuNet shared by threads: 60 parallel detects -> 37 cv2.errors (a
+    Studio edit dropped its socket on one). Known answer: every call answers, the same as
+    one at a time."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import numpy as np
+
+    from kinetix import faces, vendor
+
+    spec = next((m for m in vendor.load_manifest().models if m.name == faces.MODEL), None)
+    if spec is None or not vendor.present(spec, vendor.model_path(spec).parent):
+        pytest.skip("the face model is not downloaded")
+    rng = np.random.default_rng(3)
+    images = [rng.integers(0, 255, (360, 640, 3), dtype=np.uint8) for _ in range(6)]
+    alone = [faces.detect(img) for img in images]
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        together = list(pool.map(faces.detect, [images[k % 6] for k in range(60)]))
+    assert together == [alone[k % 6] for k in range(60)]

@@ -7,8 +7,8 @@ that matter (under a title, under type), never as a pass over a whole clip.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
-from functools import cache
 
 import cv2
 
@@ -29,8 +29,19 @@ class Face:
     score: float
 
 
-@cache
+_mine = threading.local()  # one net per thread: a DNN net holds state while it runs (F-30)
+
+
 def _detector(width: int, height: int) -> cv2.FaceDetectorYN:
+    """This thread's detector for this size. Shared by threads, the one cached net failed
+    37 of 60 parallel calls (`buf.shape() == m.shape()`), and a Studio edit lost its socket."""
+    nets: dict[tuple[int, int], cv2.FaceDetectorYN] = _mine.__dict__.setdefault("nets", {})
+    if (width, height) not in nets:
+        nets[(width, height)] = _built(width, height)
+    return nets[(width, height)]
+
+
+def _built(width: int, height: int) -> cv2.FaceDetectorYN:
     spec = next((m for m in vendor.load_manifest().models if m.name == MODEL), None)
     if spec is None:
         raise KinetixError("vendor.toml has no [models.yunet] entry", fix="restore vendor.toml")
