@@ -194,7 +194,8 @@ def probe(src: Path) -> MediaInfo:
 def _probe(src: Path) -> MediaInfo:
     ffprobe = require("ffprobe", fix=FFMPEG_FIX)
     shown = ["-print_format", "json", "-show_format", "-show_streams"]
-    result = run([ffprobe, "-v", "error", *shown, str(src)])
+    # Absolute: a relative "-x.mp4" would be read as an option (F-45).
+    result = run([ffprobe, "-v", "error", *shown, str(src.resolve())])
     if not result.ok:
         raise KinetixError(f"ffprobe cannot read {src.name}: {result.error_line}")
     data: dict[str, Any] = json.loads(result.stdout)

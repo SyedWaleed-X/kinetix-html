@@ -14,6 +14,7 @@ recorded responses: no test touches the network.
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import os
 import re
@@ -151,6 +152,20 @@ def save(url: str, dest: Path) -> int:
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as response, dest.open("wb") as out:  # noqa: S310
             shutil.copyfileobj(response, out, 1 << 20)
+            promised = response.headers.get("Content-Length")
+        # A connection cut mid-body ends the copy early with no error: the half file was
+        # cached as good (F-45). The server said how long it is: hold it to that.
+        got = dest.stat().st_size
+        if promised is not None and promised.isdigit() and got != int(promised):
+            raise KinetixError(
+                f"download cut short: {got} of {promised} bytes from "
+                f"{urllib.parse.urlsplit(url).netloc}",
+                fix="download the same id again",
+            )
+    except http.client.IncompleteRead as error:
+        raise KinetixError(
+            f"download cut short after {len(error.partial)} bytes", fix="download the same id again"
+        ) from error
     except urllib.error.HTTPError as error:
         # upload.wikimedia.org answered 429 to a first download right after a search burst
         # (live, 2026-11-22): a rate limit is waited out, not fixed by a new link.

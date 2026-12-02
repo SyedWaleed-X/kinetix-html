@@ -117,6 +117,28 @@ def to_edit(x: float, y: float, centre: float | None, window: float) -> tuple[fl
     return (x - left) / window, y
 
 
+def pin_id(note: dict[str, object]) -> str:
+    """A pin's identity: what it says and where it points, never its index. Keyed by index,
+    removing one pin re-announced every later one, and a new pin landing on a freed index
+    with the same words was never announced (F-45)."""
+    import json
+
+    keys = ("frame", "text", "point", "region", "until", "show")
+    return json.dumps({k: note.get(k) for k in keys}, sort_keys=True, default=str)
+
+
+def fresh_pins(found: list[dict[str, object]], seen: set[str]) -> list[int]:
+    """Indices of pending pins not seen before (they are added to ``seen``)."""
+    fresh: list[int] = []
+    for i, note in enumerate(found):
+        mark = pin_id(note)
+        if mark in seen or note.get("done"):
+            continue
+        seen.add(mark)
+        fresh.append(i)
+    return fresh
+
+
 def watch(folder: str) -> None:
     """Print each new pending pin of the edit in `folder` as one JSON line, until stopped.
 
@@ -129,7 +151,7 @@ def watch(folder: str) -> None:
     from pathlib import Path
 
     file = Path(folder) / "directives.json"
-    seen: set[tuple[int, str]] = set()
+    seen: set[str] = set()
     first = True
     print(f"watching {file.resolve()} for pins (Ctrl+C stops)", flush=True)
     while True:
@@ -137,11 +159,8 @@ def watch(folder: str) -> None:
             found = json.loads(file.read_text(encoding="utf-8")).get("notes", [])
         except (OSError, ValueError):
             found = []  # not written yet, or caught mid-write: read again next tick
-        for i, n in enumerate(found):
-            mark = (i, str(n.get("text", "")))
-            if mark in seen or n.get("done"):
-                continue
-            seen.add(mark)
+        for i in fresh_pins(found, seen):
+            n = found[i]
             if first:
                 continue  # pins already there when the watch started: listed once, below
             brief = {k: n.get(k) for k in ("when", "bar", "cut", "clip", "src", "kinds", "point",

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import inspect
+import io
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
@@ -20,6 +22,20 @@ from kinetix.errors import EXPLAINED, KinetixError, explained
 app = typer.Typer(
     help="KinetixHTML: single-HTML video editor + AI roto + GPU exporter.", no_args_is_help=True
 )
+
+
+def _safe_streams() -> None:
+    """Text that does not fit the console's code page (an emoji in a clip name, a lyric)
+    raised UnicodeEncodeError when the output was piped on Windows (cp1252), killing the
+    command after its work was done (F-45). Piped output is UTF-8; a console replaces what
+    it cannot show."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            piped = not stream.isatty()
+            stream.reconfigure(encoding="utf-8" if piped else stream.encoding, errors="replace")
+
+
+_safe_streams()
 console = Console()
 
 _STYLE: dict[doctor.Status, tuple[str, str]] = {

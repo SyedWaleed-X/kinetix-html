@@ -142,9 +142,16 @@ def feed(cmd: Sequence[str], chunks: Iterable[bytes], *, timeout: float = 1800.0
             raise KinetixError(f"{cmd[0]}: no stdin pipe")
         # A child that exits early closes the pipe; that is not an error here because its
         # exit code and stderr, checked below, say what actually went wrong.
-        with contextlib.suppress(BrokenPipeError), child.stdin:
-            for chunk in chunks:
-                child.stdin.write(chunk)
+        try:
+            with contextlib.suppress(BrokenPipeError), child.stdin:
+                for chunk in chunks:
+                    child.stdin.write(chunk)
+        except BaseException:
+            # The producer failed (a model error, Ctrl+C): the child would wait on its stdin
+            # forever, an ffmpeg left running per failure (F-45). Stop it, then re-raise.
+            child.kill()
+            child.wait()
+            raise
         try:
             code = child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
