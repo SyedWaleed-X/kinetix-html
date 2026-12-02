@@ -41,7 +41,7 @@ def head(
     extra: Mapping[str, str],
 ) -> None:
     if not self.path.startswith("/__assets") and self.path not in seen:
-        seen[self.path] = (self.headers.get("Sec-Fetch-Dest", "?"), length, 0.0, None)
+        seen[self.path] = (self.headers.get("Sec-Fetch-Dest", "?"), length or 0, 0.0, None)
     real_head(self, status, ctype, length, extra)
 
 
