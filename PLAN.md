@@ -155,6 +155,9 @@ other paths are under `src/kinetix/`.
 | F-66 | P2 | `inspect_frames` labels cover the bottom-left corner, where type often sits | inspect sheet | "LET" hidden on a truth-bench sheet | open |
 | F-67 | P2 | `ingest` size column reports the proxy's size, not the source's | ingest table | 1080p shots listed as 720p | open |
 | F-68 | P2 | Stopping the shell that started `kinetix mcp --http` leaves its Python and Chrome children | mcp http server | truth-bench: killed by command line | open |
+| F-69 | P1 DX | In an edit page `getBoundingClientRect` returns viewport coordinates, so layout-driven effects (a plate shade under type) land at the wrong height and nothing warns | runtime page / SKILL | proof edit: shade centred at 0.55 instead of 0.86 (a dark band across faces); the truth-bench edit had the same code. Fix: `offsetTop`/`offsetLeft`, or make the rect match the frame | open |
+| F-70 | P1 | `faces` finds no faces in anime | `faces` (YuNet, trained on photos) | 0 of 46 frames on 3 anime close-ups; face-locked camera needed points measured by eye | open -> V12 footage intelligence |
+| F-71 | P1 | The acoustic lyric judge (CTC likelihood vs silence) prefers "no words" or the shortest candidate on processed vocals | V11-02 design | proof edit: 6 of 10 lines picked "" or a shorter text; only same-length rewordings are decided reliably | open -> V11-02 (normalise per token, compare against free decoding) |
 
 **Held up (do not retest):** path traversal (`../`, `%2f`, `%5c`, drive), plain foreign-Origin POST
 (403), MCP HTTP Origin/Host checks, ffmpeg SSRF (HLS, concat, DASH, SDP), 3 processes exporting one

@@ -70,6 +70,12 @@ A plan that names shots but no moves, effects or type treatments is a slideshow 
    simpler choice it beat, and the strength that reads at phone size (checked on a frame).
 6. **Words table:** sung lines in the window vs shown (generated count, readable count from the
    meter; a skipped line names its reason).
+**Deliberate, don't list.** For each moment and each effect, think on the page: 2-3 options
+("a whip? a face-locked spin? a dive into the eye?"), what each does to the viewer, then the pick
+and why it beats the others. "Feel" is a sentence about the viewer's body and mind ("the cut
+lands before they're ready, so the scream feels like theirs"), never one word. Name the trick
+and where it comes from (PLAYBOOK §17 trick menu, a known editor move). Dense, not padded:
+a 10-row plan with real thought beats 40 rows of one-word cells (user, 2026-12-02).
 **Living:** every fix after a frame check updates its row in the same step (new frame, why), and
 the energy table gets the meter's measured numbers before you call it done.
 

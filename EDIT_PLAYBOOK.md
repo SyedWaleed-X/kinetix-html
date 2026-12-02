@@ -561,6 +561,21 @@ tool for hook words, not the default.
 | Drift | holds, grief | 2-4 % over the shot plus a slight x drift; never on two shots in a row |
 | Zoom-through / dive | section changes | 8-14 f, the next shot inside the focal point |
 
+**Trick menu (popular editor moves; pick by meaning, never all):**
+- **Face-locked camera:** track the face per frame (`faces`), move the plate so the face stays
+  pinned while the world swings (zoom, roll 5-15 deg, drift) around it. The viewer's eye never
+  has to search; the world lurches instead of them. Grief and rage close-ups.
+- **Velocity:** speed ramps inside a shot on the beat (2-3x into the hit, 0.3-0.5x after, flow
+  below 0.5x). The most recognisable modern AMV move: time itself pulses with the music.
+- **Dive / zoom-through:** rush into an eye, a mouth or a fire; the next shot is inside it
+  (`kx_zoomthrough`). One per edit, at a section change.
+- **Roll whip:** a whip with 6-12 deg of roll that settles; reads as a camera thrown, not slid.
+- **Impact freeze:** 2-4 frames held on the best pose, inked or inverted, then snap back.
+- **Re-slam:** on a fast montage, the hook word re-lands per shot (new size or place) instead of
+  one block parked across 5 cuts like a sticker.
+- **Black breath:** 0.3-0.6 s of black and near-silence before the last drop; type alone in it.
+- **Light-matched type:** type picks up the plate's fire (glow, flicker) on fire shots.
+
 **Genre floors.** The table above is the hype/AMV floor. Calm lyric edits (reference B) may sit
 near 1.5 events/s but still swing luma and still move every shot. Talking heads and ads use §12.
 
