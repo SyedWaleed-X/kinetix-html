@@ -15,8 +15,11 @@ With --words (aligned lyrics: a list of lines with words [{text, onset_s}], or a
 it checks COVERAGE: every sung word inside the edit shows within 1 frame of its onset and
 stays >= 0.3 s. --offset is the song second at edit 0.
 
-Floors (EDIT_PLAYBOOK Card 2) were measured on 2 popular AMV shorts and our MONSTERS and
-SHOWCASE45; the failing truth-bench edit is the reference low. They are floors, not targets.
+Floors (EDIT_PLAYBOOK Card 2) come ONLY from external, popular references (2 AoT AMV shorts,
+578K and 893K views, measured 2026-12-02 then deleted; numbers only). Our own past edits
+(MONSTERS, SHOWCASE45, truth-bench) were all rejected by the user and are never a yardstick.
+n = 2 is thin: these are "not dead" floors, not a quality bar. Add references the user picks.
+--genre calm uses the calm lyric reference's events floor.
 """
 
 import argparse
@@ -30,11 +33,12 @@ from pathlib import Path
 import numpy as np
 
 W, H = 96, 54
-FLOORS = {  # hype / AMV music edits. Units as printed. Measured 2026-12-02 (EDIT_PLAYBOOK §17):
-    "events_per_s": 2.0,  # truth-bench 1.14 | MONSTERS 4.23 | SHOWCASE45 3.20 | viral A 2.96
-    "motion_peak_1s": 7.0,  # truth-bench 4.8 | MONSTERS 7.2 | SHOWCASE45 16.4 | viral 12.8-27.4
-    "luma_span": 100.0,  # truth-bench 95 | MONSTERS 108 | SHOWCASE45 119 | viral 132-172
+FLOORS = {  # hype / AMV. Reference A (hype) | B (calm lyric) | truth-bench (rejected)
+    "events_per_s": 2.5,  # A 2.96 | B 1.59 | truth-bench 1.14
+    "motion_peak_1s": 12.0,  # A 27.4 | B 12.8 | truth-bench 4.8
+    "luma_span": 130.0,  # A 172 | B 132 | truth-bench 95
 }
+CALM = {**FLOORS, "events_per_s": 1.5}
 
 
 def decode(path: str) -> tuple[np.ndarray, float]:
@@ -176,12 +180,14 @@ def main() -> None:
     ap.add_argument("--words", help="aligned lyrics json")
     ap.add_argument("--shown", help="words on screen json [{w,t,out}]")
     ap.add_argument("--offset", type=float, default=0.0, help="song second at edit 0")
+    ap.add_argument("--genre", choices=["hype", "calm"], default="hype")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     frames, fps = decode(a.video)
     sections = [float(x) for x in a.sections.split(",") if x.strip()]
     rep = energy(frames, fps, sections)
-    rep["floors_failed"] = [k for k, v in FLOORS.items() if rep[k] < v]
+    floors = CALM if a.genre == "calm" else FLOORS
+    rep["floors_failed"] = [k for k, v in floors.items() if rep[k] < v]
     if sections and not rep["last_section_is_peak"]:
         rep["floors_failed"].append("last_section_is_peak")
     if a.words and a.shown:

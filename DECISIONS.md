@@ -1030,7 +1030,7 @@ it into `review`. The on-screen word list is generated from the aligned lyrics b
 PLAYBOOK Card gains floors and a camera rule; EDIT_PLAN.md gains a camera/type column, an
 effects ledger ("why this one here") and a words table. Floors are per genre (hype/AMV first).
 Why: the truth-bench edit had a fine story, measured sync and lint 100, and was lifeless
-(1.14 events/s vs 3.2-4.2 for our own showcases and 1.6-3.0 for two popular AMV shorts; D3
+(1.14 events/s vs 1.6-3.0 for two popular AMV shorts; D3
 calmer than D2; 14 of 24 shots one slow push; 48 of 62 words readable). Every restraint rule
 pushed one way with nothing pushing back. A coverage rule written in prose on 2026-11-24 was
 broken again: prose does not hold, checks do.
@@ -1040,5 +1040,7 @@ edit: fragile (search quality, network, YouTube terms), it leaves copyrighted me
 and the measured lesson (floors, a rising curve, whole readable lines) is general; a
 reference the USER supplies is measured with the meter and deleted, numbers only. (3) Bigger
 type everywhere: the references use small, complete lines; size is a ladder by meaning.
+Floors come from external references only: our own past edits (MONSTERS, SHOWCASE45) were
+rejected too and are never a yardstick (a first draft of this ADR calibrated on them: wrong).
 Revisit: when a blind A/B shows an edit that passes the floors and still loses, or a genre
 (calm lyric, ad) needs its own row.

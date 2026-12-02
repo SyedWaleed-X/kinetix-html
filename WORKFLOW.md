@@ -94,7 +94,7 @@ the energy table gets the meter's measured numbers before you call it done.
 | "What are the lyrics / subtitle this" | 1, 3 | `captions(src, song=true)` for music, plain `captions` for speech; SRT from the Studio's WORDS page or the JSON |
 | "Just the vocals" | 3 | Studio WORDS -> export vocals (BS-RoFormer stem, cached) |
 | "Cut him out of this shot" | 1, 3 (roto) | `rotoscope` on the shot's range; the Studio's ROTO page for clicks |
-| "Make an edit of these clips to this song" | 1-7 | lyrics + beats decide type and cuts; the Card + the showcase bar decide taste |
+| "Make an edit of these clips to this song" | 1-7 | lyrics + beats decide type and cuts; the Card + §17 floors decide taste (never our old edits) |
 | "Do my pins" | 6 | `review` lists them; do each; patch `/notes/i/done` + `reply` |
 | "Live: do my pins as I drop them" | 6 | Monitor on `uv run python -m kinetix.pins "<edit folder>"` |
 

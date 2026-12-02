@@ -357,8 +357,9 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 - **Do.**
   1. Move the meter's energy profile into `src/kinetix/energy.py`; `review` runs it per section
      (timeline `sections`, else drops). Rules: `energy-floor` (timeline `genre`, default hype:
-     >= 2 events/s, peak second >= 7, luma span >= 100), `peak-is-last`, `camera-monotony` (one
+     >= 2.5 events/s, peak second >= 12, luma span >= 130), `peak-is-last`, `camera-monotony` (one
      move class on > 50 % of shots, classified from per-shot global zoom/pan), `grade-span`.
+     Floors come from external references only (never our own past edits: ADR-117).
   2. `lyric-coverage`: confirmed words (`.kinetix/words.json` or timeline `words`) vs the DOM
      text actually visible: at each onset and onset + 18 frames, a word counts when a visible,
      in-frame element shows it. Report sung / readable / missing / short / clipped.
@@ -370,7 +371,7 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   `bench/edit_meter.py`, EDIT_PLAYBOOK §17, `tests/test_lint.py`.
 - **Known answer.** The truth-bench export flags exactly: events 1.14, peak 4.8, span 95, D3 <
   D2, coverage 48 of 62 with the same 10 missing and 4 short, the clipped "CA", the occluded
-  BURN. SHOWCASE45 and MONSTERS pass energy. A synthetic word whose group exits 0.1 s after
+  BURN. The external reference numbers (§17) pass. A synthetic word whose group exits 0.1 s after
   its onset is "short".
 - **Bench.** Review of the 30 s truth-bench edit +<= 0.5 s.
 - **Done.** Lint 100 is impossible on the truth-bench export; every review states energy and

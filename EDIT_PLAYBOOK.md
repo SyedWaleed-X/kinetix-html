@@ -13,8 +13,8 @@ contrast, not absence.
 1. **Story first** (§1, §15): "the viewer should feel ___"; the song's "I" in one sentence; a
    lyric-to-shot table before footage. A shot that contradicts its line is cut. One shot, one place.
 2. **Energy is measured, like sync** (§17). Run `bench/edit_meter.py out.mp4 --sections ...`.
-   Hype/AMV floors: >= 2 picture events/s, a 1 s window with motion >= 7, luma span >= 100 (a real
-   dark AND a real bright), the last section the most energetic. Quiet passages are short and
+   Hype/AMV floors: >= 2.5 picture events/s, a 1 s window with motion >= 12, luma span >= 130 (a
+   real dark AND a real bright), the last section the most energetic. Quiet passages are short and
    chosen; everything else moves.
 3. **Every shot moves on purpose** (§9, §17). Pick each shot's camera move from the family (punch
    on a hit, whip out along its motion, decaying shake, speed ramp into the key frame, drift on a
@@ -313,7 +313,7 @@ Slop is any choice made because it was **easy, default or expected** rather than
 - Match-cut on motion direction, shape and colour for flow. Use one unified grade across all clips.
 - Kinetic text tells a short story in 1–3 words per phrase, not random slogans.
 - **Don't:** hold more than 8 beats after the first drop, use the same effect on every cut, or use clips unrelated to the song's meaning.
-- **Floors (§17):** >= 2 picture events/s, a peak second with motion >= 7, luma span >= 100, the last section the most energetic, every sung word readable.
+- **Floors (§17):** >= 2.5 picture events/s, a peak second with motion >= 12, luma span >= 130, the last section the most energetic, every sung word readable.
 
 ### Vertical short (TikTok / Reels / Shorts)
 - 15–35 s is the sweet spot. Hook in under 2 s, payoff fast.
@@ -509,13 +509,18 @@ over lint 100.
 The truth-bench edit (`kinetix-work/_truth_bench/edit`, LET THE WORLD BURN, 30.6 s) had a good
 story, an 80-line plan, measured sync and lint 100, and it was lifeless. Measured on the export:
 
-| Measure (`bench/edit_meter.py`) | truth-bench | MONSTERS | SHOWCASE45 | popular AMV short A / B | Floor (hype/AMV) |
-|---|---|---|---|---|---|
-| Picture events per second | **1.14** | 4.23 | 3.20 | 2.96 / 1.59 (calm lyric edit) | >= 2.0 |
-| Peak 1 s motion | **4.8** | 7.2 | 16.4 | 27.4 / 12.8 | >= 7 |
-| Luma span (darkest to brightest 1 s) | **95** | 108 | 119 | 172 / 132 | >= 100 |
-| Last section the most energetic | **no** (D3 1.41 < D2 2.53) | - | - | yes / yes | yes |
-| Sung words readable >= 0.3 s | **48 of 62** | - | - | every line | all |
+| Measure (`bench/edit_meter.py`) | truth-bench (rejected) | popular AMV short A (hype) | B (calm lyric) | Floor (hype/AMV) |
+|---|---|---|---|---|
+| Picture events per second | **1.14** | 2.96 | 1.59 | >= 2.5 (calm: 1.5) |
+| Peak 1 s motion | **4.8** | 27.4 | 12.8 | >= 12 |
+| Luma span (darkest to brightest 1 s) | **95** | 172 | 132 | >= 130 |
+| Last section the most energetic | **no** (D3 1.41 < D2 2.53) | yes | yes | yes |
+| Sung words readable >= 0.3 s | **48 of 62** | every line | every line | all |
+
+**Our own past edits are not references.** MONSTERS, SHOWCASE45 and every earlier showcase were
+rejected by the user too; never calibrate taste, floors or "good" against them. Two external
+references (578K and 893K views) is thin: the floors only catch a dead edit. Add references the
+user picks (measure, keep the numbers, delete the media).
 
 **Why it died (each cause seen in its frames and data):**
 1. **A slideshow camera.** 14 of 24 shots moved only by one `push` of 1.00 -> 1.03-1.08 eased over
