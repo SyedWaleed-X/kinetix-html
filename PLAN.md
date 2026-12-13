@@ -730,8 +730,11 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   native pose; world with footage + PBR type 4.4 ms/frame (2D 4.5); three's video upload 11.8 ->
   1.7 ms/frame (RGBA8 + sRGB pass). `tests/test_space.py` 7 known answers, 3 mutants killed;
   `examples/space` review 100.
-- **Next in this line.** Layer/mesh depth mix; extruded type from variable instances; a
-  three bump past r170 (ADR); move world segments off the whole-code key.
+- **Light (ADR-120).** `s.bloom`, `w.particles` (sparks/embers/dust/bokeh), `kx_rays`,
+  `kx_anamorph`; `tests/test_light.py` 5 known answers, 2 mutants killed; `examples/oath`
+  (the user's floor: EDIT_PLAYBOOK §20) review 94 = one lint false positive (HANDOFF).
+- **Next in this line.** Lint: type behind a cut-out; write-on light strokes; clean plates
+  for parallax; layer/mesh depth mix; three past r170 (ADR); world segments off the code key.
 
 - **V12-10 Linear compositor (M, spike).** RGBA16F targets, sRGB decode on sample, premultiplied linear
   blends, exact encode + TPDF/blue-noise dither at the end, grain after it. Look-versioned: an edit says

@@ -730,6 +730,34 @@ For every shot, on its own frames, before building and after every export:
 - If the engine lacks what the idea needs (pixel particles, clean-plate inpainting, 3D), it is a
   PLAN card, and the edit uses an idea the tools can sell.
 
+
+## 20. 3D AND LIGHT: "INCLUDE COOL 3D EFFECTS" (floor: the user's reference, 2026-12-13)
+The floor is `../kinetix-work/refs/e33_ref.mp4` (40 s, watched frame by frame). Its "3D" is NOT
+cards and cubes: it is **light living in depth around the footage**. Read SKILL §6.10 for the
+calls; worked example `examples/oath` (review 100 before the type-behind-subject lint gap).
+**What the reference does, per second, and our call for it**
+| Reference move | Ours |
+|---|---|
+| sparks burst from a point on the hit, streaks, white-hot core, cools to orange | `w.particles('sparks', {at})`, `.time = (f - hit) / fps`, + `s.bloom` |
+| embers / dust / bokeh drifting at many depths, near ones soft | `'embers'`, `'dust'`, `'bokeh'` at 2-3 z's (one far, one near with `blur`) |
+| light shafts breaking around a silhouette | `kx_rays` in `s.post`, light off-frame, threshold just above the plate |
+| anamorphic streaks on hot cores | `kx_anamorph`, threshold high (only sparks, glints) |
+| glow soaked into highlights | `s.bloom`, threshold ABOVE the type and the plate's sky |
+| giant serif title behind the subject, CA fringe, wide tracking | `k.html` at a z between plate and roto cut-out, `kx_chroma` that settles |
+| the camera moving through layers | one `camera(f)` for every scene; plate far (scaled `(zoom+z)/zoom`), title mid, cut-out near |
+| flash-white on drops, letterbox 2.39, grain, per-section grade | an exposure flash in the finish pass, `K.pulse` over the drops |
+**Recipe (in this order):** 1. grade the plate DARK first (light only reads on dark: fog -> slate).
+2. Layers in depth: plate far, title mid, roto cut-out near; one camera function. 3. Particles:
+one ambient stream far + a few near and soft; a burst per big hit at a real place in the frame
+(the blade, the impact). 4. Finish pass: rays, anamorph, flash, vignette, grain, bars; bloom
+before it. 5. Retime where the source goes dead (a frame-filling dark close-up): hang the good
+frames in slow motion on the hit; do not fight dead footage with more light.
+**Slop bans (each seen in our own spike frames, 2026-12-13):** flat grey cards on black; a 3D
+move with no beat or story reason (cube on every cut); bloom over a white sky (the frame blows
+out); white sparks that never cool; a uniform spark pincushion (vary size and speed, fewer);
+type brighter than the light (it glows and pours rays); default heavy 3D type in front of the
+subject; the same particle preset untouched in every shot; effects stacked to hide dead footage.
+
 ---
 
 *You're not filling a checklist. You're making something a person will feel. Emotion first, story second; everything else serves those two. When torn between safe and bold, choose bold, then make sure it still reads.*

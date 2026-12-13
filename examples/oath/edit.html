@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>oath</title>
+<!--
+  OATH: a wolf carries a blade out of the snow and gives it up. The white fog is graded into a
+  slate night so light can mean something: embers drift in real depth (near ones soft), warm
+  shafts break around the wolf, the blade throws sparks on the drops. The title lives in the
+  space BETWEEN the fog and the wolf: the camera's parallax slides the wolf across it.
+  Drops (analyze, x2.5 to 60 fps): 45, 183, 255, 320, 452. Matte: clip frames 70-214.
+-->
+<style>
+  #title { font: 400 560px/0.8 "Instrument Serif", serif; letter-spacing: 0.16em; color: #d4c3a4;
+    padding: 40px 0 0 0.16em; }
+  #sub { font: italic 400 46px/1 "Instrument Serif", serif; letter-spacing: 0.55em; color: #d9c7a8;
+    padding: 6px 0 6px 0.55em; }
+</style>
+<div id="title">OATH</div>
+<div id="sub">carried through the snow</div>
+<script src="/kinetix.js"></script>
+<script type="module">
+  import * as THREE from 'three';
+  const K = Kinetix;
+  const k = K.edit({ size: [1920, 1080], fps: 60, frames: 600 });
+  const W = k.width, H = k.height, ZOOM = k.camera().zoom;
+  const SRC = '../../../wolf.mp4';
+  k.audio(SRC);
+  const plate = k.video(SRC), cut = k.video(SRC);   // two playheads: plate and cut-out
+  const matte = k.video('../wolf/wolf.matte.mp4'), depth = k.video('../wolf/wolf.depth.mp4');
+  const title = k.html('#title'), sub = k.html('#sub');
+  const MATTE0 = 70, MATTE1 = 214;                   // clip frames the matte covers
+  // Picture time (clip frames, fractional = blended). Real time, then on the fourth drop a cut
+  // into slow motion on the mid-shot that hangs through the hits and the gust (the source's close-up is
+  // a frame-filling black head), and the handover itself is held slow to the end.
+  const src = (f) => (f < 240 ? Math.floor(f / 2.5) : f < 452 ? 96 + (f - 240) * (16 / 212) : 112 + (f - 452) * (12 / 147));
+
+  // ---- the night grade: fog -> slate, warmer where nearer (depth pass) -------------------
+  const night = k.shader(`
+    uniform sampler2D depth; uniform sampler2D matte; uniform float cutout; uniform float lift;
+    vec4 pixel(vec2 uv) {
+      vec3 c = tex(uv).rgb;
+      float l = kx_luma(c), d = kx_depth(depth, uv);
+      vec3 g = vec3(0.27, 0.30, 0.36) * pow(l, 1.7) + lift;
+      g = mix(g, g * vec3(1.35, 1.02, 0.78), smoothstep(0.3, 0.9, d) * 0.6); // the near snow takes the fire
+      float a = cutout > 0.5 ? texOf(matte, uv).r : 1.0;
+      return vec4(g * a, a);
+    }`);
+  const titleLook = k.shader(`uniform float split;
+    vec4 pixel(vec2 uv) { return kx_chroma(uv, vec2(0.5), split); }`);
+
+  // ---- light: one world for embers and sparks, seen through the same camera --------------
+  const w = k.world(THREE, { light: false });
+  const far = w.particles('embers', { at: [W / 2, H / 2, 1400], count: 260, seed: 3 });
+  const near = w.particles('embers', { at: [W / 2, H / 2, -500], box: [W * 1.4, H * 1.2, 700], count: 60, size: [2, 5], blur: 40, seed: 9 });
+  const dust = w.particles('dust', { at: [W / 2, H / 2, 600], count: 420, intensity: 0.45, seed: 5 });
+  const HITS = [ // edit frame, hilt in layer space, how hard
+    [45, [1250, 505, 300], 0.45], [255, [1170, 715, 120], 1.0], [452, [1200, 760, 60], 0.8],
+  ];
+  const sparks = HITS.map(([, at, power], i) => w.particles('sparks', { at, count: Math.round(260 + 520 * power), speed: [250, 900 + 1900 * power], seed: 20 + i }));
+
+  // ---- the camera: one function of the frame for every scene ------------------------------
+  // Breath in, push on the first drop, a slow orbit that shows the depth after the second,
+  // a hit of shake on the third, a roll and a gust on the fourth, stillness at the end.
+  function camera(f) {
+    const push = K.key(f, [[0, -700], [45, -120, 'outExpo'], [183, 0], [255, 60, 'outCubic'], [330, -420, 'inOutCubic'], [452, -330], [599, -150, 'inOutCubic']]);
+    const yaw = K.key(f, [[183, -7], [255, 6, 'inOutCubic'], [320, 3], [452, 0, 'inOutCubic']]);
+    const hit = K.pulse(f, [255], 18, 3) * 14 + K.pulse(f, [45, 452], 14, 3) * 6;
+    const [sx, sy] = K.shake(f, hit, 1);
+    const at = [W / 2, H / 2, 300], d = ZOOM + 300 - push;
+    const a = (yaw * Math.PI) / 180;
+    return {
+      pos: [at[0] + Math.sin(a) * d + sx, at[1] - 30 + sy, at[2] - Math.cos(a) * d],
+      look: [at[0] + sx * 0.5, at[1] + sy * 0.5, at[2]],
+      roll: K.key(f, [[0, 2.5], [45, 0, 'outExpo'], [316, 0], [326, -4, 'outExpo'], [400, 0, 'inOutCubic']]),
+    };
+  }
+  const zPlate = 700, zTitle = 260; // the fog far back, the title between it and the wolf
+  const fill = (z) => (ZOOM + z) / ZOOM;  // scale that fills the frame at rest from depth z
+
+  k.scene('oath', 0, 600, (s) => {
+    const f = s.frame, t = s.t, sf = src(f);
+    s.clear(0, 0, 0);
+    s.camera(camera(f));
+    const whole = Math.round(sf), textures = { depth: [depth, whole] };
+    const fadeIn = K.ease.outCubic(K.clamp(f / 40, 0, 1));
+    s.draw(plate, { frame: sf, z: zPlate, scale: fill(zPlate) * 1.32, shader: night, opacity: fadeIn,
+      uniforms: { cutout: 0, lift: 0.004 }, textures: { ...textures, matte: [matte, 0] } });
+    // The title, from the second drop: a chromatic split that settles, behind the wolf.
+    if (f >= 183) {
+      const p = K.ease.outExpo(K.clamp((f - 183) / 26, 0, 1)), out = K.ease.inCubic(K.clamp((f - 584) / 15, 0, 1));
+      s.draw(title, { x: W / 2, y: H * 0.43, z: zTitle, scale: fill(zTitle) * (1.18 - 0.18 * p), opacity: p * (1 - out),
+        shader: titleLook, uniforms: { split: 0.05 * (1 - p) + 0.004 }, motionBlur: true });
+    }
+    if (whole >= MATTE0 && whole <= MATTE1) { // the wolf, cut out, in front of the title
+      s.draw(cut, { frame: sf, z: 0, scale: 1.04, shader: night, uniforms: { cutout: 1, lift: 0.004 },
+        textures: { ...textures, matte: [matte, whole - MATTE0] } });
+    }
+    if (f >= 540) { // the subtitle once the wolf has given the blade up
+      const p = K.ease.outQuint(K.clamp((f - 540) / 26, 0, 1));
+      s.draw(sub, { x: W / 2, y: H * 0.74 + 24 * (1 - p), opacity: p * (1 - K.clamp((f - 584) / 15, 0, 1)), camera: false });
+    }
+    // Light. Embers drift on their own time; the fourth drop is a gust (their clock runs ahead).
+    const gust = K.key(f, [[316, 0], [340, 1.6, 'outCubic'], [420, 2.2]]);
+    far.time = near.time = dust.time = t + gust;
+    HITS.forEach(([at], i) => { sparks[i].time = (f - at) / 60; sparks[i].visible = f >= at && f < at + 100; });
+    w.draw(s, { opacity: fadeIn });
+    // Finish: shafts from above-right break around the wolf, a streak on the hot cores,
+    // bloom pumped by the hits, grain, vignette, 2.39 bars, and black at the end.
+    const pump = K.pulse(f, [45, 183, 255, 320, 452], 20, 2);
+    s.bloom({ threshold: 0.8, knee: 0.1, intensity: 0.7 + 0.9 * pump, radius: 0.8, tint: [1.0, 0.8, 0.62] });
+    // An exposure flash that lands ON the frame of the drop and dies in ~8 frames.
+    const flash = K.pulse(f, [45, 183, 452], 8, 3) + 0.6 * K.pulse(f, [255, 320], 8, 3);
+    // Through the close-up the light swings behind the head: a backlit silhouette.
+    const back = K.key(f, [[290, 0], [330, 1, 'inOutCubic'], [440, 1], [470, 0, 'inOutCubic']]);
+    s.post(finish, { light: [K.lerp(0.74, 0.47, back), K.lerp(-0.18, 0.12, back)], rays: 0.9 + 0.8 * pump + 1.6 * back, end: K.clamp((f - 586) / 13, 0, 1), flash });
+  });
+  const finish = k.shader(`
+    uniform vec2 light; uniform float rays; uniform float end; uniform float flash;
+    vec4 pixel(vec2 uv) {
+      vec3 c = tex(uv).rgb;
+      c += kx_rays(uv, light, 0.2, 0.5, 0.97, vec3(1.0, 0.78, 0.52)) * rays * 0.9;
+      c += kx_anamorph(uv, 0.82, 520.0, vec3(0.45, 0.62, 1.0)) * 0.8;
+      c = c * (1.0 + 2.2 * flash) + vec3(0.10, 0.07, 0.04) * flash;
+      c = kx_vignette(c, uv, 0.45, 0.6);
+      c = kx_grain(c, 0.05);
+      float bars = step(abs(uv.y - 0.5), 0.5 * 1920.0 / 2.39 / 1080.0);
+      return vec4(c * bars * (1.0 - end), 1.0);
+    }`);
+</script>

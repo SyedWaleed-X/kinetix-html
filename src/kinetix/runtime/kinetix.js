@@ -1090,6 +1090,12 @@
       cull: [(v) => typeof v === 'boolean', 'true (skip the layer while its back faces the camera) or false'],
       shade: [(v) => finite(v) && v >= 0 && v <= 1, '0..1: how much it darkens as it turns away from the camera'],
     };
+    const unit = (v) => finite(v) && v >= 0 && v <= 1;
+    const BLOOM = {
+      threshold: [unit, '0..1 (luma above it glows)'], knee: [unit, '0..1 (soft edge of the threshold)'],
+      intensity: [(v) => finite(v) && v >= 0, 'a number >= 0'], radius: [unit, '0..1 (how far the glow reaches)'],
+      tint: [isTriple, '[r, g, b]'],
+    };
     const needShader = (call, sh) => { if (!isShader(sh)) throw new Error(`${call}: the first argument must be a k.shader(...), not ${shown(sh)}`); };
     function recordOnce(f, planning) {
       setClock(f, RATE, planning);
@@ -1148,6 +1154,15 @@
             check('fill', opts, FILL);
             checkUniforms('fill', sh, uniforms);
             commands.push({ op: 'fill', scene: sc.name, shader: sh, uniforms, ...opts, local, extra: extras(opts.textures, local) });
+          },
+          // Glow over everything drawn so far (ADR-120): light above `threshold` (soft `knee`)
+          // spreads through a 6-level half-float mip chain and is added back, `intensity` x
+          // `tint`; `radius` 0..1 weighs the wide levels (0.4 tight, 0.85 a haze). ~1 ms at 1080p.
+          bloom(o = {}) {
+            check('bloom', o, BLOOM);
+            const tint = o.tint ?? [1, 1, 1];
+            commands.push({ op: 'bloom', scene: sc.name, local, uniforms: {
+              threshold: o.threshold ?? 0.7, knee: o.knee ?? 0.2, intensity: o.intensity ?? 0.8, radius: o.radius ?? 0.7, tint } });
           },
           // A full-frame pass over everything drawn so far in this frame; tex(uv) reads it.
           post(sh, uniforms, opts) {
@@ -1595,6 +1610,77 @@
       }
     }
 
+    // ---- bloom: a mip chain (ADR-120) -------------------------------------------------------
+    // Down: 4 bilinear taps (a 16-texel box) per half-size level, the first one thresholded.
+    // Up: a 9-tap tent of each smaller level added into the next bigger one, then onto the
+    // frame. Every render target is stored bottom-up, so every read flips (as post does).
+    // Half-float levels where the GPU renders them: the sum of six levels passes 1.0.
+    const BLOOM_LEVELS = 6, bloomLevels = [];
+    let bloomShaders = null;
+    function bloomTarget(i) {
+      if (!bloomLevels[i]) {
+        const w = Math.max(1, WIDTH >> (i + 1)), h = Math.max(1, HEIGHT >> (i + 1));
+        const half = Boolean(gl.getExtension('EXT_color_buffer_float'));
+        const texture = newTexture();
+        gl.texImage2D(gl.TEXTURE_2D, 0, half ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        bloomLevels[i] = { texture, fbo, w, h };
+      }
+      return bloomLevels[i];
+    }
+    function bloomPass(c, f, main) {
+      bloomShaders ||= {
+        down: shader(`uniform vec2 kxTexel; uniform float threshold; uniform float knee; uniform float first;
+          vec4 pixel(vec2 uv) {
+            vec2 d = kxTexel;
+            vec3 c = 0.25 * (texc(uv - d).rgb + texc(uv + d).rgb + texc(uv + vec2(d.x, -d.y)).rgb + texc(uv + vec2(-d.x, d.y)).rgb);
+            if (first > 0.5) { // soft-knee threshold on the brightest channel
+              float l = max(c.r, max(c.g, c.b));
+              float s = clamp(l - threshold + knee, 0.0, 2.0 * knee);
+              // Normalised over what lies above it (as kx_halation): in an 8-bit frame white is
+              // 1.0, and a plain subtraction left a white dot 0.2 of its light (measured: no glow).
+              c *= max(s * s / (4.0 * knee + 1e-4), l - threshold) / max(1.0 - threshold, 1e-4) / max(l, 1e-4);
+            }
+            return vec4(c, 1.0);
+          }`),
+        up: shader(`uniform vec2 kxTexel; uniform vec3 gain;
+          vec4 pixel(vec2 uv) {
+            vec2 d = kxTexel;
+            vec3 s = 4.0 * texc(uv).rgb
+              + 2.0 * (texc(uv + vec2(d.x, 0.0)).rgb + texc(uv - vec2(d.x, 0.0)).rgb + texc(uv + vec2(0.0, d.y)).rgb + texc(uv - vec2(0.0, d.y)).rgb)
+              + texc(uv + d).rgb + texc(uv - d).rgb + texc(uv + vec2(d.x, -d.y)).rgb + texc(uv + vec2(-d.x, d.y)).rgb;
+            return vec4(s / 16.0 * gain, 0.0);
+          }`),
+      };
+      const { down, up } = bloomShaders, u = c.uniforms;
+      const pass = (sh, uniforms, from, to, blend) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo);
+        gl.viewport(0, 0, to.w, to.h);
+        if (blend) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
+        run(programFor(sh.source), { local: c.local, shader: sh, uniforms, blend: 'add' }, f, FULL, from.texture, true, [1, 1]);
+      };
+      const mainLevel = { texture: main.texture, fbo: main.fbo, w: WIDTH, h: HEIGHT };
+      let from = mainLevel;
+      for (let i = 0; i < BLOOM_LEVELS; i++) {
+        const to = bloomTarget(i);
+        pass(down, { kxTexel: [1 / from.w, 1 / from.h], // one source texel: 4 bilinear taps = a 4x4 box
+          threshold: u.threshold, knee: u.knee, first: i === 0 ? 1 : 0 }, from, to, false);
+        from = to;
+      }
+      // The wide levels count `radius` each: 0 keeps the glow tight, 1 lets it carry far.
+      for (let i = BLOOM_LEVELS - 1; i > 0; i--) {
+        const small = bloomTarget(i), big = bloomTarget(i - 1);
+        pass(up, { kxTexel: [1 / small.w, 1 / small.h], gain: [u.radius, u.radius, u.radius] }, small, big, true);
+      }
+      const first = bloomTarget(0);
+      pass(up, { kxTexel: [1 / first.w, 1 / first.h], gain: u.tint.map((t) => t * u.intensity) }, first, mainLevel, true);
+      gl.viewport(0, 0, WIDTH, HEIGHT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, main.fbo);
+      gl.enable(gl.BLEND);
+    }
+
     function execute(commands, f) {
       let current = 0;
       gl.viewport(0, 0, WIDTH, HEIGHT);
@@ -1605,6 +1691,8 @@
           gl.clearColor(...c.color, 1); gl.clear(gl.COLOR_BUFFER_BIT);
         } else if (c.op === 'fill') {
           run(programFor(c.shader.source), c, f, FULL, null, false, [1, 1]);
+        } else if (c.op === 'bloom') {
+          bloomPass(c, f, targets[current]);
         } else if (c.op === 'post') {
           // Read what has been drawn, write the other target, swap. Blending is off for the
           // pass itself: it replaces the frame, it does not composite onto it.

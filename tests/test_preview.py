@@ -106,8 +106,10 @@ def test_rewinding_raf_state_is_refused_not_faked(clip: Path, tmp_path: Path) ->
 
 SCRUB_TO = """f => { const bar = document.querySelector('#k-scrub');
   bar.value = f; bar.dispatchEvent(new Event('input')); }"""
-SHOWING = """f => document.querySelector('#k-readout').textContent
-  .startsWith(String(f).padStart(5, '0'))"""
+# Null-safe: while the player reloads there is no readout yet, and a predicate that throws
+# fails the wait instead of waiting (seen under a loaded GPU, 2026-12-13).
+SHOWING = """f => { const r = document.querySelector('#k-readout');
+  return Boolean(r) && r.textContent.startsWith(String(f).padStart(5, '0')); }"""
 
 
 def test_the_player_replays_raf_state_when_scrubbing_back(clip: Path, tmp_path: Path) -> None:

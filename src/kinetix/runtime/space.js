@@ -229,6 +229,121 @@
         mixer.setTime(num(seconds, 'pose seconds', 0));
       }
 
+      // ---- particles: sparks, embers, dust, bokeh in the camera's space ----------------------
+      // A GPU system with no state: each particle's place is a closed form of (its seed,
+      // time), so any frame renders alone and exactly (seek-safe, cacheable by `time`). Drawn
+      // as streaks along their screen motion (`streak` = shutter seconds), defocused by their
+      // distance from `focus` (px from the camera: bokeh that dims as it grows), coloured hot
+      // -> cold over life, added as light (alpha 0: it brightens, never darkens; bloom it).
+      // Layer-space inputs: at [x, y, z] px, box [w, h, d] px, dir [x, y, z] (y down),
+      // gravity px/s^2 down (negative rises). Set `p.time` (seconds) in the scene each frame.
+      const PRESETS = {
+        sparks: { mode: 'burst', count: 520, speed: [300, 2600], spread: 180, dir: [0, -1, 0], gravity: 1500, drag: 1.6,
+          life: [0.35, 1.5], size: [0.9, 3.2], streak: 1 / 30, hot: 0xffe9c2, cold: 0xff5a0a, cooling: 0.18, intensity: 2.2, turbulence: 0, blur: 9, box: [6, 6, 6] },
+        embers: { mode: 'stream', count: 320, speed: [15, 70], spread: 50, dir: [0, -1, 0], gravity: -25, drag: 0.2,
+          life: [3, 7], size: [1.4, 3.6], streak: 1 / 60, hot: 0xffd28c, cold: 0xff3c0c, intensity: 1.7, turbulence: 45, blur: 16, box: [W * 1.8, H * 1.4, 2600] },
+        dust: { mode: 'stream', count: 600, speed: [2, 14], spread: 180, dir: [0, -1, 0], gravity: 0, drag: 0.1,
+          life: [6, 12], size: [0.7, 1.8], streak: 0, hot: 0xf1f4f8, cold: 0xb9c3cf, intensity: 0.7, turbulence: 22, blur: 12, box: [W * 1.8, H * 1.4, 3000] },
+        bokeh: { mode: 'stream', count: 70, speed: [4, 20], spread: 180, dir: [0, -1, 0], gravity: 0, drag: 0.1,
+          life: [5, 9], size: [2.5, 6], streak: 0, hot: 0xffe2b0, cold: 0xffb070, intensity: 0.55, turbulence: 60, blur: 70, box: [W * 2.2, H * 1.6, 1800] },
+      };
+      const rgbOf = (hex) => [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
+      function particles(kind, o = {}) {
+        const base = PRESETS[kind];
+        if (!base) throw new Error(`world.particles: kind is ${Object.keys(PRESETS).join(', ')}, not ${JSON.stringify(kind)}`);
+        const p = { ...base, ...o };
+        const pair = (v, name) => (Array.isArray(v) && v.length === 2 && v.every(Number.isFinite) ? v
+          : (() => { throw new Error(`world.particles ${name}: expected [min, max], got ${JSON.stringify(v)}`); })());
+        const triple = (v, name) => (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) ? v
+          : (() => { throw new Error(`world.particles ${name}: expected [x, y, z], got ${JSON.stringify(v)}`); })());
+        const count = Math.round(num(p.count, 'particles count', 0));
+        if (!(count > 0 && count <= 200000)) throw new Error(`world.particles count: 1..200000, got ${p.count}`);
+        const at3 = at(...triple(p.at ?? [W / 2, H / 2, 0], 'at')), d = triple(p.dir, 'dir'), box = triple(p.box, 'box');
+        // Seeds from the particles' own generator (mulberry32 on `seed`), not Math.random:
+        // the same edit always throws the same sparks.
+        let s = (num(p.seed, 'particles seed', 1) * 2654435761) >>> 0;
+        const rand = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+        const seeds = new Float32Array(count * 8);
+        for (let i = 0; i < seeds.length; i++) seeds[i] = rand();
+        const geometry = new THREE.InstancedBufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
+        geometry.setIndex([0, 1, 2, 2, 1, 3]);
+        geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.subarray(0, count * 4), 4));
+        geometry.setAttribute('aSeed2', new THREE.InstancedBufferAttribute(seeds.subarray(count * 4), 4));
+        geometry.instanceCount = count;
+        const [life0, life1] = pair(p.life, 'life'), [speed0, speed1] = pair(p.speed, 'speed'), [size0, size1] = pair(p.size, 'size');
+        const material = new THREE.ShaderMaterial({
+          uniforms: {
+            time: { value: 0 }, mode: { value: p.mode === 'burst' ? 0 : 1 },
+            origin: { value: at3 }, box: { value: new THREE.Vector3(...box) },
+            dir: { value: new THREE.Vector3(d[0], -d[1], -d[2]).normalize() }, spread: { value: rad(num(p.spread, 'spread', 30)) },
+            gravity: { value: new THREE.Vector3(0, -num(p.gravity, 'gravity', 0), 0) }, drag: { value: num(p.drag, 'drag', 0) },
+            life: { value: new THREE.Vector2(life0, life1) }, speed: { value: new THREE.Vector2(speed0, speed1) },
+            size: { value: new THREE.Vector2(size0, size1) }, streak: { value: num(p.streak, 'streak', 0) },
+            turbulence: { value: num(p.turbulence, 'turbulence', 0) }, focus: { value: num(p.focus, 'focus', ZOOM) },
+            blur: { value: num(p.blur, 'blur', 0) }, intensity: { value: num(p.intensity, 'intensity', 1) },
+            cooling: { value: num(p.cooling ?? 0.7, 'cooling', 0.7) }, hot: { value: new THREE.Vector3(...rgbOf(p.hot)) }, cold: { value: new THREE.Vector3(...rgbOf(p.cold)) },
+          },
+          vertexShader: `
+            uniform float time, mode, spread, drag, streak, turbulence, focus, blur;
+            uniform vec3 origin, box, dir, gravity; uniform vec2 life, speed, size;
+            attribute vec4 aSeed, aSeed2;
+            varying vec2 vQ; varying float vHl, vR, vU, vEnergy;
+            vec3 cone(vec3 d, float a, float b, float half_angle) { // uniform over a cone around d
+              float c = mix(1.0, cos(half_angle), a), s = sqrt(max(0.0, 1.0 - c * c)), ph = 6.2831853 * b;
+              vec3 t = normalize(abs(d.y) < 0.99 ? cross(d, vec3(0.0, 1.0, 0.0)) : cross(d, vec3(1.0, 0.0, 0.0)));
+              return normalize(d * c + (t * cos(ph) + cross(d, t) * sin(ph)) * s);
+            }
+            void main() {
+              float L = mix(life.x, life.y, aSeed.x);
+              // burst: all born at 0 (60 ms of jitter); stream: each recycles on its own phase,
+              // so the stream is already full on its first frame.
+              float age = mode < 0.5 ? time - aSeed.y * 0.06 : mod(time + aSeed.y * L, L);
+              float u = age / L;
+              if (age < 0.0 || u > 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+              vec3 v0 = cone(dir, aSeed.z, aSeed.w, spread) * mix(speed.x, speed.y, aSeed2.x);
+              float k = max(drag, 1e-4), e = exp(-k * age);
+              vec3 p = origin + (aSeed2.yzw - 0.5) * box + v0 * (1.0 - e) / k + 0.5 * gravity * age * age;
+              vec3 vel = v0 * e + gravity * age;
+              vec3 ph = aSeed2.wyz * 43.98;
+              p += turbulence * vec3(sin(age * 1.3 + ph.x) + 0.5 * sin(age * 2.9 + ph.y),
+                sin(age * 1.1 + ph.y) + 0.5 * sin(age * 3.7 + ph.z), sin(age * 1.7 + ph.z) + 0.5 * sin(age * 2.3 + ph.x));
+              vec4 view = modelViewMatrix * vec4(p, 1.0);
+              vec3 vv = (modelViewMatrix * vec4(vel, 0.0)).xyz;
+              float r0 = mix(size.x, size.y, fract(aSeed.x * 7.13 + aSeed2.x));
+              float r = r0 + blur * abs(-view.z - focus) / 1000.0; // circle of confusion, px
+              float lv = length(vv.xy);
+              vec2 along = lv > 1e-3 ? vv.xy / lv : vec2(1.0, 0.0), across = vec2(-along.y, along.x);
+              float hl = r + 0.5 * lv * streak;
+              vec2 q = vec2(position.x * hl, position.y * r);
+              view.xy += along * q.x + across * q.y;
+              gl_Position = projectionMatrix * view;
+              vQ = q; vHl = hl; vR = r; vU = u;
+              // The same light over a bigger disc or a longer streak: dimmer per pixel.
+              vEnergy = (r0 * r0) / (r * r) * mix(1.0, r / hl, 0.5);
+            }`,
+          fragmentShader: `
+            uniform vec3 hot, cold; uniform float intensity, cooling;
+            varying vec2 vQ; varying float vHl, vR, vU, vEnergy;
+            void main() {
+              float d = length(vec2(max(abs(vQ.x) - (vHl - vR), 0.0), vQ.y)) / vR;
+              if (d > 1.0) discard;
+              float a = exp(-4.0 * d * d) * (1.0 - smoothstep(0.75, 1.0, d));
+              float fade = smoothstep(0.0, 0.04, vU) * (1.0 - smoothstep(0.55, 1.0, vU));
+              vec3 c = mix(hot, cold, smoothstep(0.0, cooling, vU)); // white-hot, then its colour
+              gl_FragColor = vec4(c * (a * fade * vEnergy * intensity), 0.0);
+            }`,
+          transparent: true, depthWrite: false, depthTest: true,
+          blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+          blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.frustumCulled = false; // instances move in the shader: the geometry's bounds mean nothing
+        Object.defineProperty(mesh, 'time', { get: () => material.uniforms.time.value, set: (t) => { material.uniforms.time.value = num(t, 'particles time', 0); } });
+        scene.add(mesh);
+        return mesh;
+      }
+
       // What determines the picture, read off the scene graph: every visible object's world
       // matrix, its material's colours, opacity and uniforms, dynamic buffers, instances,
       // morphs, the camera and each video texture's source frame. Geometry and materials made
@@ -312,7 +427,7 @@
       }
       const layer = k.canvas(canvas, { paint });
 
-      return { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, draw };
+      return { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, draw };
     }
 
     return Object.assign(k, { cube, flip, orbit, ring, world });

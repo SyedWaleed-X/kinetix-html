@@ -194,7 +194,7 @@ exists before `K.edit`, so it can size the edit).
   it as its own `k.canvas`/`k.video` layer. A `k.canvas` needs `key: [what determines it]`.
 - Type (§6.8): the library families by name, no `<link>`; two families, three weights max.
 - Speed (§6.9): read the export's `ms_per_frame` and `notes`.
-- 3D (§6.10): `s.camera`, draws take `z rx ry cull shade`; `k.cube(p)`, `k.flip(p)`, `k.ring(i, n)`,
+- 3D + light (§6.10; asked for 3D or cool effects: PLAYBOOK §20 first): `s.camera`, draws take `z rx ry cull shade`; `k.cube(p)`, `k.flip(p)`, `k.ring(i, n)`,
   `k.orbit({})`; `k.world(THREE)`; `k.camera()` = the default camera; `k.wait(promise)` holds
   frame 0 (fonts, models).
 
@@ -450,7 +450,7 @@ encode floor is ~3.5 ms/frame (~270-310 fps); everything above it is your edit's
   pixel (simple 1080p edits 17-42 fps, blur/halation-heavy ~1.4 fps): preview at 720p,
   drop passes nobody sees. 4K exports work (encoder-bound: ~35 fps at 4K60 on NVENC).
 
-### 6.10 3D: layers, camera, world (ADR-119; worked example: `examples/space/edit.html`)
+### 6.10 3D and light: layers, camera, world, particles, bloom (ADR-119, ADR-120; example `examples/oath`)
 One space for everything, After Effects' axes: x right, y down (px), z away from the viewer.
 The default camera sees z 0 exactly as 2D, so 3D is opt-in per draw and costs nothing elsewhere.
 - **3D layers:** any `s.draw` takes `z`, `rx`, `ry` (deg; `rotation` is z), plus `cull: true`
@@ -477,6 +477,15 @@ The default camera sees z 0 exactly as 2D, so 3D is opt-in per draw and costs no
   - Default light: a studio environment (PBR looks right with no lights); `light: false` off.
   - Cache key = the scene graph (matrices, materials, uniforms, `DynamicDrawUsage` buffers,
     instances, camera, video frames). Any code change re-renders its segments.
+- **Particles:** `w.particles(kind, {at, count, box, dir, spread, speed, gravity, drag, life,
+  size, streak, turbulence, focus, blur, hot, cold, cooling, intensity, seed})`, kind `'sparks'`
+  (a burst at `.time = 0`), `'embers'`, `'dust'`, `'bokeh'` (streams, full on frame 0). Set
+  `.time` (s) each frame; closed form in time, so any frame renders alone. Additive light;
+  `focus` = px from the camera (bokeh grows away from it). `.visible = false` outside its span.
+- **Bloom:** `s.bloom({threshold, knee, intensity, radius, tint})` over what is drawn so far
+  (6-level mip chain, ~1 ms). Keep the threshold above the type and the sky.
+- **Light in post:** `kx_rays(uv, light, threshold, length, decay, tint)` (shafts from `light`,
+  uv, may be off-frame) and `kx_anamorph(uv, threshold, widthPx, tint)` return light to ADD.
 - **Speed (measured, 3060, 1080p):** a world with footage on a PBR mesh + 3D type 4.4 ms/frame
   (2D base 4.5). One `k.video` per simultaneous playhead: six cards from one clip 18.9 ms
   -> 2.0 ms/frame of decode.

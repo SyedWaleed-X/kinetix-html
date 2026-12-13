@@ -117,6 +117,7 @@
 - ADR-116 One writer: a locked revisioned authored log, undo a per-author cursor, cut ids, SSE, cache prune
 - ADR-118 Beat truth = Beat This! (beats + downbeats), checked on the export; never a hand-fit grid
 - ADR-119 3D = one camera space: layers as homographies in the runtime, three.js through the same camera
+- ADR-120 Light: mip-chain bloom in the runtime, stateless GPU particles in k.world, rays/anamorph as toolkit
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1078,3 +1079,16 @@ Rejected: three.js for footage cards (no frame-exact decode, double context cost
 sharing one GL context with three (state leaks); a depth-buffered mix of layers and meshes
 (painter's order + cull + `s.project` sorting covers AMV use).
 Revisit: when layers must intersect meshes in depth, or when three is bumped past r170.
+
+**ADR-120: Light is the 3D floor (2026-12-13, V12-30, the user's reference)**
+Decision: `s.bloom` is a runtime pass (soft-knee threshold normalised over what lies above it,
+6 half-float levels, tent upsample); `w.particles` are stateless GPU instances whose place is a
+closed form of (seed, time), drawn as velocity streaks with depth-of-field and added as light
+(alpha 0); `kx_rays` / `kx_anamorph` are toolkit functions returning light to add.
+Why: frame by frame, the user's floor edit gets its depth from light (sparks, embers, shafts,
+glow) around the footage, not from cards; the cube/ring demo was called slop. Stateless
+particles keep frames pure and seekable (a frame drawn after a later one is identical: tested).
+A plain subtracted threshold left a white dot 0.2 of its light in 8-bit (measured: no glow).
+Rejected: three's UnrealBloomPass (world-only, breaks alpha); simulated (stateful) particles
+(not seekable, every change re-renders all).
+Revisit: an HDR/linear frame (V12) makes the threshold physical; >200K particles.
