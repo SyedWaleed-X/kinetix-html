@@ -2023,7 +2023,7 @@
     }
     async function measure(frames, plates) {
       const W = WIDTH, H = HEIGHT, STRIDE = 3, BINS = 1024, GRID_X = 32, GRID_Y = 18;
-      const full = new Uint8Array(W * H * 4), plate = new Uint8Array(W * H * 4);
+      const full = new Uint8Array(W * H * 4), plate = new Uint8Array(W * H * 4), glyphs = new Uint8Array(W * H * 4), inked = new Uint8Array(W * H * 4);
       const linear = Float32Array.from({ length: 256 }, (_, i) => {
         const c = i / 255;
         return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -2044,6 +2044,14 @@
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, full);
         execute(commands.filter((c) => !isHtml(c)), f);
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, plate);
+        // Where the glyphs are: the type layers alone over black, no passes. Light the type
+        // drives elsewhere (bloom, rays, a glow pass) differs between full and plate too, but
+        // it is not type: counting it scored a lit title behind a cut-out as dim (2026-12-13).
+        // Over black and over white: light ink shows on one, dark ink on the other.
+        execute([{ op: 'clear', color: [0, 0, 0] }, ...commands.filter(isHtml)], f);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, glyphs);
+        execute([{ op: 'clear', color: [1, 1, 1] }, ...commands.filter(isHtml)], f);
+        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, inked);
         gpuConfirmed(f);
         const textHist = new Uint32Array(BINS), plateHist = new Uint32Array(BINS);
         const grid = new Uint32Array(GRID_X * GRID_Y);
@@ -2052,6 +2060,7 @@
           for (let x = 0; x < W; x += STRIDE) {
             const i = (y * W + x) * 4;
             samples++;
+            if (glyphs[i] + glyphs[i + 1] + glyphs[i + 2] < 60 && inked[i] + inked[i + 1] + inked[i + 2] > 705) continue; // not on a glyph
             // ~20 levels per channel: type cores, not a halo of glow or anti-aliasing.
             if (Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1])
               + Math.abs(full[i + 2] - plate[i + 2]) < 60) continue;

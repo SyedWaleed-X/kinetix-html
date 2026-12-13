@@ -482,6 +482,19 @@ The default camera sees z 0 exactly as 2D, so 3D is opt-in per draw and costs no
   (a burst at `.time = 0`), `'embers'`, `'dust'`, `'bokeh'` (streams, full on frame 0). Set
   `.time` (s) each frame; closed form in time, so any frame renders alone. Additive light;
   `focus` = px from the camera (bokeh grows away from it). `.visible = false` outside its span.
+- **Forms** (all in `w.scene` already; `.visible` shows them; closed forms of time):
+  - `w.footage(src, {depth, amount, cut, grid, overscan})`: a flat shot as REAL geometry from
+    its `kinetix depth` pass; the camera dollies, orbits (<= 5 deg), dolly-zooms (`pos` back +
+    `zoom` up) inside it. Tears at depth edges are cut per pixel and filled by a soft far copy.
+    `.look({exposure, saturation, tint, rolloff})` grades it alone; set
+    `g.userData.color.userData.frame = g.userData.depth.userData.frame = n` to pick frames.
+  - `w.shatter(texture, {at, pieces, force, toward, spin, gravity, thickness, edge})`: Voronoi
+    shards, denser at `at`, thrown from it at `.time` 0 (whole before). Show the next shot behind.
+  - `w.writeOn(text, {font, size, width, color, intensity, tip})`: glyph outlines drawn in light,
+    `.progress` 0..1, hot tip. Set `.material.depthTest = false` to float it over a mesh.
+  - `w.letters(text, {font, size, depth, tracking, material})`: one mesh per letter
+    (`children[i]`, `userData.home`): fly each in on its own beat.
+  - Only clips a visible object samples are decoded each frame (8 idle clips cost 173 s -> 9.8 s).
 - **Bloom:** `s.bloom({threshold, knee, intensity, radius, tint})` over what is drawn so far
   (6-level mip chain, ~1 ms). Keep the threshold above the type and the sky.
 - **Light in post:** `kx_rays(uv, light, threshold, length, decay, tint)` (shafts from `light`,

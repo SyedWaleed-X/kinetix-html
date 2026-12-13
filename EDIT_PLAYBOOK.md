@@ -752,6 +752,13 @@ one ambient stream far + a few near and soft; a burst per big hit at a real plac
 (the blade, the impact). 4. Finish pass: rays, anamorph, flash, vignette, grain, bars; bloom
 before it. 5. Retime where the source goes dead (a frame-filling dark close-up): hang the good
 frames in slow motion on the hit; do not fight dead footage with more light.
+**The 3D vocabulary (FORGE, `../kinetix-work/forge`, 2026-12-13), each on a beat and a reason:**
+real 3D on a flat shot (`w.footage`: slow dolly-in for grief, a <= 5 deg orbit to show what he
+holds, a vertigo dolly-zoom for dread, a rush into the face before the drop); a name written in
+light while the subject holds it (`w.writeOn`); the drop as the frame shattering toward the lens
+with the next shot burning behind it (`w.shatter` + sparks + flash); molten letters landing on a
+tightening stagger (`w.letters`, emissive metal, not flat grey); a camera kick on every beat.
+Arc: a cold, dark, desaturated build (`.look`) so warm light reads, then colour on the drop.
 **Slop bans (each seen in our own spike frames, 2026-12-13):** flat grey cards on black; a 3D
 move with no beat or story reason (cube on every cut); bloom over a white sky (the frame blows
 out); white sparks that never cool; a uniform spark pincushion (vary size and speed, fewer);

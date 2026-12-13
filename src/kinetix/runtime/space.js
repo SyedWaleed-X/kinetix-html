@@ -105,6 +105,7 @@
       const camera = new THREE.PerspectiveCamera(50, W / H, num(o.near, 'world near', 5), num(o.far, 'world far', 200000));
       const at = (x, y, z = 0) => new THREE.Vector3(x - W / 2, H / 2 - y, -z);
       const videos = []; // { texture, clip, start, frame }
+      const covers = []; // forms that fit a clip's picture once its size is known
       const loads = []; // fonts, models, the environment: all in before the compile
       const load = (promise) => { loads.push(promise); return promise; };
       // Compile every material before frame 0, on the driver's threads: compiled at first use,
@@ -141,11 +142,12 @@
         raw.flipY = false; // a VideoFrame with UNPACK_FLIP_Y is slow too: the pass flips it
         raw.generateMipmaps = false;
         raw.minFilter = THREE.LinearFilter;
-        const target = new THREE.WebGLRenderTarget(2, 2, { colorSpace: THREE.SRGBColorSpace, depthBuffer: false });
+        // data: a depth or matte video: values kept as they are (no colour decode, no sRGB target).
+        const target = new THREE.WebGLRenderTarget(2, 2, { colorSpace: v.data ? THREE.NoColorSpace : THREE.SRGBColorSpace, depthBuffer: false });
         target.texture.generateMipmaps = true;
         target.texture.minFilter = THREE.LinearMipmapLinearFilter;
         target.texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-        const entry = { raw, target, clip, start: num(v.start, 'video start', 0), frame: 0 };
+        const entry = { raw, target, clip, start: num(v.start, 'video start', 0), frame: 0, data: Boolean(v.data) };
         target.texture.userData.kxVideo = entry;
         videos.push(entry);
         return target.texture;
@@ -153,13 +155,14 @@
       function toSrgbTarget(entry, frame) {
         if (!convert.scene) {
           convert.material = new THREE.ShaderMaterial({
-            uniforms: { raw: { value: null } },
+            uniforms: { raw: { value: null }, decode: { value: 1 } },
             vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
             // Rows arrive top first: flip. Decode sRGB here; the sRGB target encodes on write.
-            fragmentShader: `uniform sampler2D raw; varying vec2 vUv;
+            fragmentShader: `uniform sampler2D raw; uniform float decode; varying vec2 vUv;
               void main() {
                 vec3 c = texture2D(raw, vec2(vUv.x, 1.0 - vUv.y)).rgb;
-                gl_FragColor = vec4(mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)), 1.0);
+                vec3 linear = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+                gl_FragColor = vec4(mix(c, linear, decode), 1.0);
               }`,
             depthTest: false, depthWrite: false,
           });
@@ -172,6 +175,7 @@
         entry.raw.image = frame;
         entry.raw.needsUpdate = true;
         convert.material.uniforms.raw.value = entry.raw;
+        convert.material.uniforms.decode.value = entry.data ? 0 : 1;
         renderer.setRenderTarget(entry.target);
         renderer.render(convert.scene, convert.camera);
         renderer.setRenderTarget(null);
@@ -204,6 +208,7 @@
           mesh.geometry.dispose();
           mesh.geometry = geometry;
         }));
+        scene.add(mesh);
         return mesh;
       }
 
@@ -217,6 +222,7 @@
           group.userData.clips = gltf.animations;
           group.userData.mixer = new THREE.AnimationMixer(gltf.scene);
         }));
+        scene.add(group);
         return group;
       }
       function pose(group, name, seconds) {
@@ -344,6 +350,315 @@
         return mesh;
       }
 
+      // ---- forms: footage made 3D, shattered, light written, type by the letter --------------
+      // All closed forms of their uniforms (time, progress): seekable like particles.
+      const mulberry = (seed) => {
+        let s = (seed * 2654435761) >>> 0;
+        return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+      };
+      // A clip's picture covering a w x h card (uv scale + offset for a 'cover' fit).
+      const coverOf = (entry, w, h) => {
+        const n = entry.clip.naturalSize, a = n[0] / n[1], b = w / h;
+        return a > b ? new THREE.Vector4(b / a, 1, (1 - b / a) / 2, 0) : new THREE.Vector4(1, a / b, 0, (1 - a / b) / 2);
+      };
+      const entryOf = (texture, name) => {
+        const entry = texture && texture.userData.kxVideo;
+        if (!entry) throw new Error(`${name}: expected a texture from w.video(src)`);
+        return entry;
+      };
+
+      // Footage as real geometry: a grid displaced towards the camera by its depth pass
+      // (kinetix depth: white = near), so the camera can orbit, dolly and fly into a flat
+      // shot. Where depth jumps (an outline) the stretched triangles are dropped and a far,
+      // dilated copy behind fills the tear. amount: px between depth 0 and 1. cut: the depth
+      // step per grid cell treated as a tear (0.04-0.1). Keep orbits within ~8-12 degrees.
+      function footage(src, o = {}) {
+        if (!o.depth) throw new Error("world.footage: needs { depth: 'depth/x.mp4' } (kinetix depth); for a flat card use a k.video draw");
+        const color = video(src, { start: o.start ?? 0 }), depthTex = video(o.depth, { start: o.depthStart ?? 0, data: true });
+        // Overscan: an orbit or a dolly shows past the frame's edge (12 % covers ~10 degrees).
+        const over = num(o.overscan, 'footage overscan', 1.12), w = num(o.w, 'footage w', W) * over, h = num(o.h, 'footage h', H) * over;
+        const cols = Math.round(num(o.grid, 'footage grid', 320)), rows = Math.max(2, Math.round(cols * h / w));
+        const geometry = new THREE.PlaneGeometry(w, h, cols, rows);
+        const uniforms = {
+          map: { value: color }, depth: { value: depthTex }, amount: { value: num(o.amount, 'footage amount', 420) },
+          cut: { value: num(o.cut, 'footage cut', 0.06) }, cell: { value: new THREE.Vector2(1 / cols, 1 / rows) },
+          cover: { value: new THREE.Vector4(1, 1, 0, 0) }, far: { value: 0 }, exposure: { value: num(o.exposure, 'footage exposure', 1) },
+          texel: { value: new THREE.Vector2(1 / 1024, 1 / 576) },
+          saturation: { value: num(o.saturation, 'footage saturation', 1) }, tint: { value: new THREE.Vector3(1, 1, 1) }, rolloff: { value: 0 },
+        };
+        const vertexShader = `
+          uniform sampler2D depth; uniform float amount, cut, far; uniform vec2 cell; uniform vec4 cover;
+          varying vec2 vUv; varying float vTear;
+          float d(vec2 uv) { return texture2D(depth, cover.xy * uv + cover.zw).r; }
+          void main() {
+            vUv = cover.xy * uv + cover.zw;
+            float c = d(uv);
+            // The steepest step to a neighbour: an outline, where the mesh would stretch.
+            float step = max(max(abs(d(uv + vec2(cell.x, 0.0)) - c), abs(d(uv - vec2(cell.x, 0.0)) - c)),
+                             max(abs(d(uv + vec2(0.0, cell.y)) - c), abs(d(uv - vec2(0.0, cell.y)) - c)));
+            vTear = step / cut;
+            // The far copy: every point pushed to the shot's farthest depth around it (dilated
+            // background), so tears show what plausibly lies behind, not black.
+            float z = far > 0.5 ? min(min(d(uv + 6.0 * cell), d(uv - 6.0 * cell)), c) - 0.05 : c;
+            vec3 p = position + vec3(0.0, 0.0, (z - 0.5) * amount);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          }`;
+        const fragmentShader = `
+          uniform sampler2D map; uniform sampler2D depth; uniform float far, exposure, cut, saturation, rolloff; uniform vec2 texel; uniform vec3 tint;
+          varying vec2 vUv; varying float vTear;
+          void main() {
+            if (far < 0.5 && vTear > 0.5) {
+              // Per pixel, not per grid cell: drop exactly where the depth image itself jumps,
+              // so a torn outline follows the subject, not a staircase of triangles.
+              float c0 = texture2D(depth, vUv).r;
+              float step = max(max(abs(texture2D(depth, vUv + vec2(texel.x, 0.0)).r - c0), abs(texture2D(depth, vUv - vec2(texel.x, 0.0)).r - c0)),
+                               max(abs(texture2D(depth, vUv + vec2(0.0, texel.y)).r - c0), abs(texture2D(depth, vUv - vec2(0.0, texel.y)).r - c0)));
+              if (step > cut * 0.35) discard;
+            }
+            // The far copy is what lies behind: soft (a blurred mip) as a long lens would see it.
+            vec4 c = far > 0.5 ? texture2D(map, vUv, 3.5) * 0.85 : texture2D(map, vUv);
+            vec3 g = mix(vec3(dot(c.rgb, vec3(0.2126, 0.7152, 0.0722))), c.rgb, saturation);
+            g *= exposure * tint;
+            g = g / (1.0 + rolloff * g) * (1.0 + rolloff); // highlights roll off instead of clipping
+            gl_FragColor = vec4(g, 1.0);
+            #include <colorspace_fragment>
+          }`;
+        const make = (isFar) => {
+          const material = new THREE.ShaderMaterial({ uniforms: THREE.UniformsUtils.clone(uniforms), vertexShader, fragmentShader });
+          material.uniforms.map.value = color; material.uniforms.depth.value = depthTex; material.uniforms.far.value = isFar ? 1 : 0;
+          return new THREE.Mesh(geometry, material);
+        };
+        const group = new THREE.Group();
+        const back = make(true), front = make(false);
+        back.position.z = -2; // a hair behind: never fights the front copy
+        group.add(back, front);
+        group.userData.kxCover = () => {
+          const cover = coverOf(entryOf(color, 'world.footage'), w, h);
+          const n = entryOf(depthTex, 'world.footage').clip.naturalSize;
+          for (const m of [back, front]) { m.material.uniforms.cover.value.copy(cover); m.material.uniforms.texel.value.set(2 / n[0], 2 / n[1]); }
+        };
+        covers.push(group.userData.kxCover);
+        Object.defineProperty(group, 'amount', { get: () => front.material.uniforms.amount.value,
+          set: (v) => { for (const m of [back, front]) m.material.uniforms.amount.value = num(v, 'footage amount', 0); } });
+        Object.assign(group.userData, { color, depth: depthTex });
+        // A grade for this shot alone (linear light): group.look({ exposure, saturation, tint: [r, g, b],
+        // rolloff }) (rolloff 0..3: how softly highlights compress instead of clipping).
+        group.look = (l = {}) => {
+          for (const m of [back, front]) {
+            const u = m.material.uniforms;
+            if (l.exposure !== undefined) u.exposure.value = num(l.exposure, 'look exposure', 1);
+            if (l.saturation !== undefined) u.saturation.value = num(l.saturation, 'look saturation', 1);
+            if (l.tint !== undefined) u.tint.value.set(...l.tint);
+            if (l.rolloff !== undefined) u.rolloff.value = num(l.rolloff, 'look rolloff', 0);
+          }
+          return group;
+        };
+        scene.add(group); // every w.* form is in w.scene already: show and hide it with .visible
+        return group;
+      }
+
+      // Footage (or any texture) broken into thick Voronoi shards that fly from `at` (layer px)
+      // at `time` 0 (before 0: whole). pieces 40-300; force px/s; spin turns/s; gravity px/s^2.
+      // The front face shows the picture; the edges are dark glass that catches the light.
+      function shatter(texture, o = {}) {
+        const w = num(o.w, 'shatter w', W), h = num(o.h, 'shatter h', H), n = Math.round(num(o.pieces, 'shatter pieces', 120));
+        if (!(n >= 2 && n <= 2000)) throw new Error(`world.shatter pieces: 2..2000, got ${o.pieces}`);
+        const rand = mulberry(num(o.seed, 'shatter seed', 7));
+        const hit = o.at ? [o.at[0] - W / 2, H / 2 - o.at[1]] : [0, 0]; // impact, in the card's plane
+        // Seeds denser near the impact: small shards where it broke, big ones far away.
+        const seeds = [];
+        for (let i = 0; i < n; i++) {
+          const r = Math.pow(rand(), 0.6) * Math.hypot(w, h) * 0.6, a = rand() * Math.PI * 2;
+          seeds.push([K.clamp(hit[0] + Math.cos(a) * r, -w / 2, w / 2), K.clamp(hit[1] + Math.sin(a) * r, -h / 2, h / 2)]);
+        }
+        // Each cell = the card clipped by the half-planes nearer its seed (O(n^2), done once).
+        const clip = (poly, [nx, ny, c]) => {
+          const out = [];
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i], b = poly[(i + 1) % poly.length];
+            const da = nx * a[0] + ny * a[1] - c, db = nx * b[0] + ny * b[1] - c;
+            if (da <= 0) out.push(a);
+            if ((da <= 0) !== (db <= 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+          }
+          return out;
+        };
+        const thick = num(o.thickness, 'shatter thickness', 18);
+        const pos = [], uv = [], nrm = [], centre = [], rnd = [];
+        seeds.forEach((s, i) => {
+          let poly = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
+          seeds.forEach((q, j) => {
+            if (i === j || poly.length < 3) return;
+            const nx = q[0] - s[0], ny = q[1] - s[1];
+            poly = clip(poly, [nx, ny, (nx * (q[0] + s[0]) + ny * (q[1] + s[1])) / 2]);
+          });
+          if (poly.length < 3) return;
+          const cx = poly.reduce((v, p) => v + p[0], 0) / poly.length, cy = poly.reduce((v, p) => v + p[1], 0) / poly.length;
+          const r4 = [rand(), rand(), rand(), rand()];
+          const push = (p, z, nv) => {
+            pos.push(p[0], p[1], z); uv.push(p[0] / w + 0.5, p[1] / h + 0.5); nrm.push(...nv); centre.push(cx, cy, 0); rnd.push(...r4);
+          };
+          for (let k2 = 1; k2 < poly.length - 1; k2++) { // the picture face (fan), and its back
+            for (const p of [poly[0], poly[k2], poly[k2 + 1]]) push(p, 0, [0, 0, 1]);
+            for (const p of [poly[0], poly[k2 + 1], poly[k2]]) push(p, -thick, [0, 0, -1]);
+          }
+          for (let k2 = 0; k2 < poly.length; k2++) { // the edges
+            const a = poly[k2], b = poly[(k2 + 1) % poly.length];
+            const e = [b[0] - a[0], b[1] - a[1]], len = Math.hypot(...e) || 1, nv = [e[1] / len, -e[0] / len, 0];
+            for (const [p, z] of [[a, 0], [b, 0], [b, -thick], [a, 0], [b, -thick], [a, -thick]]) push(p, z, nv);
+          }
+        });
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+        geometry.setAttribute('aCentre', new THREE.Float32BufferAttribute(centre, 3));
+        geometry.setAttribute('aRand', new THREE.Float32BufferAttribute(rnd, 4));
+        const material = new THREE.ShaderMaterial({
+          uniforms: {
+            map: { value: texture }, time: { value: -1 }, hit: { value: new THREE.Vector2(...hit) },
+            force: { value: num(o.force, 'shatter force', 900) }, spin: { value: num(o.spin, 'shatter spin', 1.2) },
+            gravity: { value: num(o.gravity, 'shatter gravity', 900) }, toward: { value: num(o.toward, 'shatter toward', 0.6) },
+            cover: { value: new THREE.Vector4(1, 1, 0, 0) }, edge: { value: new THREE.Vector3(...rgbOf(o.edge ?? 0x9fb4c8)) },
+          },
+          vertexShader: `
+            uniform float time, force, spin, gravity, toward; uniform vec2 hit; uniform vec4 cover;
+            attribute vec3 aCentre; attribute vec4 aRand;
+            varying vec2 vUv; varying vec3 vN; varying float vFace;
+            vec3 turn(vec3 v, vec3 axis, float a) { return v * cos(a) + cross(axis, v) * sin(a) + axis * dot(axis, v) * (1.0 - cos(a)); }
+            void main() {
+              vUv = cover.xy * uv + cover.zw; vFace = normal.z;
+              float t = max(time, 0.0);
+              vec2 away = aCentre.xy - hit; float dist = length(away) + 40.0;
+              // Near the impact: faster. Some shards come at the camera (toward), all fall.
+              vec3 vel = vec3(normalize(away + 1e-3) * force * (0.5 + aRand.x) * (260.0 / dist + 0.35),
+                              force * toward * (0.3 + aRand.y) * (260.0 / dist + 0.2));
+              vec3 axis = normalize(aRand.yzw - 0.5 + 1e-3);
+              float a = spin * 6.2831853 * t * (0.4 + aRand.x);
+              vec3 local = turn(position - aCentre, axis, a);
+              vec3 p = aCentre + local + vel * t + vec3(0.0, -0.5 * gravity * t * t, 0.0);
+              vN = normalize(normalMatrix * turn(normal, axis, a));
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+            }`,
+          fragmentShader: `
+            uniform sampler2D map; uniform vec3 edge; varying vec2 vUv; varying vec3 vN; varying float vFace;
+            void main() {
+              vec3 l = normalize(vec3(-0.4, 0.6, 0.7));
+              float lit = 0.55 + 0.45 * max(dot(vN, l), 0.0), rim = pow(1.0 - abs(vN.z), 3.0);
+              vec3 c = vFace > 0.5 ? texture2D(map, vUv).rgb * mix(1.0, lit, 0.6) : edge * (0.06 + 0.3 * lit);
+              gl_FragColor = vec4(c + edge * rim * 0.25, 1.0);
+              #include <colorspace_fragment>
+            }`,
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.frustumCulled = false;
+        if (texture.userData.kxVideo) covers.push(() => material.uniforms.cover.value.copy(coverOf(texture.userData.kxVideo, w, h)));
+        Object.defineProperty(mesh, 'time', { get: () => material.uniforms.time.value, set: (t) => { material.uniforms.time.value = num(t, 'shatter time', 0); } });
+        scene.add(mesh);
+        return mesh;
+      }
+
+      // Light that writes itself: every glyph outline of `text` traced in order as glowing
+      // strokes (Saber / Trim Paths). progress 0..1 = how much is drawn; a white-hot tip leads.
+      // font: a library family or a .ttf; size px; width px; colour hex. Bloom it.
+      function writeOn(string, o = {}) {
+        const size = num(o.size, 'writeOn size', 220), widthPx = num(o.width, 'writeOn width', 3);
+        const segs = []; // [x0, y0, x1, y1, s0, s1]: three's axes, arc length 0..1
+        const mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), null);
+        const material = new THREE.ShaderMaterial({
+          uniforms: { progress: { value: 0 }, width: { value: widthPx }, color: { value: new THREE.Vector3(...rgbOf(o.color ?? 0xffc878)) },
+            tip: { value: num(o.tip, 'writeOn tip', 0.03) }, intensity: { value: num(o.intensity, 'writeOn intensity', 1.6) } },
+          vertexShader: `
+            uniform float progress, width; attribute vec4 aSeg; attribute vec2 aArc;
+            varying vec2 vQ; varying float vLen, vArc;
+            void main() {
+              vec2 a = aSeg.xy, b = aSeg.zw, d = b - a; float len = max(length(d), 1e-3);
+              vec2 along = d / len, across = vec2(-along.y, along.x);
+              // Cut the segment where the writing has got to.
+              float f = clamp((progress - aArc.x) / max(aArc.y - aArc.x, 1e-6), 0.0, 1.0);
+              if (f <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+              b = a + d * f; len *= f;
+              vec2 mid = (a + b) * 0.5;
+              vec2 q = vec2(position.x * (len * 0.5 + width), position.y * width);
+              vec4 p = vec4(mid + along * q.x + across * q.y, 0.0, 1.0);
+              vQ = q; vLen = len * 0.5; vArc = mix(aArc.x, aArc.y, f * (position.x * 0.5 + 0.5));
+              gl_Position = projectionMatrix * modelViewMatrix * p;
+            }`,
+          fragmentShader: `
+            uniform float progress, width, tip, intensity; uniform vec3 color;
+            varying vec2 vQ; varying float vLen, vArc;
+            void main() {
+              float dd = length(vec2(max(abs(vQ.x) - vLen, 0.0), vQ.y)) / width;
+              if (dd > 1.0) discard;
+              float core = exp(-3.0 * dd * dd), hot = smoothstep(tip, 0.0, progress - vArc);
+              vec3 c = mix(color, vec3(1.0), 0.35 * core + 0.65 * hot) * core * intensity * (1.0 + 2.0 * hot);
+              gl_FragColor = vec4(c, 0.0);
+            }`,
+          transparent: true, depthWrite: false,
+          blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+          blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+        });
+        mesh.material = material;
+        mesh.frustumCulled = false;
+        load(Promise.all([fontOf(o.font ?? 'Instrument Serif')]).then(([font]) => {
+          // Outlines from the font's own glyph shapes, flattened to short segments.
+          const shapes = font.generateShapes(String(string), size);
+          const lines = [];
+          for (const shape of shapes) for (const path of [shape, ...shape.holes]) lines.push(path.getSpacedPoints(Math.max(24, Math.round(path.getLength() / 6))));
+          const box = new THREE.Box2();
+          for (const pts of lines) for (const p of pts) box.expandByPoint(p);
+          const c = box.getCenter(new THREE.Vector2());
+          let total = 0;
+          for (const pts of lines) for (let i = 1; i < pts.length; i++) total += pts[i].distanceTo(pts[i - 1]);
+          let run = 0;
+          for (const pts of lines) for (let i = 1; i < pts.length; i++) {
+            const l = pts[i].distanceTo(pts[i - 1]);
+            segs.push([pts[i - 1].x - c.x, pts[i - 1].y - c.y, pts[i].x - c.x, pts[i].y - c.y, run / total, (run + l) / total]);
+            run += l;
+          }
+          const g = mesh.geometry;
+          g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
+          g.setIndex([0, 1, 2, 2, 1, 3]);
+          g.setAttribute('aSeg', new THREE.InstancedBufferAttribute(new Float32Array(segs.flatMap((s) => s.slice(0, 4))), 4));
+          g.setAttribute('aArc', new THREE.InstancedBufferAttribute(new Float32Array(segs.flatMap((s) => s.slice(4))), 2));
+          g.instanceCount = segs.length;
+        }));
+        Object.defineProperty(mesh, 'progress', { get: () => material.uniforms.progress.value, set: (p) => { material.uniforms.progress.value = num(p, 'writeOn progress', 0); } });
+        scene.add(mesh);
+        return mesh;
+      }
+
+      // Type by the letter: a group of extruded letters laid out by the font's advances, each
+      // its own mesh (group.children[i] is letter i) to fly, turn and land on its own.
+      function letters(string, t = {}) {
+        const group = new THREE.Group();
+        const material = t.material ?? new THREE.MeshStandardMaterial({ color: t.color ?? 0xf1ece4, metalness: t.metalness ?? 0.3, roughness: t.roughness ?? 0.35 });
+        const chars = [...String(string)];
+        for (const ch of chars) { const m = new THREE.Mesh(new THREE.BufferGeometry(), material); m.userData.char = ch; group.add(m); }
+        load(Promise.all([fontOf(t.font ?? 'Anton'), import('three/addons/geometries/TextGeometry.js')]).then(([font, { TextGeometry }]) => {
+          const size = num(t.size, 'letters size', 160), scale = size / font.data.resolution;
+          const spacing = num(t.tracking, 'letters tracking', 0) * size;
+          const advance = (ch) => ((font.data.glyphs[ch] || font.data.glyphs['?'] || { ha: font.data.resolution * 0.5 }).ha * scale);
+          const width = chars.reduce((s, ch) => s + advance(ch) + spacing, -spacing);
+          let x = -width / 2;
+          group.children.forEach((m, i) => {
+            const ch = chars[i];
+            if (ch.trim()) {
+              const g = new TextGeometry(ch, { font, size, depth: num(t.depth, 'letters depth', size * 0.2), curveSegments: 8,
+                bevelEnabled: true, bevelThickness: size * 0.02, bevelSize: size * 0.015, bevelSegments: 3 });
+              g.computeBoundingBox();
+              const cx = (g.boundingBox.max.x + g.boundingBox.min.x) / 2;
+              g.translate(-cx, -size * 0.36, 0); // each letter turns about its own centre
+              m.geometry.dispose(); m.geometry = g;
+              m.position.x = x + cx;
+              m.userData.home = m.position.clone();
+            }
+            x += advance(ch) + spacing;
+          });
+        }));
+        scene.add(group);
+        return group;
+      }
+
       // What determines the picture, read off the scene graph: every visible object's world
       // matrix, its material's colours, opacity and uniforms, dynamic buffers, instances,
       // morphs, the camera and each video texture's source frame. Geometry and materials made
@@ -401,11 +716,23 @@
       function draw(s, opts = {}) {
         const { key, ...rest } = opts;
         syncCamera(s.view);
+        // Only the clips something visible samples are decoded this frame: decoding every
+        // w.video every frame cost an 8-clip edit 173 s for 12 s (measured, 2026-12-13).
+        const seen = new Set();
+        scene.traverseVisible((obj) => {
+          for (const m of [].concat(obj.material || [])) {
+            if (m.map) seen.add(m.map);
+            if (m.uniforms) for (const n in m.uniforms) { const val = m.uniforms[n].value; if (val && val.isTexture) seen.add(val); }
+          }
+        });
         for (const v of videos) {
+          v.active = seen.has(v.target.texture);
+          if (!v.active) continue;
           const frame = v.target.texture.userData.frame ?? v.clip.frameAt(s.frame, v.start);
           v.frame = Math.min(Math.max(Math.round(frame), 0), v.clip.frames - 1);
           v.target.texture.userData.kxFrame = `${v.clip.asset.key}@${v.frame}`;
         }
+        for (const fit of covers) fit();
         scene.updateMatrixWorld(true);
         // camera: false: the picture is already seen through the camera; never project it twice.
         s.draw(layer, { ...rest, camera: false, key: keyOf(key) });
@@ -416,6 +743,7 @@
         const frames = [];
         try {
           for (const v of videos) {
+            if (!v.active) continue;
             const frame = await v.clip.decode(v.frame);
             frames.push(frame);
             toSrgbTarget(v, frame);
@@ -427,7 +755,7 @@
       }
       const layer = k.canvas(canvas, { paint });
 
-      return { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, draw };
+      return { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, footage, shatter, writeOn, letters, draw };
     }
 
     return Object.assign(k, { cube, flip, orbit, ring, world });

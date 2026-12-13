@@ -98,3 +98,24 @@ def test_type_over_faces_is_caught_and_type_below_them_is_not(tmp_path: Path) ->
     below = api.review(str(edit("below", 540)))
     assert over.counts.get("type_over_face") == 1, over
     assert "type_over_face" not in below.counts, below
+
+
+def test_light_the_type_throws_is_not_counted_as_the_type(tmp_path: Path) -> None:
+    # White type on black, then a pass that pours dim light down from it (god rays, glow).
+    # That light changes with the type but is not type: white on black stays ~21:1. Counting
+    # it scored a lit title as unreadable (the oath edit, 2026-12-13).
+    folder = write(tmp_path / "rays", "s.fill(plate, { v: 0.0 });")
+    page = (folder / "edit.html").read_text(encoding="utf-8")
+    page = page.replace(
+        "    s.draw(stage);\n",
+        "    s.draw(stage);\n    s.post(rays);\n",
+    ).replace(
+        "  const stage = k.html('#stage');",
+        "  const stage = k.html('#stage');\n"
+        "  const rays = k.shader(`vec4 pixel(vec2 uv) { vec3 g = vec3(0.0);\n"
+        "    for (int i = 1; i <= 24; i++) g += texc(uv - vec2(0.0, float(i) * 0.016)).rgb;\n"
+        "    return vec4(tex(uv).rgb + g * 0.012, 1.0); }`);",
+    )
+    (folder / "edit.html").write_text(page, encoding="utf-8")
+    measured = export.measure_type(project.locate(folder), [(f, False) for f in range(0, 60, 15)])
+    assert measured and all(s["ratio"] > 15 for s in measured), measured

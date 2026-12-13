@@ -118,6 +118,7 @@
 - ADR-118 Beat truth = Beat This! (beats + downbeats), checked on the export; never a hand-fit grid
 - ADR-119 3D = one camera space: layers as homographies in the runtime, three.js through the same camera
 - ADR-120 Light: mip-chain bloom in the runtime, stateless GPU particles in k.world, rays/anamorph as toolkit
+- ADR-121 Forms: depth-mesh footage, Voronoi shatter, write-on light, per-letter type; lint masks glyphs
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1092,3 +1093,17 @@ A plain subtracted threshold left a white dot 0.2 of its light in 8-bit (measure
 Rejected: three's UnrealBloomPass (world-only, breaks alpha); simulated (stateful) particles
 (not seekable, every change re-renders all).
 Revisit: an HDR/linear frame (V12) makes the threshold physical; >200K particles.
+
+**ADR-121: Forms: flat footage made 3D, shattered, written in light (2026-12-13, V12-30)**
+Decision: `w.footage` displaces a grid by the depth pass, cuts tears per pixel from the depth
+image (not per grid cell: staircases) and fills them with a far, dilated, mip-blurred copy;
+`w.shatter` builds a Voronoi fracture once (half-plane clipping, seeds biased to the impact)
+and moves each extruded shard in closed form; `w.writeOn` traces glyph outlines (opentype via
+TTFLoader) as capsule segments revealed by arc length; `w.letters` lays out one mesh a letter.
+Every w.* form joins w.scene itself (`w.footage` did not: an edit drew six black shots). The
+world decodes only clips a visible material samples (173 s -> 9.8 s on a 12 s, 8-clip edit).
+Type contrast is measured only on glyph pixels (rendered over black and white): light the
+type drives (bloom, rays) had been counted as dim type.
+Why: the user's floor needs 3D that comes from the footage itself; research (3D Ken Burns,
+Shih 2020 LDI) agrees on torn edges + a background layer and small eased moves.
+Revisit: a learned inpainting (LaMa) for larger orbits; per-letter SDF glow; lint grid -> Beat This! (V11-03).
