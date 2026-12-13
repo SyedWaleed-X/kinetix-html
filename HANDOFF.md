@@ -8,7 +8,7 @@
 - **Proof:** `tests/test_space.py` (7 known answers; 3 mutants killed). `examples/space` review
   100 via MCP. Speed: SKILL 6.10.
 - **Pre-read:** 30K full.
-- **User's floor (2026-12-13):** `../kinetix-work/refs/e33_ref.mp4` (yt wMBslVGXyrQ). Its 3D is
+- **User's floor (2026-12-13):** `../kinetix-work/refs/e33_ref.mp4` (yt). Its 3D is
   compositing in depth: 3D particle sparks/embers with streaks + bokeh, real bloom, god rays,
   write-on light strokes, title behind subject + CA, letterbox, per-section grade.
   Spike frames = slop. BUILD NEXT: `w.particles` (seekable GPU), `s.bloom` (mip chain), `kx_rays`,
