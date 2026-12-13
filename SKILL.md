@@ -196,7 +196,7 @@ exists before `K.edit`, so it can size the edit).
 - Speed (§6.9): read the export's `ms_per_frame` and `notes`.
 - 3D + light (§6.10; asked for 3D or cool effects: PLAYBOOK §20 first): `s.camera`, draws take `z rx ry cull shade`; `k.cube(p)`, `k.flip(p)`, `k.ring(i, n)`,
   `k.orbit({})`; `k.world(THREE)`; `k.camera()` = the default camera; `k.wait(promise)` holds
-  frame 0 (fonts, models).
+  frame 0. Named (§6.11): `k.move(name, p)`, `k.transition(s, name, q, a, b)`, `k.cuts(shots)`.
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
@@ -501,4 +501,35 @@ The default camera sees z 0 exactly as 2D, so 3D is opt-in per draw and costs no
   uv, may be off-frame) and `kx_anamorph(uv, threshold, widthPx, tint)` return light to ADD.
 - **Speed (measured, 3060, 1080p):** a world with footage on a PBR mesh + 3D type 4.4 ms/frame
   (2D base 4.5). One `k.video` per simultaneous playhead: six cards from one clip 18.9 ms
-  -> 2.0 ms/frame of decode.
+  -> 2.0 ms/frame of decode. A world clip held on one frame decodes once (a depth shot 117 -> 224 fps).
+
+### 6.11 Named moves, transitions and the cut list (ADR-122; example `../kinetix-work/ash`)
+The vocabulary, so an agent asks for an idea by name and gets the measured version. Every name
+is a pure function of its progress; unknown names fail loudly with the list.
+- **Moves** `k.move(name, p, {amount, at, seed})` -> a camera for `s.camera`; p 0..1 across the
+  shot (linear: each move eases itself); amount 1 = the measured default, 0.5 gentle, 2 violent.
+  `still push dolly pull rush orbit arc vertigo crane drop truck roll spiral float`. Defaults stay
+  inside what flat footage survives (orbits ~5 deg, dollies a fifth of the camera distance);
+  `vertigo` holds the subject's plane (zoom tracks distance) while the world behind swims.
+- **Transitions** `k.transition(s, name, q, [resA, optsA], [resB, optsB], opts)`: both shots for
+  one frame; q 0..1, **the cut (first frame of B) at q = 0.5: centre it on the beat**. q 0 is
+  exactly A, q 1 exactly B (tested per pixel).
+  - 3D (each draw keeps its own shader): `cube {dir}`, `flip {axis}`, `tunnel {depth}` (A flies
+    past the lens, B was waiting far behind), `spin {dir, angle}`, `door`, `swing {dir}`, `drop`
+    (A tips back on its bottom edge), `carousel {dir, radius}`, `slide {dir}`, `cut`.
+  - Lens (one draw: B through the shader, A its `from` texture; b may not carry its own shader:
+    grade in `s.post`): `whip {angle, travel}`, `zoom {at, amount}`, `luma {soft, invert}`,
+    `glitch {amount}`, `lens {amount}`, `shockwave {at, width, amount}`, `flash {color}`,
+    `burn {color}` (film burn from A's highlights).
+  - **`depth {depth: k.video(A's depth pass), depthStart, color, near, soft, across, dir}`**: a
+    blade of light travels through A's REAL depth; what is behind it is already B, so the world
+    turns over first and the subject last (`near: true` reverses). Ours alone: no plugin has it.
+- **`k.cuts(shots, {end})`**: `shots = [{ at: editFrame, in: ['cube', {...}], len: 12, ...yours }]`;
+  `.at(f)` -> `{i, shot, since, len, p, t}` (t = the transition owning f: `{name, q, a, b}`);
+  `.draw(s, (shot, since, info) => [res, opts] | null)` draws the shot or the transition (null =
+  you drew it, e.g. a `w.footage` shot; inside a transition, `info.transition` is set: return a
+  flat stand-in so the transition has both sides).
+- **`w.dust(src, {depth, dir, wind, amount, glow, step, seed})`**: the shot as a point cloud in its
+  own depth that lets go along `dir` (near things first) and blows away as ash wisps with ~14 %
+  embers; `.progress` 0 = the whole picture (tested), 1 = gone. Draw the next shot BEFORE
+  `w.draw`: it shows through. Signature moments only (an ending, a death, a memory).

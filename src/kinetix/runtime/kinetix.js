@@ -1440,11 +1440,16 @@
           const content = layerState(r, clock.frame).id;
           if (content !== r.uploaded && !stale.includes(r)) { stale.push(r); r.next = content; }
         } else {
+          // A canvas layer (k.world's three.js, a 2D canvas): its paint and upload count as
+          // waiting for pictures, like a video frame (they were in no phase: a world edit
+          // reported 2.3 ms of a 7.8 ms frame).
+          const t0 = real.now();
           if (r.paint && !painting.has(r)) { painting.add(r); await r.paint(); }
           r.texture ||= newTexture();
           uploading(r.texture, true);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, r.source);
           u.texture = r.texture;
+          prof.video += real.now() - t0;
         }
       }
       if (stale.length) {

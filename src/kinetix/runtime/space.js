@@ -457,6 +457,100 @@
         return group;
       }
 
+      // Footage as a cloud of points in its own depth that lets go and blows away as glowing
+      // dust (progress 0: the whole picture; 1: all gone). Draw the next shot BEFORE w.draw:
+      // it shows through the holes. A ragged front sweeps along `dir` (layer axes, [1, 0] =
+      // left to right) and near things go first; each grain heats to `glow` as it breaks, then
+      // drifts on a curling wind toward the lens and cools out. step: px between points (2
+      // = 518K points at 1080p). amount: depth relief in px. wind: px the dust travels.
+      function dust(src, o = {}) {
+        if (!o.depth) throw new Error("world.dust: needs { depth: 'depth/x.mp4' } (kinetix depth)");
+        const color = video(src, { start: o.start ?? 0 }), depthTex = video(o.depth, { start: o.depthStart ?? 0, data: true });
+        const step = num(o.step, 'dust step', 2), w = num(o.w, 'dust w', W), h = num(o.h, 'dust h', H);
+        const cols = Math.round(w / step), rows = Math.round(h / step), n = cols * rows;
+        if (!(n > 0 && n <= 2500000)) throw new Error(`world.dust: ${n} points; step ${step} is too fine (max 2.5M)`);
+        const rand = mulberry(Math.round(num(o.seed, 'dust seed', 1)));
+        const grid = new Float32Array(n * 2), rnd = new Float32Array(n * 3);
+        for (let j = 0, i = 0; j < rows; j++) for (let c = 0; c < cols; c++, i++) {
+          grid[i * 2] = (c + 0.5) / cols; grid[i * 2 + 1] = 1 - (j + 0.5) / rows;
+          rnd[i * 3] = rand(); rnd[i * 3 + 1] = rand(); rnd[i * 3 + 2] = rand();
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); // placed in the shader
+        geometry.setAttribute('grid', new THREE.BufferAttribute(grid, 2));
+        geometry.setAttribute('rnd', new THREE.BufferAttribute(rnd, 3));
+        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e7); // moves in the shader: never frustum-culled
+        const dir = o.dir ?? [1, 0], len = Math.hypot(dir[0], dir[1]) || 1;
+        const glow = rgbOf(o.glow ?? 0xff7a2a);
+        const material = new THREE.ShaderMaterial({
+          transparent: true, depthWrite: false, premultipliedAlpha: true,
+          uniforms: {
+            map: { value: color }, depth: { value: depthTex }, cover: { value: new THREE.Vector4(1, 1, 0, 0) },
+            progress: { value: 0 }, amount: { value: num(o.amount, 'dust amount', 360) }, size: { value: new THREE.Vector2(w, h) },
+            dir: { value: new THREE.Vector2(dir[0] / len, -dir[1] / len) }, wind: { value: num(o.wind, 'dust wind', 900) },
+            glow: { value: new THREE.Vector3(...glow) }, pointPx: { value: step * 1.5 * ZOOM }, exposure: { value: num(o.exposure, 'dust exposure', 1) },
+          },
+          vertexShader: `
+            attribute vec2 grid; attribute vec3 rnd;
+            uniform sampler2D map, depth; uniform vec4 cover; uniform float progress, amount, wind, pointPx, exposure;
+            uniform vec2 size, dir; uniform vec3 glow;
+            varying vec3 vColor; varying float vAlpha, vLife;
+            float vnoise(vec2 x) { vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+              float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453), b = fract(sin(dot(i + vec2(1, 0), vec2(127.1, 311.7))) * 43758.5453);
+              float c = fract(sin(dot(i + vec2(0, 1), vec2(127.1, 311.7))) * 43758.5453), d = fract(sin(dot(i + vec2(1, 1), vec2(127.1, 311.7))) * 43758.5453);
+              return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }
+            void main() {
+              vec2 uv = cover.xy * grid + cover.zw;
+              float dep = texture2D(depth, uv).r;
+              vec3 p = vec3((grid - 0.5) * size, (dep - 0.5) * amount);
+              // When this grain lets go: a ragged front along dir, near things a little first.
+              float order = dot(grid - 0.5, dir) + 0.5;
+              order = clamp(order * 0.72 + (vnoise(grid * 7.0) - 0.5) * 0.22 + rnd.x * 0.08 - dep * 0.1 + 0.1, 0.0, 1.0);
+              float life = clamp((progress * 1.45 - order * 0.95 - 0.05) / 0.5, 0.0, 1.0);
+              float e = life * life;
+              // A coherent curling wind (no per-grain randomness in its direction): neighbours
+              // move together and stretch into wisps; each grain's own speed spreads the wisp.
+              float ang = 6.2832 * vnoise(grid * 3.0 + vec2(life * 0.8, 0.0)) + 1.2 * vnoise(grid * 11.0);
+              vec3 swirl = vec3(cos(ang), sin(ang), 0.0) * wind * 0.5;
+              vec3 drift = vec3(dir * wind, wind * 0.7) + vec3(0.0, wind * 0.2, 0.0);
+              float ember = step(0.86, rnd.z); // 14 % embers: bright, long-lived; the rest is fine ash
+              p += (swirl + drift) * e * (0.35 + 1.1 * rnd.x) * (1.0 + 0.5 * ember);
+              vec4 mv = modelViewMatrix * vec4(p, 1.0);
+              gl_Position = projectionMatrix * mv;
+              vec3 c = texture2D(map, uv).rgb * exposure;
+              float heat = smoothstep(0.0, 0.06, life) * (1.0 - smoothstep(0.08, 0.5 + 0.4 * ember, life));
+              vec3 hot = mix(glow * 1.2 + c * 0.3, glow * 2.0 + vec3(0.25), ember);
+              // Ash darkens as it cools; embers keep their glow.
+              vColor = mix(c * (1.0 - 0.7 * smoothstep(0.05, 0.5, life) * (1.0 - ember)), hot, heat);
+              vAlpha = 1.0 - smoothstep(0.08 + 0.45 * ember, 0.45 + 0.55 * ember, life);
+              vLife = life;
+              gl_PointSize = pointPx / max(-mv.z, 1.0) * mix(1.0 - 0.6 * smoothstep(0.0, 0.3, life), 1.4, ember * step(0.001, life));
+            }`,
+          fragmentShader: `
+            varying vec3 vColor; varying float vAlpha, vLife;
+            void main() {
+              float r = length(gl_PointCoord - 0.5) * 2.0;
+              // Whole: square grains that tile the picture. Free: soft round motes.
+              float shape = vLife > 0.0 ? 1.0 - smoothstep(0.4, 1.0, r) : 1.0;
+              float a = vAlpha * shape;
+              if (a < 0.003) discard;
+              // Premultiplied; a breaking grain adds light (alpha below its colour).
+              gl_FragColor = vec4(vColor * a, a * (vLife > 0.0 ? 0.8 : 1.0));
+              #include <colorspace_fragment>
+            }`,
+        });
+        const points = new THREE.Points(geometry, material);
+        points.frustumCulled = false;
+        points.renderOrder = num(o.order, 'dust order', 5);
+        points.userData.kxCover = () => { material.uniforms.cover.value.copy(coverOf(entryOf(color, 'world.dust'), w, h)); };
+        covers.push(points.userData.kxCover);
+        Object.defineProperty(points, 'progress', { get: () => material.uniforms.progress.value,
+          set: (v) => { material.uniforms.progress.value = Math.min(Math.max(num(v, 'dust progress', 0), 0), 1); } });
+        Object.assign(points.userData, { color, depth: depthTex });
+        scene.add(points);
+        return points;
+      }
+
       // Footage (or any texture) broken into thick Voronoi shards that fly from `at` (layer px)
       // at `time` 0 (before 0: whole). pieces 40-300; force px/s; spin turns/s; gravity px/s^2.
       // The front face shows the picture; the edges are dark glass that catches the light.
@@ -740,22 +834,24 @@
 
       // Rendered here, not in the scene callback: video frames are decoded by now.
       async function paint() {
-        const frames = [];
+        // Only clips whose frame changed: the target still holds the last one. Re-asking a
+        // decoder for the frame it just gave restarts it from the keyframe; a hold or a clip
+        // clamped at its end did that every frame (a depth shot exported at 117 fps, measured).
+        // All of them decode at once, not one await after another.
+        const active = videos.filter((v) => v.active && v.shown !== v.frame);
+        const settled = await Promise.allSettled(active.map((v) => v.clip.decode(v.frame)));
         try {
-          for (const v of videos) {
-            if (!v.active) continue;
-            const frame = await v.clip.decode(v.frame);
-            frames.push(frame);
-            toSrgbTarget(v, frame);
-          }
+          const failed = settled.find((r) => r.status === 'rejected');
+          if (failed) throw failed.reason;
+          active.forEach((v, i) => { toSrgbTarget(v, settled[i].value); v.shown = v.frame; });
           renderer.render(scene, camera);
         } finally {
-          for (const frame of frames) frame.close();
+          for (const r of settled) if (r.status === 'fulfilled') r.value.close();
         }
       }
       const layer = k.canvas(canvas, { paint });
 
-      return { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, footage, shatter, writeOn, letters, draw };
+      return { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, footage, shatter, writeOn, letters, dust, draw };
     }
 
     return Object.assign(k, { cube, flip, orbit, ring, world });

@@ -1,12 +1,12 @@
-# HANDOFF (Last Updated: 2026-12-13)
+# HANDOFF (Last Updated: 2026-12-14)
 
-- **Phase:** V12-30 3D on branch `v1.2/V12-30-space` (ADR-119..121). The user put 3D first;
-  floor = `../kinetix-work/refs/e33_ref.mp4` (EDIT_PLAYBOOK §20).
-- **Built:** 3D layers + camera, `k.world` (video, type, models), light (bloom, particles, rays,
-  anamorph), forms (`w.footage` depth 3D, `w.shatter`, `w.writeOn`, `w.letters`); lint measures
-  type on glyphs only. Tests: `test_space`, `test_light`, `test_forms` (+9 mutants killed).
-- **Proof edit:** `../kinetix-work/forge` (forge2.mp4): cuts 9/10 within 1 f of Beat This!.
-- **Open:** lint cut grid is not Beat This! (V11-03: says off-beat, truth says on); FORGE needs
-  half-beat density after the drop and a cooler mt08 plate.
-- **Next:** V11-03 into the lint; FORGE density pass; LaMa clean plates; then V11-21, Blocks.
-- **Gate:** run with the GPU idle.
+- **Phase:** V12-30 3D on branch `v1.2/V12-30-space` (ADR-119..122). The user put 3D first;
+  floor = `../kinetix-work/refs/e33_ref.mp4` (EDIT_PLAYBOOK §20); stock = generic, invent.
+- **Built:** 3D layers + camera, `k.world`, light, forms; named vocabulary `k.move` (14),
+  `k.transition` (19, incl. the `depth` blade), `k.cuts`, `w.dust` (SKILL §6.11). Held world
+  frames decode once (depth shot 117 -> 224 fps). Tests: `test_space/light/forms/fx`.
+- **Proof edit:** `../kinetix-work/ash` (ash.mp4): Beat This! 10/13 cuts within 1 f, review 69
+  (lint grid findings); hype floors motion_peak + luma_span fail (cold build).
+- **Open:** lint beat grid is not Beat This! (V11-03: flags half-beat cuts, drop at 354).
+- **Next:** V11-03 into the lint; flow datamosh; roto-held transition; LaMa clean plates.
+- **Gate:** run with the GPU idle; lint strobe, studio tick, artefact compile flake under -n 3.

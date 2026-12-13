@@ -5,6 +5,16 @@ Measured on one machine (RTX 3060 12 GB, i5-13400F, 32 GB, Windows 11, Chrome 15
 tool's own CLI in a fresh process (what a person or an agent runs), Python/Node start-up
 included.
 
+## 3D WORLD 2026-12-14 (RTX 3060, 1080p60, 600 frames, cold export render fps)
+| Edit | Before | After |
+|---|---|---|
+| native 3D layer, orbit camera | 240 | 240 |
+| empty k.world (one mesh) | 269 | 269 |
+| k.world + one w.footage depth shot (frames clamp at the clip's end) | 117-128 | **224** |
+| FORGE (12 s, 13 clips, world + light) | 157 | **177** |
+Cause: a world clip asked for the frame it already showed restarted its decoder from the
+keyframe; now it is skipped (ADR-122). World paint now shows in `ms_per_frame.video`.
+
 ## TRUTH-BENCH 2026-12-02: today's rivals + a cold-start edit, every stage timed
 Machine as above, Chrome 158.0.8127.37, NVIDIA 610.88, main at ef6a25f (505 tests). Rivals were
 installed in an isolated copy (`../kinetix-work/_truth_bench/rivals/`: this repo's pins and

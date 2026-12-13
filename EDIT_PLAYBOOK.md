@@ -764,6 +764,17 @@ move with no beat or story reason (cube on every cut); bloom over a white sky (t
 out); white sparks that never cool; a uniform spark pincushion (vary size and speed, fewer);
 type brighter than the light (it glows and pours rays); default heavy 3D type in front of the
 subject; the same particle preset untouched in every shot; effects stacked to hide dead footage.
+**Transitions by name (SKILL §6.11), judged 2026-12-14.** The stock set (`cube flip door swing
+drop carousel slide spin tunnel whip zoom luma glitch lens shockwave flash burn`) is what every
+template pack has: correct and clean, never the idea. Use one only where the story turns
+(`tunnel` into a memory, `burn` into the last shot, `glitch` once on a hard hit), never per cut;
+a hype run after the drop is hard cuts carried by camera kicks. **The signatures are ours alone,
+built on the depth pass:** `depth` (a blade of light through the shot's real depth: the world
+behind the subject turns over first; the drop of ASH: "his world catches fire, then him") and
+`w.dust` (the shot as a point cloud blowing away in ash wisps and embers: an ending, a death).
+One signature per edit section. Grade in one `s.post` for every shot (lens transitions forbid a
+per-draw shader); keep each shot's own colour (ACES shoulder + split tone), never one orange
+wash over a fire section (ASH's first grade did that: every shot looked the same).
 
 ---
 

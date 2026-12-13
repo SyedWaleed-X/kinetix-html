@@ -733,8 +733,13 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 - **Light (ADR-120).** `s.bloom`, `w.particles` (sparks/embers/dust/bokeh), `kx_rays`,
   `kx_anamorph`; `tests/test_light.py` 5 known answers, 2 mutants killed; `examples/oath`
   (the user's floor: EDIT_PLAYBOOK §20) review 94 = one lint false positive (HANDOFF).
-- **Next in this line.** Lint: type behind a cut-out; write-on light strokes; clean plates
-  for parallax; layer/mesh depth mix; three past r170 (ADR); world segments off the code key.
+- **Named vocabulary (ADR-122, 2026-12-14).** `runtime/fx.js`: `k.move` (14), `k.transition`
+  (19, incl. the `depth` blade), `k.cuts`; `w.dust`; held world frames decode once (depth shot
+  117 -> 224 fps, FORGE 157 -> 177). `tests/test_fx.py` 30 known answers, 8 mutants killed.
+  Proof edit `../kinetix-work/ash` (Beat This!: 10/13 cuts within 1 f, median 10 ms).
+- **Next in this line.** Lint grid -> Beat This! (V11-03: it flags half-beat cuts); flow
+  datamosh; a roto-held transition (the subject stays, the world swaps); clean plates for
+  parallax; three past r170 (ADR); world segments off the code key.
 
 - **V12-10 Linear compositor (M, spike).** RGBA16F targets, sRGB decode on sample, premultiplied linear
   blends, exact encode + TPDF/blue-noise dither at the end, grain after it. Look-versioned: an edit says

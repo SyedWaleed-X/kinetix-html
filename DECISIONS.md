@@ -119,6 +119,7 @@
 - ADR-119 3D = one camera space: layers as homographies in the runtime, three.js through the same camera
 - ADR-120 Light: mip-chain bloom in the runtime, stateless GPU particles in k.world, rays/anamorph as toolkit
 - ADR-121 Forms: depth-mesh footage, Voronoi shatter, write-on light, per-letter type; lint masks glyphs
+- ADR-122 Named vocabulary: k.move, k.transition (incl. depth blade), k.cuts, w.dust; held world frames decode once
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1107,3 +1108,22 @@ type drives (bloom, rays) had been counted as dim type.
 Why: the user's floor needs 3D that comes from the footage itself; research (3D Ken Burns,
 Shih 2020 LDI) agrees on torn edges + a background layer and small eased moves.
 Revisit: a learned inpainting (LaMa) for larger orbits; per-letter SDF glow; lint grid -> Beat This! (V11-03).
+
+**ADR-122: A named vocabulary of moves and transitions; signatures from the depth pass (2026-12-14, V12-30)**
+Decision: `fx.js` (served in /kinetix.js after space.js) adds `k.move(name, p)` (14 cameras),
+`k.transition(s, name, q, a, b)` (19: 9 posed 3D, 9 lens shaders, and `depth`) and `k.cuts`
+(the shot list -> the shot or transition owning a frame; the cut at q = 0.5, centred on the beat).
+Every transition starts exactly on A and ends exactly on B (per-pixel test); shader transitions
+make B's draw shader, so a per-draw grade on B is refused loudly (grade in s.post). Two signatures
+use the depth pass no template has: `depth` (a light blade sweeping A's real depth, part screen
+direction so flat backgrounds travel too) and `w.dust` (the shot as a point cloud in its depth,
+released along a ragged front, coherent curl wind -> wisps, 14 % long-lived embers). The world
+skips decoding a clip whose frame did not change: re-asking a decoder for the same frame restarts
+it from the keyframe (a held depth shot exported at 117 fps; 224 after; FORGE 157 -> 177).
+Canvas/world paint time now counts in the export's `video` phase (it was in none: a world edit
+reported 2.3 of 7.8 ms a frame).
+Why: the user asked for any 3D effect on the fly; names make the measured version the default,
+and the user judged stock transitions generic, so the signatures are built on what only we have.
+Revisit: true datamosh from flow passes; a subject-held transition from a roto matte; the lint's
+beat grid (V11-03) still disagrees with Beat This! on half-beat cuts.
+

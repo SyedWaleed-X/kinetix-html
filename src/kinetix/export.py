@@ -87,7 +87,7 @@ class RenderPhases:
     """Milliseconds per rendered frame in each phase (all 0 when nothing was rendered)."""
 
     record: float  # running scene callbacks, the clock, animation seeking
-    video: float  # waiting for video frames to decode + uploading them
+    video: float  # waiting for video frames to decode + uploading them, and canvas/k.world paints
     dom: float  # snapshotting changed HTML layers
     draw: float  # issuing the WebGL draws
     capture: float  # canvas -> VideoFrame -> encoder.encode
