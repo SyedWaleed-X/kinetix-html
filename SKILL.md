@@ -194,6 +194,9 @@ exists before `K.edit`, so it can size the edit).
   it as its own `k.canvas`/`k.video` layer. A `k.canvas` needs `key: [what determines it]`.
 - Type (§6.8): the library families by name, no `<link>`; two families, three weights max.
 - Speed (§6.9): read the export's `ms_per_frame` and `notes`.
+- 3D (§6.10): `s.camera`, draws take `z rx ry cull shade`; `k.cube(p)`, `k.flip(p)`, `k.ring(i, n)`,
+  `k.orbit({})`; `k.world(THREE)`; `k.camera()` = the default camera; `k.wait(promise)` holds
+  frame 0 (fonts, models).
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
@@ -387,11 +390,13 @@ The full example with a `s.post` grade pass is in `docs/archive/2026-11-30_pre-d
 - DOM layers: any HTML/CSS/SVG (a full 1920x1080 composition is one layer); animate it with
   CSS, WAAPI, GSAP or in the callback. Only layers whose markup or animation progress
   changed re-upload.
-- three.js: create the renderer with `preserveDrawingBuffer: true`; in the callback call
+- three.js: use `k.world(THREE)` (§6.10): same camera as your layers, footage as textures,
+  cache key from the scene graph. By hand: renderer with `preserveDrawingBuffer: true`,
   `renderer.render(scene, camera)` unless `s.planning`, then
   `s.draw(k.canvas(renderer.domElement), { key: [anything that determines the image] })`.
   Put the timeline values it reads in the key too: the layer is bound to your scripts and the
   files they load, not to `timeline.json` / `k.data`. Without `key` it re-renders on any change.
+  `k.canvas(el, { paint: async () => ... })` runs `paint` right before its pixels are read.
 
 ### 6.7 Web motion and libraries
 **Write web motion the way you already do: the runtime owns time.** CSS `@keyframes` and
@@ -444,3 +449,34 @@ encode floor is ~3.5 ms/frame (~270-310 fps); everything above it is your edit's
 - A note "rendering on the CPU" means no usable GPU: every shader pass costs CPU time per
   pixel (simple 1080p edits 17-42 fps, blur/halation-heavy ~1.4 fps): preview at 720p,
   drop passes nobody sees. 4K exports work (encoder-bound: ~35 fps at 4K60 on NVENC).
+
+### 6.10 3D: layers, camera, world (ADR-119; worked example: `examples/space/edit.html`)
+One space for everything, After Effects' axes: x right, y down (px), z away from the viewer.
+The default camera sees z 0 exactly as 2D, so 3D is opt-in per draw and costs nothing elsewhere.
+- **3D layers:** any `s.draw` takes `z`, `rx`, `ry` (deg; `rotation` is z), plus `cull: true`
+  (skip while its back faces the camera: cubes, flips) and `shade: 0..1` (darker as it turns
+  away). `motionBlur` works in 3D. A layer crossing the camera is clipped, so fly-throughs work.
+- **Camera:** `s.camera({ pos: [x, y, z], look: [x, y, z], roll, lens | zoom })` for the
+  scene's later draws (default pos `[W/2, H/2, -zoom]`, look the frame's centre, lens 50 mm on
+  36 mm film: `zoom = W * lens / 36` px). Key each number with `K.key`. `s.view` = the camera now;
+  `s.project([x, y, z])` -> `[px, py, depth]` (sort cards far-first by depth; pin 2D type to a
+  3D point). `camera: false` on a draw = frame pixels (a title over a 3D shot).
+- **Poses** (spread into `s.draw` / `s.camera`): `k.cube(p, {dir, push, shade})` -> `{out, in}`
+  (a quarter turn; p eased by you, midpoint on the beat); `k.flip(p, {axis})` -> `{front, back}`;
+  `k.ring(i, n, {radius, angle, axis, center})` (carousel / wheel: six full-width cards need
+  radius >= W / (2 tan 30deg)); `k.orbit({around, distance, yaw, pitch, roll})` -> a camera.
+- **k.world(THREE, {light, antialias})** (`<script type="module">`, `import * as THREE from
+  'three'`; addons resolve as `'three/addons/...'`): `w.scene`, then in the scene `w.draw(s, opts)`
+  after setting the graph for the frame. Same lens, position, aim and roll as `s.camera`.
+  World axes are three's: origin at the frame's centre, y up, +z towards you, 1 unit = 1 px at
+  z 0; `w.at(x, y, z)` converts layer space. three's `rotation.y = +a` = a layer's `ry: a`.
+  - `w.video(src, {start})` -> a texture following the scene frame-exact (any mesh, any map).
+  - `w.text(str, {font, size, depth, bevel, color, metalness, roughness | material})`: extruded
+    bevelled type, centred; library families (Anton, Bebas Neue: static fonts extrude best) or a
+    `.ttf`. `w.model('x.glb')` + `w.pose(model, name, seconds)` (seeked, never played).
+  - Default light: a studio environment (PBR looks right with no lights); `light: false` off.
+  - Cache key = the scene graph (matrices, materials, uniforms, `DynamicDrawUsage` buffers,
+    instances, camera, video frames). Any code change re-renders its segments.
+- **Speed (measured, 3060, 1080p):** a world with footage on a PBR mesh + 3D type 4.4 ms/frame
+  (2D base 4.5). One `k.video` per simultaneous playhead: six cards from one clip 18.9 ms
+  -> 2.0 ms/frame of decode.

@@ -38,6 +38,7 @@ from kinetix.timeline import HIDDEN
 
 RUNTIME_JS = Path(__file__).parent / "runtime" / "kinetix.js"
 EASE_JS = Path(__file__).parent / "runtime" / "ease.js"  # first: kinetix.js reads it
+SPACE_JS = Path(__file__).parent / "runtime" / "space.js"  # after: it extends Kinetix.edit
 GLSL_DIR = Path(__file__).parent / "runtime" / "glsl"
 # A library function is any top-level `<type> kx_name(` definition in a .glsl file.
 _GLSL_DEF = re.compile(r"^\s*(?:float|vec[234]|int|bool|mat[234])\s+(kx_\w+)\s*\(", re.M)
@@ -107,7 +108,7 @@ def runtime_source(named: Iterable[str] = ()) -> bytes:
     faces = json.dumps(font_faces(), separators=(",", ":")).replace("</", "<\\/")
     families = json.dumps(sorted(set(named)))
     declare = f"window.Kinetix.declareFonts({faces}, {families});"
-    runtime = EASE_JS.read_bytes() + RUNTIME_JS.read_bytes()
+    runtime = EASE_JS.read_bytes() + RUNTIME_JS.read_bytes() + b"\n" + SPACE_JS.read_bytes()
     return runtime + (f"\nwindow.Kinetix.glsl = {library};\n{declare}\n").encode()
 
 

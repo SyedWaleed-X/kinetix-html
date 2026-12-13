@@ -1,18 +1,17 @@
-# HANDOFF (Last Updated: 2026-12-02)
+# HANDOFF (Last Updated: 2026-12-13)
 
-- **Phase:** proof edit done (`../kinetix-work/proof_edit/edit/out.mp4`); docs upgraded (ADR-117,
-  118). No engine code changed. Gate last green 2026-12-02 (505 tests).
-- **Learned:** the user called the proof edit cheap and off-beat. Root causes, measured: a hand
-  beat grid half a beat out (now Beat This!), an agent that cannot hear and sampled every 15th
-  frame, restraint-sized effects, half the session spent on missing engine pieces.
-- **New:** `bench/edit_meter.py --sync --cuts` (Beat This! on the export), PLAYBOOK §17 trick
-  menu + §18 truth/perception/invention, WORKFLOW deliberation rule, PLAN F-59..F-73.
-- **Editing job 2026-12-02:** proof edit v7 = 8/10 (v5 4.5, v6 7). Rules: idea + viewer
-  pass (PLAYBOOK Card 8-9, §19). Gaps: PLAN F-74..F-77.
-- **Pre-read budget:** 30K is full: trim before adding to the Card.
-- **Branches:** leave `v1.1/V11-hear` alone.
-- **Next (in order):** 1. V11-03 beat truth in the engine (Beat This!, hit map, review sync on
-  the export). 2. V11-21 taste floors in review (+ frame-edge). 3. Blocks (camera solver,
-  transitions, 3D) as vocabulary. 4. Recalibrate floors on the user's `some cool edits`
-  (numbers only). Then a new edit. The V11-20 Run me prompt:
-  `docs/archive/2026-12-02_pre-taste-floors/HANDOFF.md`.
+- **Phase:** V12-30 3D landed on branch `v1.2/V12-30-space` (ADR-119, PLAN card V12-30).
+  User re-planned: 3D first, then the list below.
+- **Built:** 3D layers (`z rx ry cull shade`), `s.camera`/`s.view`/`s.project`,
+  `camera: false`, `k.wait`, `k.canvas(el, {paint})`, `space.js`: `k.cube/flip/ring/orbit`,
+  `k.world(THREE)` (same camera, `w.video`, `w.text`, `w.model`, auto key). three addons pinned.
+- **Proof:** `tests/test_space.py` (7 known answers; 3 mutants killed). `examples/space` review
+  100 via MCP. Speed: SKILL 6.10.
+- **Pre-read:** 30K full.
+- **User's floor (2026-12-13):** `../kinetix-work/refs/e33_ref.mp4` (yt wMBslVGXyrQ). Its 3D is
+  compositing in depth: 3D particle sparks/embers with streaks + bokeh, real bloom, god rays,
+  write-on light strokes, title behind subject + CA, letterbox, per-section grade.
+  Spike frames = slop. BUILD NEXT: `w.particles` (seekable GPU), `s.bloom` (mip chain), `kx_rays`,
+  `kx_anamorph`; PLAYBOOK §20 3D+light; proof edit judged per second vs the ref.
+- **Gate:** failures passed alone (load); rerun idle.
+- **Then:** V11-03, V11-21, Blocks, floors on `some cool edits` (PLAN).

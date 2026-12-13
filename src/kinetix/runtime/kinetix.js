@@ -24,6 +24,17 @@
 (() => {
   'use strict';
 
+  // three.js by its documented names (ADR-119): `import * as THREE from 'three'` and
+  // 'three/addons/...' resolve to the pinned copies under /lib. Inserted while this classic
+  // script runs, before any module script of the edit starts loading (a later map is
+  // ignored). An edit that brings its own import map keeps it.
+  if (document.currentScript && !document.querySelector('script[type="importmap"]')) {
+    const map = document.createElement('script');
+    map.type = 'importmap';
+    map.textContent = JSON.stringify({ imports: { three: '/lib/three.module.min.js', 'three/addons/': '/lib/three/addons/' } });
+    document.currentScript.after(map);
+  }
+
   // Errors the edit's own scripts throw, kept for hosts (the Studio shows them on the
   // picture): a script that stops before Kinetix.edit() leaves no __kinetix to ask.
   const thrown = window.__kinetixErrors = [];
@@ -438,21 +449,26 @@
     // ---- GPU plumbing ------------------------------------------------------------------
     const VERTEX = `#version 300 es
       in vec2 corner;         // unit quad, -1..1; (-1,-1) is the quad's TOP-left
-      uniform mat3 toClip;
-      out vec2 uv;            // 0..1 across the quad, origin top-left
-      out vec2 screen;        // 0..1 across the frame, origin top-left
+      uniform mat3 toClip;    // corner -> clip (x, y, w): affine in 2D, a homography in 3D
+      out vec2 uv;            // 0..1 across the quad, origin top-left (perspective-correct)
+      // The frame position times w, and w: divided per pixel it is linear on the screen,
+      // as screen must be, under a perspective quad too. In 2D w = 1 and nothing changes.
+      out vec3 kxScreen;
       void main() {
         uv = corner * 0.5 + 0.5;
-        vec2 c = (toClip * vec3(corner, 1.0)).xy;
-        screen = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
-        gl_Position = vec4(c, 0.0, 1.0);
+        vec3 c = toClip * vec3(corner, 1.0);
+        kxScreen = vec3(c.x * 0.5 + 0.5 * c.z, 0.5 * c.z - c.y * 0.5, c.z);
+        // z 0 with w <= 0 is clipped: what is behind the camera is never drawn.
+        gl_Position = vec4(c.xy, 0.0, c.z);
       }`;
     // What every fragment shader gets. Authors write only `vec4 pixel(vec2 uv)` and return
     // PREMULTIPLIED colour; tex() is the one correct way to read the source (it applies the
     // fit and hides that render targets are stored bottom-up while uploads are top-down).
     const HEAD = `#version 300 es
       precision highp float;
-      in vec2 uv; in vec2 screen;
+      in vec2 uv; in vec3 kxScreen;
+      #define screen (kxScreen.xy / kxScreen.z)
+      uniform float kxShade; // 1 = lit; a 3D layer's { shade } darkens it as it turns away
       uniform sampler2D src; uniform bool srcFlip; uniform vec2 srcScale;
       uniform sampler2D srcNext; uniform float srcMix; // fractional source frame: the next one
       // The flow pass's frame for this pair (kinetix flow): four quadrants, F01.x F01.y over
@@ -504,7 +520,7 @@
         return texture(s, q);
       }`;
     const TAIL = `
-      void main() { outColor = pixel(uv) * opacity; }`;
+      void main() { vec4 c = pixel(uv); outColor = vec4(c.rgb * kxShade, c.a) * opacity; }`;
     // Motion blur (draw option motionBlur): the quad covers where the layer is AND where it
     // was during the shutter; each pixel averages the author's own pixel() at the layer
     // positions that passed over it. kxNow / kxPrev map the covering quad's uv to the layer's
@@ -512,14 +528,16 @@
     const BLUR_TAIL = `
       uniform mat3 kxNow; uniform mat3 kxPrev; uniform int kxTaps;
       void main() {
-        vec2 a = (kxNow * vec3(uv, 1.0)).xy, b = (kxPrev * vec3(uv, 1.0)).xy;
+        vec3 a3 = kxNow * vec3(uv, 1.0), b3 = kxPrev * vec3(uv, 1.0); // homogeneous in 3D
+        vec2 a = a3.xy / a3.z, b = b3.xy / b3.z;
         vec4 sum = vec4(0.0);
         for (int i = 0; i < 64; i++) {
           if (i >= kxTaps) break;
           vec2 p = mix(a, b, (float(i) + 0.5) / float(kxTaps));
           if (all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0)))) sum += pixel(p);
         }
-        outColor = sum / float(kxTaps) * opacity;
+        sum /= float(kxTaps);
+        outColor = vec4(sum.rgb * kxShade, sum.a) * opacity;
       }`;
     const PASS_THROUGH = 'vec4 pixel(vec2 uv) { return tex(uv); }';
 
@@ -614,6 +632,81 @@
       return [cos * hx * sx, sin * hx * sy, 0, -sin * hy * sx, cos * hy * sy, 0, x * sx - 1, y * sy + 1, 1];
     }
     const FULL = toClip(WIDTH / 2, HEIGHT / 2, WIDTH, HEIGHT, 1, 0);
+
+    // ---- 3D: every layer in one camera space (ADR-119) -----------------------------------
+    // Space is layer space made deep, as in After Effects: x right, y down (px), z away from
+    // the viewer. The default camera sits `zoom` px in front of the frame, aimed at its
+    // centre, so a layer at z 0 with no x/y rotation lands exactly where the 2D path puts it.
+    // zoom = focal length in px; lens = mm on 36 mm film across the width (AE's default 50).
+    const zoomOf = (mm) => (WIDTH * mm) / 36;
+    const v3 = { // tiny vector maths on [x, y, z]
+      sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+      dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+      cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+      scale: (a, k) => [a[0] * k, a[1] * k, a[2] * k],
+      unit: (a) => { const n = Math.hypot(...a); return [a[0] / n, a[1] / n, a[2] / n]; },
+    };
+    const isTriple = (v) => Array.isArray(v) && v.length === 3 && v.every(finite);
+    const CAMERA = {
+      pos: [isTriple, '[x, y, z] in px (z < 0 is in front of the frame)'],
+      look: [isTriple, '[x, y, z]: the point it aims at'],
+      roll: NUMBER, zoom: [(v) => finite(v) && v > 0, 'focal length in px > 0'],
+      lens: [(v) => finite(v) && v > 0, 'mm on 36 mm film across the width (50 = the default)'],
+    };
+    // A camera as plain numbers: what a draw command carries and its hash prints.
+    function cameraOf(o = {}) {
+      check('camera', o, CAMERA);
+      if (o.zoom !== undefined && o.lens !== undefined) throw new Error('camera: give zoom or lens, not both');
+      const zoom = o.zoom ?? zoomOf(o.lens ?? 50);
+      const pos = o.pos ?? [WIDTH / 2, HEIGHT / 2, -zoom], look = o.look ?? [WIDTH / 2, HEIGHT / 2, 0];
+      if (!(Math.hypot(...v3.sub(look, pos)) > 1e-6)) throw new Error(`camera: pos and look are the same point ${shown(pos)}`);
+      return { pos, look, roll: o.roll ?? 0, zoom };
+    }
+    const DEFAULT_CAMERA = cameraOf();
+    // The camera's right, down and forward unit vectors. Down is the world's +y made
+    // perpendicular to forward (world +z when looking straight up or down); roll turns the
+    // picture clockwise, like a layer's rotation.
+    function basisOf(cam) {
+      const f = v3.unit(v3.sub(cam.look, cam.pos));
+      const world = Math.abs(f[1]) > 0.999999 ? [0, 0, 1] : [0, 1, 0];
+      const d0 = v3.unit(v3.sub(world, v3.scale(f, v3.dot(world, f)))), r0 = v3.cross(d0, f);
+      const a = (cam.roll * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+      return { r: v3.sub(v3.scale(r0, c), v3.scale(d0, s)), d: [0, 1, 2].map((i) => d0[i] * c + r0[i] * s), f };
+    }
+    // Layer rotation R = Rx * Ry * Rz (z turns first), all in degrees, y down: rotation
+    // turns clockwise, ry > 0 swings the right edge away, rx > 0 tips the top edge away.
+    function rotationOf(rx, ry, rz) {
+      const [a, b, g] = [rx, ry, rz].map((d) => (d * Math.PI) / 180);
+      const [ca, sa, cb, sb, cg, sg] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b), Math.cos(g), Math.sin(g)];
+      const Rz = [[cg, -sg, 0], [sg, cg, 0], [0, 0, 1]], Ry = [[cb, 0, -sb], [0, 1, 0], [sb, 0, cb]], Rx = [[1, 0, 0], [0, ca, sa], [0, -sa, ca]];
+      const mul = (A, B) => A.map((row) => [0, 1, 2].map((j) => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
+      return mul(Rx, mul(Ry, Rz));
+    }
+    const applyR = (R, v) => R.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+    const is3d = (p) => p.z !== undefined || p.rx !== undefined || p.ry !== undefined || p.cam !== undefined;
+    // A camera-space point -> homogeneous clip (x, y, w).
+    const toClipH = (cam, b, q) => [(2 * cam.zoom / WIDTH) * v3.dot(b.r, q), (-2 * cam.zoom / HEIGHT) * v3.dot(b.d, q), v3.dot(b.f, q)];
+    // A layer's pose in space -> its corner->clip homography (column-major mat3), the layer's
+    // front normal (it faces -z at rest) and its centre in camera space.
+    function pose3(p, w, h) {
+      const cam = p.cam || DEFAULT_CAMERA, b = basisOf(cam);
+      const [sx, sy] = typeof (p.scale ?? 1) === 'number' ? [p.scale ?? 1, p.scale ?? 1] : p.scale;
+      const R = rotationOf(p.rx ?? 0, p.ry ?? 0, p.rotation ?? 0);
+      const centre = [p.x ?? WIDTH / 2, p.y ?? HEIGHT / 2, p.z ?? 0], rel = v3.sub(centre, cam.pos);
+      const A = toClipH(cam, b, applyR(R, [(w / 2) * sx, 0, 0])), B = toClipH(cam, b, applyR(R, [0, (h / 2) * sy, 0]));
+      const C = toClipH(cam, b, rel);
+      let m = [...A, ...B, ...C];
+      // w = 1 at the centre when it is in front: the 2D path's scale, and the blur box maths.
+      if (C[2] > 0) m = m.map((v) => v / C[2]);
+      const normal = applyR(R, [0, 0, -1]);
+      const toCam = Math.hypot(...rel);
+      return { matrix: m, facing: toCam > 0 ? -v3.dot(normal, rel) / toCam : 1, depth: v3.dot(b.f, rel) };
+    }
+    // A world point -> [x, y] on the frame in px and its depth along the camera (> 0 in front).
+    function projectPoint(cam, point) {
+      const b = basisOf(cam), q = toClipH(cam, b, v3.sub(point, cam.pos));
+      return [(q[0] / q[2] + 1) * WIDTH / 2, (1 - q[1] / q[2]) * HEIGHT / 2, q[2]];
+    }
 
     // GLSL type -> [numbers each, the gl.uniform call]. A sampler is bound by { textures }.
     const UNIFORMS = { float: [1, '1fv'], int: [1, '1iv'], bool: [1, '1iv'], uint: [1, '1uiv'] };
@@ -832,8 +925,11 @@
     // Any other canvas (three.js, Pixi, 2D, a second WebGL context) as a layer. Its pixels
     // are opaque to the runtime, so pass { key } to s.draw when you want segment caching to
     // know when it changed; without it the layer is treated as changing on every edit.
-    function fromCanvas(source) {
-      const resource = { kind: 'canvas', id: nextId++, source, texture: null, naturalSize: [source.width, source.height] };
+    // { paint }: an async function run right before the layer's pixels are read, on frames
+    // that draw it (never while planning): render there what needs decoded video (K.world).
+    function fromCanvas(source, options = {}) {
+      check('k.canvas', options, { paint: [(v) => typeof v === 'function', 'an async function'] });
+      const resource = { kind: 'canvas', id: nextId++, source, texture: null, naturalSize: [source.width, source.height], paint: options.paint };
       resources.push(resource);
       return resource;
     }
@@ -971,7 +1067,9 @@
       const before = new Map(earlier.filter((c) => c.op === 'draw').map((c) => [c.slot, c]));
       for (const c of commands) {
         const p = c.motionBlur && before.get(c.slot);
-        if (p && p.resource === c.resource) c.prev = { x: p.x, y: p.y, w: p.w, h: p.h, scale: p.scale, rotation: p.rotation };
+        if (p && p.resource === c.resource) {
+          c.prev = { x: p.x, y: p.y, w: p.w, h: p.h, scale: p.scale, rotation: p.rotation, z: p.z, rx: p.rx, ry: p.ry, cam: p.cam };
+        }
       }
       return commands;
     }
@@ -987,6 +1085,10 @@
       key: [isKey, 'numbers, strings, booleans, or an array of them'],
       flow: [(v) => v === false || Array.isArray(v), '[k.video(flowFile), start]'],
       motionBlur: [(v) => typeof v === 'boolean' || finite(v), 'true, false, or the fraction of a frame the shutter is open'],
+      z: NUMBER, rx: NUMBER, ry: NUMBER,
+      camera: [(v) => v === false, 'false: drawn in frame pixels whatever the scene camera (a title over a 3D shot)'],
+      cull: [(v) => typeof v === 'boolean', 'true (skip the layer while its back faces the camera) or false'],
+      shade: [(v) => finite(v) && v >= 0 && v <= 1, '0..1: how much it darkens as it turns away from the camera'],
     };
     const needShader = (call, sh) => { if (!isShader(sh)) throw new Error(`${call}: the first argument must be a k.shader(...), not ${shown(sh)}`); };
     function recordOnce(f, planning) {
@@ -996,6 +1098,7 @@
         if (f < sc.start || f >= sc.end) continue;
         const local = f - sc.start;
         let drawn = 0; // a draw's slot (scene + order) finds the same draw in another frame
+        let cam; // set by s.camera: this scene's draws after it are in 3D through it
         const s = {
           frame: local, globalFrame: f, t: local / RATE, duration: sc.end - sc.start,
           progress: local / Math.max(sc.end - sc.start - 1, 1), width: WIDTH, height: HEIGHT,
@@ -1003,6 +1106,15 @@
           // pixels). Skip expensive work that does not change the commands, e.g. a
           // three.js render() whose canvas you draw with an explicit { key }.
           planning,
+          // A camera for this scene's later draws (ADR-119): { pos, look, roll, zoom | lens }.
+          // Returns it as plain numbers (pos, look, roll, zoom): K.world reads the same one.
+          camera(o = {}) { cam = cameraOf(o); return cam; },
+          get view() { return cam || DEFAULT_CAMERA; }, // the camera this scene draws through now
+          // A point in space -> [x, y] px on the frame and its depth (> 0: in front of the camera).
+          project(point) {
+            if (!isTriple(point)) throw new Error(`project: expected [x, y, z], got ${shown(point)}`);
+            return projectPoint(cam || DEFAULT_CAMERA, point);
+          },
           clear(r = 0, g = 0, b = 0) {
             if (![r, g, b].every(finite)) throw new Error(`clear: expected three finite numbers, got ${shown([r, g, b])}`);
             commands.push({ op: 'clear', scene: sc.name, color: [r, g, b] });
@@ -1021,6 +1133,7 @@
             checkUniforms('draw', opts.shader, opts.uniforms);
             const slot = `${sc.name}#${drawn++}`;
             const o = { op: 'draw', scene: sc.name, resource, ...opts, slot, local, extra: extras(opts.textures, local) };
+            if (cam && opts.camera !== false) o.cam = cam;
             if (resource.kind === 'video') {
               const exact = opts.time !== undefined ? resource.frameOf(opts.time)
                 : opts.frame ?? resource.frameAt(local, opts.start || 0);
@@ -1227,6 +1340,8 @@
         own += plain + rest + '\n';
       };
       const num = (v, d) => v ?? d; // a pair prints as "a,b"
+      const cams = (cam) => (cam ? `${cam.pos}/${cam.look}/${cam.roll}/${cam.zoom}` : '');
+      const space = (p) => (is3d(p) ? `|3d${num(p.z, 0)},${num(p.rx, 0)},${num(p.ry, 0)},${cams(p.cam)},${p.cull ? 1 : 0},${num(p.shade, 0)}` : '');
       for (const c of commands) {
         if (c.op === 'clear') { put(c, '', '', () => `C${c.color}`); continue; }
         const sh = c.shader ? c.shader.key : '-';
@@ -1238,11 +1353,11 @@
         const ex = (c.extra || []).map((e) => `${e.name}=${what(e.resource, e.sourceFrame, e.key)}`).join(';');
         if (c.op !== 'draw') { put(c, ex, '', (local) => `${c.op}|${sh}|${un}|${local}|${c.blend || ''}|${num(c.opacity, 1)}`); continue; }
         const mixed = (c.next ? `~${c.mix}` : '') + (c.flow ? `~${what(c.flow.resource, c.flow.sourceFrame)}` : '')
-          + (c.prev ? `~mb${shutterOf(c)}:${['x', 'y', 'w', 'h', 'scale', 'rotation'].map((k) => num(c.prev[k], k)).join(',')}` : '');
+          + (c.prev ? `~mb${shutterOf(c)}:${['x', 'y', 'w', 'h', 'scale', 'rotation'].map((k) => num(c.prev[k], k)).join(',')}${space(c.prev)}` : '');
         const id = what(c.resource, c.sourceFrame, c.key); // once: an html layer's is its whole markup
         put(c, `${id}|${ex}|`, c.resource.kind === 'video' ? id : '', (local) => `D|${mixed}|${num(c.x, 'x')}|${num(c.y, 'y')}|${num(c.w, 'w')}|`
           + `${num(c.h, 'h')}|${num(c.scale, 1)}|${num(c.rotation, 0)}|${num(c.opacity, 1)}|${c.fit || ''}|`
-          + `${c.blend || ''}|${sh}|${un}|${local}`);
+          + `${c.blend || ''}|${sh}|${un}|${local}${space(c)}`);
       }
       flush();
       return { text: parts.join('\n'), still: still.join('\n'), bare };
@@ -1278,7 +1393,7 @@
     let prof = Object.fromEntries(PHASES.map((k) => [k, 0]));
     let repaint = 0; // alternates: see the nudges below
     async function prepare(commands) {
-      const stale = [];
+      const stale = [], painting = new Set(); // a canvas paints once a frame, however often drawn
       // Every texture a frame needs: each draw's source plus every extra sampler.
       const uses = [];
       for (const c of commands) {
@@ -1310,6 +1425,7 @@
           const content = layerState(r, clock.frame).id;
           if (content !== r.uploaded && !stale.includes(r)) { stale.push(r); r.next = content; }
         } else {
+          if (r.paint && !painting.has(r)) { painting.add(r); await r.paint(); }
           r.texture ||= newTexture();
           uploading(r.texture, true);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, r.source);
@@ -1381,13 +1497,18 @@
     const UV_TO_CORNER = [2, 0, 0, 0, 2, 0, -1, -1, 1];
     const CORNER_TO_UV = [0.5, 0, 0, 0, 0.5, 0, 0.5, 0.5, 1];
     const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
-    const apply3 = (m, [x, y]) => [m[0] * x + m[3] * y + m[6], m[1] * x + m[4] * y + m[7]];
+    const apply3 = (m, [x, y]) => { // homogeneous: divides by w (1 in 2D)
+      const w = m[2] * x + m[5] * y + m[8];
+      return [(m[0] * x + m[3] * y + m[6]) / w, (m[1] * x + m[4] * y + m[7]) / w, w];
+    };
     const shutterOf = (c) => (c.motionBlur === true ? 0.5 : Math.min(Math.max(Number(c.motionBlur) || 0, 0), 1));
     // Now and previous layer->clip matrices -> the quad covering both and the uv maps, or
     // null when the move is under ~1.5 px (no visible blur: draw as usual, no extra cost).
     function blurOf(now, prev, shutter) {
       const open = now.map((v, i) => v + (prev[i] - v) * shutter); // the pose at the shutter's open
       const a = CORNERS.map((p) => apply3(now, p)), b = CORNERS.map((p) => apply3(open, p));
+      // A corner at or behind the camera has no place on the frame: draw it sharp.
+      if ([...a, ...b].some((p) => !(p[2] > 1e-6))) return null;
       const px = Math.max(...a.map(([x, y], i) => Math.hypot((x - b[i][0]) * WIDTH / 2, (y - b[i][1]) * HEIGHT / 2)));
       if (!(px >= 1.5)) return null;
       const xs = [...a, ...b].map((p) => p[0]), ys = [...a, ...b].map((p) => p[1]);
@@ -1409,6 +1530,7 @@
       gl.uniform1f(locate(entry, 'frame'), c.local);
       gl.uniform1f(locate(entry, 'time'), c.local / RATE);
       gl.uniform1f(locate(entry, 'opacity'), c.opacity ?? 1);
+      gl.uniform1f(locate(entry, 'kxShade'), c.lit ?? 1);
       gl.uniform2f(locate(entry, 'resolution'), WIDTH, HEIGHT);
       gl.uniform1i(locate(entry, 'srcFlip'), flip ? 1 : 0);
       gl.uniform2fv(locate(entry, 'srcScale'), scaleUv);
@@ -1451,10 +1573,11 @@
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    function poseOf(resource, p) { // a draw's layer->clip matrix and its box, in px
+    function poseOf(resource, p) { // a draw's layer->clip matrix, its box in px, and its 3D pose
       const natural = resource.naturalSize, full = resource.kind !== 'html';
       const w = p.w ?? (full ? WIDTH : natural[0]), h = p.h ?? (full ? HEIGHT : natural[1]);
-      return [toClip(p.x ?? WIDTH / 2, p.y ?? HEIGHT / 2, w, h, p.scale ?? 1, p.rotation ?? 0), w, h];
+      if (is3d(p)) { const pose = pose3(p, w, h); return [pose.matrix, w, h, pose]; }
+      return [toClip(p.x ?? WIDTH / 2, p.y ?? HEIGHT / 2, w, h, p.scale ?? 1, p.rotation ?? 0), w, h, null];
     }
 
     // The programs a frame's commands run, as programs-map ids (known from planning alone).
@@ -1492,7 +1615,9 @@
           current = 1 - current;
         } else {
           const natural = c.resource.naturalSize;
-          const [matrix, w, h] = poseOf(c.resource, c);
+          const [matrix, w, h, pose] = poseOf(c.resource, c);
+          if (pose && c.cull && pose.facing <= 0) continue; // its back faces the camera
+          c.lit = pose ? 1 - (c.shade ?? 0) * (1 - Math.abs(pose.facing)) : 1;
           c.box = [w, h];
           const scaleUv = c.resource.kind === 'html' ? [1, 1] : fitScale(c.fit, [w, h], natural);
           const source = c.shader ? c.shader.source : PASS_THROUGH;
@@ -2167,7 +2292,15 @@
       };
     }
 
-    return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene, ramp, data };
+    // Hold frame 0 until a promise settles (a font, a model, an import): call it at the top.
+    function wait(promise) {
+      declareFirst('k.wait(...)');
+      pending.push(Promise.resolve(promise));
+      return promise;
+    }
+
+    // camera: a camera as plain numbers; k.camera() is the default one (its zoom, its pos).
+    return { width: WIDTH, height: HEIGHT, fps: RATE, frames: FRAMES, video, html, canvas: fromCanvas, shader, audio, scene, ramp, data, wait, camera: cameraOf };
   }
 
   // Kinetix.time: the frame being rendered, for code outside scene callbacks (an rAF loop,

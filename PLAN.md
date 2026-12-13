@@ -718,6 +718,21 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 ---
 
 ## v1.2 "One Light": the look engine (do these first; blocks V11-05..07 follow V12-11)
+
+### V12-30 Space: 3D layers, one camera, three.js in it · M · DONE 2026-12-13 (branch `v1.2/V12-30-space`, ADR-119)
+- **Why.** The user moved 3D ahead of everything: AMV 3D (cube turns, card rings, fly-through
+  type, footage on meshes) had to be typed by hand, and a hand three.js scene cannot line up
+  with footage layers.
+- **Landed (numbers).** Draws take `z rx ry cull shade`; `s.camera/view/project`; `camera:
+  false`; `k.wait`; `k.canvas(el, {paint})`; `runtime/space.js` (`k.cube/flip/ring/orbit`,
+  `k.world(THREE)`: same camera, `w.video/text/model/pose`, key from the scene graph). three
+  r170 addons pinned under /lib/three/addons with an import map. World layer within 1 px of the
+  native pose; world with footage + PBR type 4.4 ms/frame (2D 4.5); three's video upload 11.8 ->
+  1.7 ms/frame (RGBA8 + sRGB pass). `tests/test_space.py` 7 known answers, 3 mutants killed;
+  `examples/space` review 100.
+- **Next in this line.** Layer/mesh depth mix; extruded type from variable instances; a
+  three bump past r170 (ADR); move world segments off the whole-code key.
+
 - **V12-10 Linear compositor (M, spike).** RGBA16F targets, sRGB decode on sample, premultiplied linear
   blends, exact encode + TPDF/blue-noise dither at the end, grain after it. Look-versioned: an edit says
   `light: 2`; old edits keep light 1 pixel for pixel. Known answer: (188,188,0); ramp steps <= 2 px;

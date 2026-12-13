@@ -102,6 +102,56 @@ url = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
 sha256 = "08fd7545d13d2c7fb65ab691530a802dafefd638596501854f267d0fb13c39e7"
 size = 691648
 
+# three.js addons, the same r170 (MIT; opentype.js MIT). Served under /lib/three/addons/; the runtime's
+# import map resolves 'three' and 'three/addons/' so they load as written in three's docs (ADR-119).
+[libs.three_textgeometry]
+file = "three/addons/geometries/TextGeometry.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/geometries/TextGeometry.js"
+sha256 = "8d521febde27408b8b4bce887936445bfd801521147e63dc3b1f7ac1d066857c"
+size = 1572
+
+[libs.three_fontloader]
+file = "three/addons/loaders/FontLoader.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/FontLoader.js"
+sha256 = "1f0da5a44cf7051a4a3b348dc483315e48fb90fb9b85898d0dd3cb077afe30d8"
+size = 3204
+
+[libs.three_ttfloader]
+file = "three/addons/loaders/TTFLoader.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/TTFLoader.js"
+sha256 = "726398fbbf9e913c35139d13be0405a01fee4acb243efb16765b15cd26b9cb3c"
+size = 4212
+
+[libs.three_opentype]
+file = "three/addons/libs/opentype.module.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/opentype.module.js"
+sha256 = "6897287898532ec3b9e33e1db73bdd9fd3c6131101ea0c0f62da000a0584b2fb"
+size = 467478
+
+[libs.three_gltfloader]
+file = "three/addons/loaders/GLTFLoader.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/loaders/GLTFLoader.js"
+sha256 = "45139faddd5aaf48ed2d62203d976e5cbd703db1a592de40527f9f6cf58abd44"
+size = 110273
+
+[libs.three_buffergeometryutils]
+file = "three/addons/utils/BufferGeometryUtils.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/BufferGeometryUtils.js"
+sha256 = "c25b7930e570e9ec56173cd3b866ec8d2e10016630db3937efb439daf1cedbf6"
+size = 31768
+
+[libs.three_roomenvironment]
+file = "three/addons/environments/RoomEnvironment.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/environments/RoomEnvironment.js"
+sha256 = "85869bdd22f7cf0b22e68dcefe6cb710480af0f5c901a76f7a7764fd07fc8014"
+size = 3606
+
+[libs.three_roundedboxgeometry]
+file = "three/addons/geometries/RoundedBoxGeometry.js"
+url = "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/geometries/RoundedBoxGeometry.js"
+sha256 = "d20aeaf7077c459a8d952d215738d7b44fba028440bb862d84b622a34f0c80bb"
+size = 4625
+
 [libs.lottie]
 # MIT
 file = "lottie.min.js"

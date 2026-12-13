@@ -116,6 +116,7 @@
 - ADR-115 Agent diet II: errors are {message, fix}; pictures inline and <= 1,000 px; batch; audio-only analyze; state in README
 - ADR-116 One writer: a locked revisioned authored log, undo a per-author cursor, cut ids, SSE, cache prune
 - ADR-118 Beat truth = Beat This! (beats + downbeats), checked on the export; never a hand-fit grid
+- ADR-119 3D = one camera space: layers as homographies in the runtime, three.js through the same camera
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1058,3 +1059,22 @@ Rejected: BeatScope's own tracker as truth (beat F 0.70 / downbeat 0.41 on Ballr
 class; useful for bars/sections with imported Beat This! beats); a hand grid with corrections.
 Revisit: when Beat This! and librosa disagree by > 50 ms on a song, or a tap test by the user
 disagrees with both.
+
+**ADR-119: 3D is one camera space (2026-12-13, V12-30)**
+Decision: every layer can be placed in 3D (`z rx ry cull shade`) and seen through a per-scene
+camera (`s.camera`, AE axes and lens). A projected plane is a homography, so it is the same one
+quad per layer with `toClip` as a projective mat3 and w in `gl_Position`: no new pass, 2D
+unchanged (z 0 at rest = the 2D pixels, tested). three.js joins through `k.world(THREE)`: its
+camera is synced from `s.view`, it renders in a canvas layer's `paint` hook (after decode) and is
+drawn with `camera: false`; its key is hashed from the scene graph. Pinned three r170 addons
+(TextGeometry, FontLoader, TTFLoader + opentype.js 1.3.4 MIT, GLTFLoader, BufferGeometryUtils,
+RoomEnvironment, RoundedBoxGeometry) under /lib/three/addons, resolved by an import map the
+runtime inserts. Video into three goes up as RGBA8 then one pass into an sRGB mipmapped target.
+Why: AMV 3D is cards, cubes, rings, fly-throughs and type in one camera; a separate three.js
+scene cannot line footage up with it. Measured: the world layer lands within 1 px of the same
+pose drawn natively; a footage + PBR-type world exports at 4.4 ms/frame (2D base 4.5); a
+VideoFrame into three's SRGB8_ALPHA8 texture cost ~10 ms a frame, into RGBA8 ~1 ms.
+Rejected: three.js for footage cards (no frame-exact decode, double context cost per card);
+sharing one GL context with three (state leaks); a depth-buffered mix of layers and meshes
+(painter's order + cull + `s.project` sorting covers AMV use).
+Revisit: when layers must intersect meshes in depth, or when three is bumped past r170.
