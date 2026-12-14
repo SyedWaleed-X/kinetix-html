@@ -31,6 +31,7 @@ WEIGHTS: dict[str, tuple[int, int]] = {
     "strobe": (30, 30),
     "low_contrast": (6, 18),
     "type_over_face": (8, 16),
+    "tiny_type": (6, 12),
     # Not taste: a file whose frames are off their grid plays wrong everywhere. Scores 0.
     "broken_timing": (100, 100),
     # Nor are these: the delivered file does not hold the picture or the sound (artefact.py).
@@ -307,6 +308,41 @@ def contrast(samples: list[dict[str, float]], fps: float) -> list[Finding]:
                         else "lighten the plate under the type"
                     )
                     + " or change the ink; dark ink on bright plates, light ink on dark",
+                )
+            )
+        stretch = [sample] if sample is not None else []
+    return found
+
+
+# The smallest line of type (its rows, top of the tallest glyph to the bottom of the lowest)
+# as a share of the frame's SHORT side, measured in the page (kinetix.js measure). A phone held
+# upright shows that side across ~7 cm: 24/1080 of it is ~1.5 mm, the smallest cap height that
+# reads at arm's length (9 pt print). The cold ad's tagline (24 px mono caps: ~17 px) is under.
+TINY_CAP = 24 / 1080
+
+
+def tiny_type(samples: list[dict[str, Any]], fps: float) -> list[Finding]:
+    """One finding per stretch (>= MIN_LOW_S) where the smallest type on screen is under
+    TINY_CAP: a tagline or label nobody can read on a phone."""
+    found: list[Finding] = []
+    small = [s for s in samples if 0 < s.get("glyph", 0) < TINY_CAP]
+    step = min((b["frame"] - a["frame"] for a, b in pairwise(samples)), default=1)
+    stretch: list[dict[str, Any]] = []
+    for sample in [*small, None]:
+        if sample is not None and (not stretch or sample["frame"] - stretch[-1]["frame"] <= step):
+            stretch.append(sample)
+            continue
+        if stretch and stretch[-1]["frame"] - stretch[0]["frame"] + step >= MIN_LOW_S * fps:
+            least = min(s["glyph"] for s in stretch)
+            found.append(
+                Finding(
+                    "tiny_type",
+                    round(stretch[0]["frame"] / fps, 3),
+                    f"a line of type {least * 1080:.0f} px tall (per 1080 of the short side) for "
+                    f"{(stretch[-1]['frame'] - stretch[0]['frame'] + step) / fps:.1f} s: "
+                    "unreadable on a phone",
+                    f"lines >= {TINY_CAP * 1080:.0f} px tall on a 1080 short side "
+                    "(caps-only fonts ~34 px+), or cut the line: a label nobody reads is noise",
                 )
             )
         stretch = [sample] if sample is not None else []

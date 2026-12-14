@@ -256,3 +256,13 @@ def test_an_edit_made_from_nothing_is_judged_by_its_measured_motion_not_this_reg
     assert taste.dimension(reel) == []  # w.reel is space and a pass signature
     moving = "k.scene('a', 0, 9, (s) => { s.camera(k.move('push', p)); s.draw(ink, { z: 0 }); });"
     assert taste.dimension("const ink = k.canvas(el, { paint });" + moving) == []
+
+
+def test_tiny_type_is_flagged_only_when_it_lasts() -> None:
+    fps = 30.0
+    tiny = [{"frame": f, "glyph": 16 / 1080} for f in range(0, 30, 5)]
+    found = taste.tiny_type(tiny, fps)
+    assert [f.rule for f in found] == ["tiny_type"] and "16 px" in found[0].message
+    assert taste.tiny_type(tiny[:2], fps) == []  # a blink is not a label
+    assert taste.tiny_type([{"frame": f, "glyph": 40 / 1080} for f in range(0, 30, 5)], fps) == []
+    assert taste.tiny_type([{"frame": f, "glyph": 0} for f in range(0, 30, 5)], fps) == []

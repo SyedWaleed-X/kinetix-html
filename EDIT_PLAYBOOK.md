@@ -795,7 +795,8 @@ contrast before every peak (quiet -> loud, dark -> light, slow -> fast); the pea
 strongest moment last, a clean ending: people remember those two); faces and eyes hold
 attention, and a gaze leads the next cut; rhythm the body can predict, then one surprise.
 **Podcast / interview / talking head.** The words are the music: cut on breaths and stressed
-syllables (`captions` word times), never mid-word. Signature: the guest's strongest line as big
+syllables (`captions` word times), never mid-word; `talk` cuts the air and fillers in one call
+(cuts snapped into silence) and hands back captions in edit time. Signature: the guest's strongest line as big
 3D type BEHIND them (roto matte, `k.world` letters or HTML at a z), landing on the stressed
 syllable; a `w.footage` push or a depth punch-in on the hook word; B-roll (`fetch`) the instant a
 thing is named. Hooks: open on the best 3 s line, not on "hi". Sound: `sfx:whoosh` low under

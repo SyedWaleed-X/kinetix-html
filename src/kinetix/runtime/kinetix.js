@@ -2079,6 +2079,33 @@
         }
         if (!count) continue;
         const text = median(textHist, count), under = median(plateHist, count);
+        // How big the smallest type on screen is: the rows holding glyph pixels form spans,
+        // one per line of type (italics and hairlines do not matter: a row counts if any glyph
+        // touches it); a span is a line when its densest row crosses >= 4 separate strokes
+        // (letters, not a rule or a dot). The smallest line's height, as a share of the frame's
+        // SHORT side (phones show that side across their width). A 24 px tagline under a 172 px
+        // title read as fine to every check, and nobody can read it on a phone (cold ad, 2026-12-14).
+        const onGlyph = (i) => !(glyphs[i] + glyphs[i + 1] + glyphs[i + 2] < 60 && inked[i] + inked[i + 1] + inked[i + 2] > 705)
+          && Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1]) + Math.abs(full[i + 2] - plate[i + 2]) >= 60;
+        let smallest = 0, top = -1, best = 0;
+        const strokes = (y) => {
+          let n = 0, was = false;
+          for (let x = 0; x < W; x += 2) { const on = onGlyph((y * W + x) * 4); if (on && !was) n++; was = on; }
+          return n;
+        };
+        let densest = -1, most = 0;
+        for (let y = 0; y <= H; y++) {
+          let count = 0;
+          if (y < H) for (let x = 0; x < W; x += STRIDE) if (onGlyph((y * W + x) * 4)) count++;
+          if (count && top < 0) { top = y; densest = y; most = count; }
+          else if (count && count > most) { densest = y; most = count; }
+          if (!count && top >= 0) {
+            const height = y - top;
+            if (height >= 3 && strokes(densest) >= 4 && (!smallest || height < smallest)) smallest = height;
+            top = -1; most = 0;
+          }
+        }
+        best = smallest;
         // A cell is type when a tenth of its samples are: anti-aliased edges do not count.
         const perCell = (W / STRIDE / GRID_X) * (H / STRIDE / GRID_Y);
         const cells = [];
@@ -2097,7 +2124,7 @@
         results.push({
           frame: f, coverage: count / samples, text, plate: under,
           ratio: (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05),
-          cells, plateFile,
+          cells, plateFile, glyph: best / Math.min(W, H), // the smallest line's height, share of the short side
         });
       }
       currentFrame = -1; // the canvas holds a measurement, not a seeked frame

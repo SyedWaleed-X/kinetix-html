@@ -1266,7 +1266,7 @@ def _type_samples(source: Path, plan: export_pass.Plan) -> list[dict[str, Any]]:
     entries = {
         i: cache.entry(
             "lint",
-            cache.key_of("type-samples", 3, Path(plan.segments[i]).stem,
+            cache.key_of("type-samples", 5, Path(plan.segments[i]).stem,
                          [(f - i * per, plate) for f, plate in chosen]),
             ".json",
         )
@@ -1385,6 +1385,7 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
         + taste.strobe([list(row) for row in picture.luma], fps)
         + taste.contrast(samples, fps)
         + taste.type_over_face(samples, fps)
+        + taste.tiny_type(samples, fps)
         + broken
     )
     counts: dict[str, int] = {}
@@ -1449,7 +1450,8 @@ def type_boxes(samples: list[dict[str, Any]], fps: float) -> list[dict[str, Any]
         )  # fmt: skip
         row = {"frame": s["frame"], "s": round(s["frame"] / fps, 3), "box": box,
                "coverage": round(s["coverage"], 4), "contrast": round(s["ratio"], 2),
-               "ink": round(s["text"], 3), "plate": round(s["plate"], 3)}  # fmt: skip
+               "ink": round(s["text"], 3), "plate": round(s["plate"], 3),
+               "cap_px_1080": round(s.get("glyph", 0) * 1080)}  # fmt: skip
         if "face_cover" in s:
             row["face_cover"] = s["face_cover"]
         rows.append(row)

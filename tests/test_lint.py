@@ -119,3 +119,21 @@ def test_light_the_type_throws_is_not_counted_as_the_type(tmp_path: Path) -> Non
     (folder / "edit.html").write_text(page, encoding="utf-8")
     measured = export.measure_type(project.locate(folder), [(f, False) for f in range(0, 60, 15)])
     assert measured and all(s["ratio"] > 15 for s in measured), measured
+
+
+def test_the_smallest_line_of_type_is_measured_from_its_glyphs(tmp_path: Path) -> None:
+    # 640x360: the TYPE caps at 96 px are ~68 px of glyph rows; a 12 px caps label under it is
+    # ~9 px. Both as shares of the short side (360). Italic or not, the line is its rows.
+    alone = write(tmp_path / "alone", "s.fill(plate, { v: 0.0 });")
+    label = write(tmp_path / "label", "s.fill(plate, { v: 0.0 });")
+    page = (label / "edit.html").read_text(encoding="utf-8").replace(
+        '<div id="t">TYPE</div>',
+        '<div id="t">TYPE</div><div style="position:absolute;left:40px;top:260px;'
+        'font:500 12px/1 \'JetBrains Mono\';color:#fff">SMALL-BATCH ROASTED</div>',
+    )
+    (label / "edit.html").write_text(page, encoding="utf-8")
+    frames = [(f, False) for f in range(0, 60, 15)]
+    big = export.measure_type(project.locate(alone), frames)
+    small = export.measure_type(project.locate(label), frames)
+    assert all(55 / 360 < s["glyph"] < 80 / 360 for s in big), big
+    assert all(6 / 360 < s["glyph"] < 12 / 360 for s in small), small
