@@ -44,7 +44,7 @@ def test_segments_lay_ranges_end_to_end_and_map_times() -> None:
     assert talk.to_edit(segs, 5.25) == 1.25 and talk.to_edit(segs, 4.0) is None
     # a word whose start whisper put 30 ms before the snapped cut is still that word, clamped
     assert talk.word_in_edit(segs, 4.97, 5.3) == (1.0, 1.3)
-    assert talk.word_in_edit(segs, 3.5, 4.0) is None
+    assert talk.word_in_edit(segs, 5.6, 5.9) is None  # after the last segment: gone
 
 
 def test_rms_curve_steps_ten_milliseconds() -> None:
@@ -76,3 +76,25 @@ def test_real_speech_loses_its_pauses_and_keeps_its_words(tmp_path: Path) -> Non
     assert spoken.length_s - got.edit_s > 1.6
     starts = [w["start_s"] for p in plan["captions"] for w in p["words"]]
     assert starts == sorted(starts) and starts[-1] < got.edit_s
+
+
+def test_a_pause_whisper_hid_inside_a_word_is_cut_from_the_audio() -> None:
+    rms = np.ones(600)  # 6 s of speech...
+    rms[200:320] = 0.0  # ...with 1.2 s of silence at 2.0-3.2 s that whisper's words cover
+    got = talk.silences([(0.5, 5.5)], rms, max_gap=0.3, pad=0.08)
+    assert got == [(0.5, 2.1), (3.1, 5.5)]  # the 50 ms smoothing narrows the pause by 20 ms a side
+    assert talk.silences([(0.5, 5.5)], np.ones(600), 0.3, 0.08) == [(0.5, 5.5)]  # none: kept
+    short = np.ones(600)
+    short[200:220] = 0.0  # 0.2 s: a breath, under max_gap: kept
+    assert talk.silences([(0.5, 5.5)], short, 0.3, 0.08) == [(0.5, 5.5)]
+    # the floor is the window's: digital silence elsewhere in the file must not hide its pauses
+    noisy = np.full(3000, 1.0)
+    noisy[:2000] = 1e-6  # a silent minute before the talk
+    noisy[2500 : 2500 + 600] = 1.0
+    noisy[2700:2740] = 0.1  # a 0.4 s pause 20 dB under the talk, over a room-noise floor
+    assert len(talk.silences([(25.0, 29.9)], noisy, 0.3, 0.08)) == 2
+    # the word spanning the cut keeps its start's segment
+    segs = talk.segments([(0.5, 2.1), (3.1, 5.5)])
+    assert talk.word_in_edit(segs, 1.9, 3.0) == (1.4, 1.6)
+    # a word whisper put wholly inside the cut pause is where the sound resumes
+    assert talk.word_in_edit(segs, 2.3, 2.6) == (1.6, 1.9)

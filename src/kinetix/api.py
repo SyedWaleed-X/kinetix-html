@@ -2068,6 +2068,7 @@ def talk(
     kept, dropped = talk_pass.kept_words(window)
     ranges = talk_pass.runs(kept, max_gap, pad, start_s, float(hi))
     rms = talk_pass.rms_curve(ears.decode_mono(Path(src)), ears.SAMPLE_RATE)
+    ranges = talk_pass.silences(ranges, rms, max_gap, pad)
     segs = talk_pass.segments(talk_pass.snap(ranges, rms, pad))
     moved = []
     for text, a, b in kept:

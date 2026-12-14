@@ -88,6 +88,51 @@ def snap(
     return out
 
 
+# A pause sits near the room's noise floor, not at digital silence: on the ISS interview the
+# fans hold the floor at ~-50 dB under speech at ~-24 dB, so "30 dB under speech" never fired.
+# Quiet = under the point QUIET_AT of the way from the floor (p10) to the loud level (p95), in
+# dB, on a 50 ms smoothed curve.
+QUIET_AT = 0.35
+
+
+def silences(
+    ranges: list[tuple[float, float]], rms: np.ndarray, max_gap: float, pad: float
+) -> list[tuple[float, float]]:
+    """The ranges with every quiet stretch longer than max_gap cut out of them (pad kept on each
+    side). whisper stretches a word's end across the pause after it, so word gaps alone found
+    almost nothing to cut in a 17-minute interview (cold podcast agent, 2026-12-15): the
+    audio decides where the silence is. Words whisper timed inside a cut pause are not lost:
+    `word_in_edit` moves them to where the sound resumes (measured on the ISS interview: all
+    15 such words peaked at -45..-51 dB, the room's floor, against speech at ~-24 dB: whisper
+    had started them early, as it started a Kokoro word 0.42 s early after a pause)."""
+    db = 20 * np.log10(np.convolve(rms, np.ones(5) / 5, "same") + 1e-9)
+    # floor and loud level of THIS window: a whole file's digital silence before the talk
+    # dragged the floor 30 dB down and no pause in the answer qualified (measured)
+    lo = round(ranges[0][0] / HOP_S) if ranges else 0
+    hi = min(len(db), round(ranges[-1][1] / HOP_S)) if ranges else 0
+    here = db[lo:hi] if hi > lo else db
+    floor, loud = (float(np.percentile(here, q)) for q in (10, 95)) if here.size else (0.0, 0.0)
+    quiet = db < floor + QUIET_AT * (loud - floor)
+    out: list[tuple[float, float]] = []
+    for a, b in ranges:
+        i, j = round(a / HOP_S), min(len(quiet), round(b / HOP_S))
+        start = a
+        k = i
+        while k < j:
+            if not quiet[k]:
+                k += 1
+                continue
+            run = k
+            while k < j and quiet[k]:
+                k += 1
+            qa, qb = run * HOP_S, k * HOP_S
+            if qb - qa > max_gap and qa > a and qb < b:  # interior pauses only
+                out.append((round(start, 3), round(qa + pad, 3)))
+                start = qb - pad
+        out.append((round(start, 3), round(b, 3)))
+    return out
+
+
 def segments(ranges: list[tuple[float, float]]) -> list[Segment]:
     """Ranges laid end to end in the edit."""
     at, out = 0.0, []
@@ -108,10 +153,20 @@ def to_edit(segs: list[Segment], t: float) -> float | None:
 def word_in_edit(segs: list[Segment], a: float, b: float) -> tuple[float, float] | None:
     """A word's (start, end) in the edit: the segment holding its middle, the word clamped into
     it (whisper's edges are +-50 ms: a start 20 ms before a snapped cut is still that word)."""
-    mid = (a + b) / 2
-    for s in segs:
-        if s.src <= mid <= s.end:
-            return round(s.at + max(a, s.src) - s.src, 3), round(s.at + min(b, s.end) - s.src, 3)
+    # its middle, else its start, else its end: a word whose end whisper stretched across a
+    # pause that was cut keeps the segment it starts in
+    for t in ((a + b) / 2, a, b):
+        for s in segs:
+            if s.src <= t <= s.end:
+                return round(s.at + max(a, s.src) - s.src, 3), round(
+                    s.at + min(b, s.end) - s.src, 3
+                )
+    # wholly inside a cut pause: whisper timed it early into the silence; its sound is where
+    # the next segment begins
+    later = [s for s in segs if s.src >= b]
+    if later:
+        s = later[0]
+        return round(s.at, 3), round(s.at + min(b - a, 0.3, s.end - s.src), 3)
     return None
 
 
