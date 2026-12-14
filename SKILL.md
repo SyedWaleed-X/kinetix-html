@@ -497,6 +497,8 @@ The default camera sees z 0 exactly as 2D, so 3D is opt-in per draw and costs no
   (a burst at `.time = 0`), `'embers'`, `'dust'`, `'bokeh'` (streams, full on frame 0). Set
   `.time` (s) each frame; closed form in time, so any frame renders alone. Additive light;
   `focus` = px from the camera (bokeh grows away from it). `.visible = false` outside its span.
+  `at` is LAYER space like `s.draw` (px from the top-left, z > 0 away): over a `w.footage` shot
+  use z < 0 (in front of its near depth, e.g. -300) or the footage hides them.
 - **Forms** (all in `w.scene` already; `.visible` shows them; closed forms of time):
   - `w.footage(src, {depth, amount, cut, grid, overscan})`: a flat shot as REAL geometry from
     its `kinetix depth` pass; the camera dollies, orbits (<= 5 deg), dolly-zooms (`pos` back +
