@@ -98,7 +98,7 @@ signature comes from ITS material (PLAYBOOK §12 + §21):
 | AMV, montage, hype, highlight | `depth` blade, `hold`, `mosh`, `w.dust` on story turns; light in depth | the song (Beat This!) |
 | Podcast, interview, talking head | the quote as 3D type behind the speaker (roto); depth punch-ins on the hook word | the voice: `talk` (air and fillers cut, captions re-timed); words on the syllable |
 | Photos (brand, ad, wedding, travel, hospital) | every still -> `depth` -> `w.reel` (SKILL 6.11): the camera moves through each (2.5D) | `music:` + `voice` narrator + `sfx:` |
-| From nothing (stickman, explainer, logo, kinetic type) | built in code: `k.world`, SVG + GSAP, `k.canvas`; light, particles | `music:<mood>` + `sfx:` + `voice` (explainer, ad) |
+| From nothing (stickman, explainer, logo, kinetic type) | built in code: `K.rig` figures, `k.world`, `k.canvas`; light, particles | `music:<mood>` + `sfx:` + `voice` (explainer, ad) |
 **Assets:** media you lack comes from `fetch` (Wikimedia, Openverse, Archive; Pexels/Pixabay with
 keys): the highest resolution that fits, licence checked, credited. Never a placeholder.
 

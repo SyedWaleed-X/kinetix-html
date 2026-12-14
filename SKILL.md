@@ -603,3 +603,29 @@ is a pure function of its progress; unknown names fail loudly with the list.
 - First audio track mono = the whole mix goes mono at its sample rate (F-20): put a stereo 48 kHz
   track first. Keep a gain curve under ~90 stops and under ~150 audio tracks.
 - Do not patch one edit from two processes at the same time (F-10).
+
+### 6.13 Figures: `K.rig` (ADR-126; a stickman, an explainer's character)
+A figure is a skeleton of joint angles, so an animator thinks in poses and the runtime draws
+the in-betweens, bent limbs and smears. Angles in degrees: `spine` 0 = up, + leans forward;
+every other joint 0 = straight down from its parent, + towards the front (the figure faces +x;
+`facing: -1` mirrors). Joints: `spine, neck, armF/armB: [shoulder, elbow], legF/legB: [hip,
+knee], y` (hips lift, px).
+```js
+const red = K.rig({ color: '#c8281e', width: 10, scale: 1.4 });   // ~265 px tall
+const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080;
+const ink = k.canvas(cv, { paint: (f) => {
+  const c = cv.getContext('2d'); c.clearRect(0, 0, 1920, 1080);
+  const keys = [[0, 'guard'], [B(4) - 3, 'windup'], [B(4), 'punch', 'outExpo'], [B(4) + 12, 'guard']];
+  red.draw(c, K.rig.key(f, keys), { x: 760, y: 820, prev: K.rig.key(f - 1, keys) });
+} });
+k.scene('fight', 0, N, (s) => s.draw(ink, { key: [s.frame] }));
+```
+- Poses (`K.rig.poses`): `stand guard windup punch uppercut kick run1 run2 jump hit fall ko`;
+  any object of joints works, and `K.rig.blend(a, b, t)` mixes two.
+- `K.rig.key(f, [[frame, pose, ease], ...])`: the ease is how a pose ARRIVES (hits: `outExpo`
+  after a 2-4 frame `windup`: anticipation is in the keys, not free).
+- `draw(ctx, pose, {x, y, facing, prev, smear, bend})`: `prev` (the pose a frame earlier) adds
+  `smear` (4) fading ghosts when a hand or foot jumps > 1.5 limb widths; `bend` 0.6 curves each
+  limb through its elbow/knee (0 = straight sticks). `solve(pose, {x, y})` gives the joints
+  (hands, feet, head) to hang particles, sparks or a `w.writeOn` off them.
+

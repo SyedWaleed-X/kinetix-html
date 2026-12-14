@@ -811,8 +811,8 @@ brand is white. Sound: `music:bright` or `music:epic` at the brand's pace, `sfx:
 Never Ken Burns on a flat card: the floor is 2.5D. Source quality: `fetch` returns a contact
 sheet: pick the sharpest, >= 1080 px on the short side for a hero (provider=wikimedia 1920 px).
 **From nothing (stickman, explainer, logo, kinetic type).** Everything is code, so make it
-alive: characters as SVG with a skeleton (GSAP on joint angles), anticipation-action-follow
-through on every move, squash and stretch, impact frames (one white frame, a shake, `sfx:impact`),
+alive: characters on a skeleton (`K.rig`, SKILL 6.13: poses keyed per beat, bent limbs, smears),
+anticipation-action-follow through on every move, squash and stretch, impact frames (one white frame, a shake, `sfx:impact`),
 camera moves in `k.world` even on 2D art (layers at z), particles on hits, a motif that returns.
 Write the beat sheet against a `music:` cue's exact beats (beat i = i * 60 / bpm). Sound design
 is half of it: a hit for every contact, whooshes on fast moves, a riser into the climax.
