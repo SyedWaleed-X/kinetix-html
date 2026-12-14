@@ -24,13 +24,15 @@ W, H = 640, 360
 ZOOM = W * 50 / 36
 TRANSITIONS = [
     "cut", "cube", "flip", "tunnel", "spin", "door", "swing", "drop", "carousel", "slide",
-    "depth", "hold", "glitch", "lens", "shockwave", "flash", "burn", "whip", "zoom", "luma",
+    "depth", "hold", "mosh", "glitch", "lens", "shockwave", "flash", "burn", "whip", "zoom", "luma",
 ]  # fmt: skip
 EDGE_ON = {"carousel"}  # A ends turned 90 degrees: an edge-on hairline
 FRAMES: dict[str, str] = {"a": "s.draw(A)", "b": "s.draw(B)"}
 for _name in TRANSITIONS:
     for _q in (0, 1):
-        _opts = {"depth": "{ depth: D }", "hold": "{ matte: D }"}.get(_name, "{}")
+        _opts = {"depth": "{ depth: D }", "hold": "{ matte: D }", "mosh": "{ flow: F }"}.get(
+            _name, "{}"
+        )
         FRAMES[f"{_name}{_q}"] = f"k.transition(s, '{_name}', {_q}, [A, {{}}], [B, {{}}], {_opts})"
 FRAMES |= {
     "cube_quarter": "k.transition(s, 'cube', 0.5, [A, {}], [B, {}], { dir: 'left' })",
@@ -39,6 +41,9 @@ FRAMES |= {
     "depth_half": "k.transition(s, 'depth', 0.5, [A, {}], [B, {}], { depth: D, across: 0 })",
     # Hold: the matte's white left half is the subject; after the cut it is still A there.
     "hold_after": "k.transition(s, 'hold', 0.6, [A, {}], [B, {}], { matte: D, rim: 0 })",
+    # Mosh: B's flow moves everything 16 quadrant px down a frame; half-way after the cut A's
+    # pixels have travelled 3 frames of it: the red/blue boundary slides from 0.5 to 0.77.
+    "mosh_mid": "k.transition(s, 'mosh', 0.75, [A, {}], [B, {}], { flow: F, len: 12 })",
     "dust0": "dust.progress = 0; ramp.visible = false; w.draw(s)",
     "dust1": "dust.progress = 1; ramp.visible = false; w.draw(s)",
     # A world clip held on one frame, then moved: the held frame is decoded once and kept.
@@ -64,6 +69,10 @@ def shots(tmp_path_factory: pytest.TempPathFactory) -> dict:
         f"drawbox=x=0:y={H // 2}:w={W}:h={H // 2}:color=blue:t=fill",
         "b.mp4": f"color=c=0x00ff00:s={W}x{H}:r=30:d=1",
         "ramp.mp4": f"color=c=black:s={W}x{H}:r=30:d=1,geq=lum='N*8':cb=128:cr=128",
+        # A kinetix flow frame by hand: quadrants F01.x F01.y / F10.x F10.y, codes 127 = 0;
+        # F01.y = +16 px is sqrt(16 / 256) * 127 + 127 = 159 (flow.encode).
+        "f.mp4": f"color=c=0x7f7f7f:s={W}x{H}:r=30:d=1,"
+        f"drawbox=x={W // 2}:y=0:w={W // 2}:h={H // 2}:color=0x9f9f9f:t=fill",
         "d.mp4": f"color=c=black:s={W}x{H}:r=30:d=1,"
         f"drawbox=x=0:y=0:w={W // 2}:h={H}:color=white:t=fill",
     }
@@ -81,7 +90,7 @@ def shots(tmp_path_factory: pytest.TempPathFactory) -> dict:
 <script type="module">
   import * as THREE from 'three';
   const k = Kinetix.edit({{ size: [{W}, {H}], fps: 30, frames: {len(FRAMES)} }});
-  const A = k.video('a.mp4'), B = k.video('b.mp4'), D = k.video('d.mp4');
+  const A = k.video('a.mp4'), B = k.video('b.mp4'), D = k.video('d.mp4'), F = k.video('f.mp4');
   const w = k.world(THREE, {{ light: false, antialias: false }});
   const dust = w.dust('a.mp4', {{ depth: 'd.mp4', amount: 0 }});
   const rampTex = w.video('ramp.mp4');
@@ -225,3 +234,9 @@ def test_hold_keeps_the_subject_while_the_world_turns_into_b(shots: dict) -> Non
     subject, world = img[H // 2 - 60, W // 4], img[H // 2 - 60, 3 * W // 4]
     assert subject[0] > 150 and subject[1] < 100, subject  # A's subject, held past the cut
     assert world[1] > 150 and world[0] < 100, world  # the world behind it is already B
+
+
+def test_mosh_drags_a_along_bs_motion(shots: dict) -> None:
+    moved = shots["mosh_mid"][round(H * 0.65), W // 2]
+    # Still A's red (dragged down past its own boundary), with B bleeding in where it moves.
+    assert moved[0] > 150 and moved[2] < 80, moved

@@ -101,7 +101,7 @@
       const hinge = x + side * lw / 2;
       return { x: hinge - side * (lw / 2) * Math.cos(b), z: z - side * (lw / 2) * Math.sin(b), ry: deg, zAbs: true };
     };
-    const SHADED = { depth: 1, hold: 1, glitch: 1, lens: 1, shockwave: 1, flash: 1, burn: 1, whip: 1, zoom: 1, luma: 1 };
+    const SHADED = { depth: 1, hold: 1, mosh: 1, glitch: 1, lens: 1, shockwave: 1, flash: 1, burn: 1, whip: 1, zoom: 1, luma: 1 };
     function shaderOf(name, o) {
       const v = (key, fallback) => num(o[key], `transition ${name} ${key}`, fallback);
       const c = o.color ?? [1, 0.92, 0.85];
@@ -156,6 +156,34 @@
             float front = exp(-pow((n - t) / 0.022, 2.0)) * step(0.001, t) * step(t, 0.999) * m;
             c.rgb += glow * rim * (edge * keep * kx_peak(p) * 1.5 + front * 2.2);
             return c;
+          }`);
+        // Datamosh, the real thing: a codec that lost its keyframe moves the OLD picture with
+        // the NEW shot's motion vectors. Here A's pixels are dragged along B's optical flow
+        // (its kinetix flow pass), per 16 px macroblock, accumulating frame after frame, while
+        // B bleeds in where it moves and takes over by the end. Before the cut A's blocks
+        // start to break. Ours alone: it needs the flow pass.
+        case 'mosh': return lens(`kx_mosh(uv, p, ${v('block', 16).toFixed(4)}, ${v('amount', 1).toFixed(4)})`,
+          `uniform sampler2D moshFlow; uniform vec2 moshFlowPx; uniform float moshLen;
+          vec2 kx_moshFlow(vec2 uv) { // B's flow F01 at uv, in uv units per frame (the runtime's decode)
+            vec2 q = clamp(0.5 + (uv - 0.5) * srcScale, 0.0, 1.0);
+            vec2 edge = 0.25 / moshFlowPx;
+            vec2 at = clamp(q * 0.5, edge, 0.5 - edge);
+            vec2 v = vec2(texture(moshFlow, at).r, texture(moshFlow, at + vec2(0.5, 0.0)).r) * (255.0 / 127.0) - 1.0;
+            return sign(v) * v * v * (256.0 / moshFlowPx);
+          }
+          vec4 kx_mosh(vec2 uv, float p, float block, float amount) {
+            vec2 cell = floor(uv * resolution / block);
+            if (p < 0.5) { // A's macroblocks start to slip on the way into the cut
+              float i = smoothstep(0.25, 0.5, p), stp = floor(p * 24.0);
+              vec2 slip = (vec2(kx_hash(cell + stp), kx_hash(cell.yx + stp + 7.0)) - 0.5) * 2.0 * block / resolution;
+              return kx_from(uv + slip * i * step(0.8, kx_hash(cell * 1.31 + 3.0)));
+            }
+            float t = (p - 0.5) * 2.0;
+            vec2 f = kx_moshFlow((cell + 0.5) * block / resolution); // one vector per macroblock
+            vec4 a = kx_from(uv - f * t * moshLen * 0.5 * amount);   // motion accumulated since the cut
+            float moving = clamp(length(f * resolution) * 0.4, 0.0, 1.0);
+            float bleed = clamp(smoothstep(0.55, 1.0, t) + moving * t * 0.4, 0.0, 1.0); // B exact at the end
+            return mix(a, texc(uv), bleed);
           }`);
         case 'glitch': return lens(`kx_glitch(uv, p, ${v('amount', 1).toFixed(4)})`);
         case 'lens': return lens(`kx_lens(uv, p, ${v('amount', 0.6).toFixed(4)})`);
@@ -244,7 +272,15 @@
           if (!o.matte || o.matte.kind !== 'video') throw new Error("k.transition('hold'): needs { matte: k.video('mattes/a.mp4') }, the outgoing shot's kinetix rotoscope matte (white = subject); matteStart: its first source frame");
           textures.fromMatte = [o.matte, (fromFrame ?? 0) - num(o.matteStart, 'hold matteStart', 0)];
         }
-        s.draw(B[0], { motionBlur: true, ...B[1], shader: shaderOf(name, o), uniforms: { p: q }, textures });
+        const uniforms = { p: q };
+        if (name === 'mosh') {
+          if (!o.flow || o.flow.kind !== 'video') throw new Error("k.transition('mosh'): needs { flow: k.video('flow/b.mp4') }, the INCOMING shot's kinetix flow pass; flowStart: its first source frame; len: the transition's frames (k.cuts passes it)");
+          const toFrame = frameOf(B[0], B[1], s.frame) ?? 0;
+          textures.moshFlow = [o.flow, toFrame - num(o.flowStart, 'mosh flowStart', 0)];
+          const [fw, fh] = o.flow.naturalSize || [W, H];
+          Object.assign(uniforms, { moshFlowPx: [fw / 2, fh / 2], moshLen: num(o.len, 'mosh len', 12) });
+        }
+        s.draw(B[0], { motionBlur: true, ...B[1], shader: shaderOf(name, o), uniforms, textures });
         return;
       }
       const sides = { a: A, b: B };
@@ -297,7 +333,7 @@
         const x = at(s.frame);
         if (!x.t) { const r = show(x.shot, x.since, x); if (r) s.draw(r[0], r[1] || {}); return x; }
         const ra = show(x.t.a.shot, x.t.a.since, x.t.a), rb = show(x.t.b.shot, x.t.b.since, x.t.b);
-        if (ra && rb) transition(s, x.t.name, x.t.q, ra, rb, x.t.opts);
+        if (ra && rb) transition(s, x.t.name, x.t.q, ra, rb, { len: list[x.t.b.i].len, ...x.t.opts });
         else { const r = x.t.q < 0.5 ? ra : rb; if (r) s.draw(r[0], r[1] || {}); }
         return x;
       }

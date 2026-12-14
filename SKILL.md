@@ -169,6 +169,7 @@ exists before `K.edit`, so it can size the edit).
 - Resources (§6.1): `k.video(src)`, `k.audio(src, {at, gain, from, length})` (gain: a number
   or `[[editFrame, gain], ...]`), `k.html(selectorOrElement)`, `k.canvas(anyCanvas)`,
   `k.shader(glsl)`, `k.data('file.json')` (`.value`), `k.ramp([[frame, speed, ease?], ...])`.
+  Sound with no file: `k.audio('sfx:impact')` (§6.1) or `'music:dark?bpm=140&bars=16&drop=8'` (exact beats).
   **Declare every `k.video` / `k.audio` / `k.data` at the top**, never inside a scene.
 - `k.scene(name, start, end, fn)`; in it `s.frame`, `s.globalFrame`, `s.t`, `s.progress`,
   `s.planning` and: `s.draw(res, {x, y, w, h, scale, rotation, opacity, fit, blend, shader,
@@ -528,6 +529,10 @@ is a pure function of its progress; unknown names fail loudly with the list.
   - **`hold {matte: k.video(A's rotoscope matte), matteStart, leave, color, rim}`**: A's subject
     stays (still moving) while the world behind it turns into B at the cut; from `leave - 0.25` to
     `leave` it burns away along a ragged glowing front. Needs the roto pass; tested per pixel.
+  - **`mosh {flow: k.video(B's kinetix flow pass), flowStart, block, amount}`**: a real datamosh:
+    A's pixels are dragged along B's optical flow per 16 px macroblock, accumulating since the
+    cut, while B bleeds in where it moves (A's blocks slip just before the cut). Best when B has a
+    strong move (a pan, a swing); `k.cuts` passes `len`. Tested: a known flow moves A exactly.
 - **`k.cuts(shots, {end})`**: `shots = [{ at: editFrame, in: ['cube', {...}], len: 12, ...yours }]`;
   `.at(f)` -> `{i, shot, since, len, p, t}` (t = the transition owning f: `{name, q, a, b}`);
   `.draw(s, (shot, since, info) => [res, opts] | null)` draws the shot or the transition (null =
@@ -544,3 +549,12 @@ is a pure function of its progress; unknown names fail loudly with the list.
   its edges unless scaled ~1.15 or a `w.footage` shot (which overscans itself).
 - **Sync of a bespoke edit:** write `{"cuts": [{"at": seconds}]}` and run
   `bench/edit_meter.py out.mp4 --sync --cuts that.json` (Beat This! on the export).
+
+### 6.12 Known traps (moved from WORKFLOW, 2026-12-14)
+- Swapped an image, SVG or font file, or changed the code behind a keyed `k.canvas`? The export
+  keeps old pixels: rename the file, or put a version in the key (F-04).
+- Drive layers on the element itself, never through `:root`, `body` or a stylesheet (F-05).
+- No `setTimeout` / `setInterval` / `new Date()` animation; no own folder called `lib/` or `fonts/`.
+- First audio track mono = the whole mix goes mono at its sample rate (F-20): put a stereo 48 kHz
+  track first. Keep a gain curve under ~90 stops and under ~150 audio tracks.
+- Do not patch one edit from two processes at the same time (F-10).

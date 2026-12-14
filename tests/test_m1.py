@@ -10,7 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from conftest import BPM, CLIP_FRAMES, FPS, SHOT_FRAMES
-from kinetix import api, cache, ears, eyes
+from kinetix import api, cache, ears, eyes, media
 from kinetix.capabilities import CAPABILITIES, call
 from kinetix.cli import app
 from kinetix.errors import KinetixError
@@ -235,3 +235,13 @@ def test_grid_tempo_fixes_a_three_two_error_and_keeps_the_counted_octave() -> No
     speech = np.sort(rng.uniform(0, 40, 160))
     bpm, _ = ears.grid_tempo(speech, np.ones_like(speech), 121.0)
     assert bpm == 121.0, "no grid fits better by SWITCH_MARGIN: the tracker's tempo stays"
+
+
+def test_an_untagged_transfer_is_a_name_webcodecs_accepts() -> None:
+    # A JPEG still (bt470bg matrix, no transfer tag) once handed VideoDecoder the transfer
+    # "bt470bg": not a transfer, so configure() threw and photos could not be footage.
+    valid = {"bt709", "smpte170m", "iec61966-2-1", "linear", "pq", "hlg"}
+    for space in ("bt470bg", "bt709", "smpte170m", "bt2020nc", "gbr", ""):
+        _, _, transfer, _ = media._color({"color_space": space}, 1080)
+        assert transfer in valid, (space, transfer)
+    assert media._color({"color_space": "bt470bg"}, 576)[2] == "smpte170m"

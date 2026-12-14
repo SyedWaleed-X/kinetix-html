@@ -86,18 +86,20 @@ a 10-row plan with real thought beats 40 rows of one-word cells (user, 2026-12-0
 the energy table gets the meter's measured numbers before you call it done.
 
 ## Lyrics you can trust
-- Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: on the
-  KX-COLD-20 song it got two words of the hook wrong, and the user caught it.
-- Get the published lyrics with ONE web search (title and artist from the file name or tags).
-  Where the user has said what is sung, they win.
-- Re-time the corrected lines: `captions(song=true)` aligns on the vocal stem but can squash fast
-  words (3 into 0.3 s: cold agent, 2026-12-14). No packaged CTC aligner until PLAN V11-02: check
-  each hook word's onset on the stem and fix it; write `[{text, onset_s}]` for the meter.
-- Generate the on-screen words (`words_on_screen.json`: `[{w, t, out}]`, edit seconds) from
-  the aligned file BY CODE; the edit reads it. A hand-typed word list dropped 10 of 62 sung words
-  and a group exit at a cut hid 4 more (truth-bench). Check: `bench/edit_meter.py out.mp4 --words
-  <aligned> --shown words_on_screen.json --offset <song s at edit 0>`.
-- Never put an unconfirmed word on screen. Real quotes on screen are attributed (PLAYBOOK §13).
+Any job with sung or spoken words on screen: EDIT_PLAYBOOK §22 (confirm, re-time, generate by code, meter).
+
+## Any request, any genre: vague prompts included
+A vague ask ("a great edit about X", "something cool with these") is the ask for the best version:
+pick the genre from the words and the media, write the plan, and hold Card 10's floor. Each genre's
+signature comes from ITS material (PLAYBOOK §12 + §21):
+| Request | Signature | Sound |
+|---|---|---|
+| AMV, montage, hype, highlight | `depth` blade, `hold`, `mosh`, `w.dust` on story turns; light in depth | the song (Beat This!) |
+| Podcast, interview, talking head | the quote as 3D type behind the speaker (roto); depth punch-ins on the hook word | the voice: `captions`; words on the syllable |
+| Photos (brand, client, property, hospital) | every still -> `depth` -> `w.footage`: the camera moves through it (2.5D) | `music:` or a fetched bed |
+| From nothing (stickman, explainer, logo, kinetic type) | built in code: `k.world`, SVG + GSAP, `k.canvas`; light, particles | `music:<mood>` + `sfx:` (offline) |
+**Assets:** media you lack comes from `fetch` (Wikimedia, Openverse, Archive; Pexels/Pixabay with
+keys): the highest resolution that fits, licence checked, credited. Never a placeholder.
 
 ## Recipes (the plan for common requests)
 | Request | Stages | Notes |
@@ -116,14 +118,8 @@ the energy table gets the meter's measured numbers before you call it done.
   (hardlinks or copies), `shots/`, `assets/` (+ CREDITS.txt), `mattes/ depth/ flow/`, `.kinetix/`,
   `out.mp4`. **Project:** `.kinetix-cache/` (passes), `models/`, `bench/`, `../kinetix-work/`.
 
-## Known traps until their cards land (PLAN ledger)
-- Swapped an image, SVG or font file, or changed the code behind a keyed `k.canvas`? The export
-  keeps old pixels: rename the file, or put a version in the key (F-04).
-- Drive layers on the element itself, never through `:root`, `body` or a stylesheet (F-05).
-- No `setTimeout` / `setInterval` / `new Date()` animation; no own folder called `lib/` or `fonts/`.
-- First audio track mono = the whole mix goes mono at its sample rate (F-20): put a stereo 48 kHz
-  track first. Keep a gain curve under ~90 stops and under ~150 audio tracks.
-- Do not patch one edit from two processes at the same time (F-10).
+## Known traps
+Renamed assets that keep old pixels, `:root`-driven layers, timers, mono first tracks: SKILL §6.12.
 
 ## Hand back, every time
 Only after the final watch (PLAYBOOK §19) scores 9+ on every second: paths, measurements, what you

@@ -59,7 +59,13 @@ class Spec:
 
 
 def parse(name: str) -> Spec:
-    """'sfx:riser?seconds=2&seed=3' -> Spec. Unknown kinds and values fail with the grammar."""
+    """'sfx:riser?seconds=2&seed=3' -> Spec. Unknown kinds and values fail with the grammar.
+    A `music:` cue answers with its mood and length."""
+    if name.startswith("music:"):
+        from kinetix import music
+
+        cue = music.parse(name)
+        return Spec(f"music {cue.mood}", cue.seconds, cue.seed)
     found = NAME.match(name.strip())
     if not found or found.group(1) not in KINDS:
         raise KinetixError(f"unknown sound effect {name!r}", fix=FIX)
@@ -78,7 +84,8 @@ def parse(name: str) -> Spec:
 
 
 def is_sfx(name: str) -> bool:
-    return name.startswith(SCHEME)
+    """A synthesised sound: an `sfx:` effect or a `music:` cue (kinetix.music)."""
+    return name.startswith((SCHEME, "music:"))
 
 
 def _band(noise: np.ndarray, centre_hz: np.ndarray, width: np.ndarray) -> np.ndarray:
@@ -249,7 +256,11 @@ def synth(spec: Spec) -> np.ndarray:
 
 
 def path(name: str) -> Path:
-    """The cached WAV for an effect name, synthesised on first use."""
+    """The cached WAV for an effect (or `music:` cue) name, synthesised on first use."""
+    if name.startswith("music:"):
+        from kinetix import music
+
+        return music.path(name)
     spec = parse(name)
     out = cache.entry(
         "sfx", cache.key_of("sfx", SFX_VERSION, spec.kind, spec.seconds, spec.seed), ".wav"

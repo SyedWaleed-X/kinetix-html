@@ -46,7 +46,7 @@ Never ship sloppy: fast and efficient, but look, test, re-look, and redo what is
    tried. Meters must pass too; they are the minimum, never the verdict.
 10. **Space and a signature are the floor, asked or not** (§20, SKILL §6.10-11, `examples/ash`):
    `kinetix depth` on the shots you build on, a `k.move` per shot, light in depth, and per section
-   one moment built from its own passes (`depth` blade, `hold`, `w.dust`, `w.footage`, `w.shatter`,
+   one moment built from its own passes (`depth` blade, `hold`, `mosh`, `w.dust`, `w.footage`, `w.shatter`,
    `w.writeOn`, type behind a matte). Stock transitions only where the story turns. "Does a
    template pack have this?" Yes = replace it. Review: `flat_edit`, `no_signature`.
 
@@ -780,6 +780,56 @@ behind the subject turns over first; the drop of ASH: "his world catches fire, t
 One signature per edit section. Grade in one `s.post` for every shot (lens transitions forbid a
 per-draw shader); keep each shot's own colour (ACES shoulder + split tone), never one orange
 wash over a fire section (ASH's first grade did that: every shot looked the same).
+
+---
+
+## 21. ANY GENRE FROM A VAGUE PROMPT (the floor holds; the signature changes, 2026-12-14)
+**Turn the vague ask into a brief first** (in EDIT_PLAN, 5 lines): who watches, on what screen,
+the one feeling they leave with, the one sentence they repeat to a friend, the length the
+platform rewards. Then build to that, not to the words of the request.
+**Psychology every genre uses:** a pattern interrupt in the first second (motion + sound + a
+question the viewer wants answered); open loops (show the payoff's edge, close it later);
+contrast before every peak (quiet -> loud, dark -> light, slow -> fast); the peak-end rule (the
+strongest moment last, a clean ending: people remember those two); faces and eyes hold
+attention, and a gaze leads the next cut; rhythm the body can predict, then one surprise.
+**Podcast / interview / talking head.** The words are the music: cut on breaths and stressed
+syllables (`captions` word times), never mid-word. Signature: the guest's strongest line as big
+3D type BEHIND them (roto matte, `k.world` letters or HTML at a z), landing on the stressed
+syllable; a `w.footage` push or a depth punch-in on the hook word; B-roll (`fetch`) the instant a
+thing is named. Hooks: open on the best 3 s line, not on "hi". Sound: `sfx:whoosh` low under
+punch-ins, a `music:chill` bed ducked under speech (k.audio gain stops), silence before the line
+that matters.
+**Photos (client, brand, property, hospital, product).** A still is a shot you have not moved
+through yet: `kinetix depth` each photo, `w.footage` it, a `k.move` per photo (arc, dolly,
+vertigo on the hero), light in depth (dust in a sunbeam, bokeh at night), `depth` blade or `hold`
+between rooms. Order is a story (arrive -> people -> the craft -> the result -> the brand);
+type is designed (a size ladder, the brand's own font if supplied); real blacks even when the
+brand is white. Sound: `music:bright` or `music:epic` at the brand's pace, `sfx:` on reveals.
+Never Ken Burns on a flat card: the floor is 2.5D.
+**From nothing (stickman, explainer, logo, kinetic type).** Everything is code, so make it
+alive: characters as SVG with a skeleton (GSAP on joint angles), anticipation-action-follow
+through on every move, squash and stretch, impact frames (one white frame, a shake, `sfx:impact`),
+camera moves in `k.world` even on 2D art (layers at z), particles on hits, a motif that returns.
+Write the beat sheet against a `music:` cue's exact beats (beat i = i * 60 / bpm). Sound design
+is half of it: a hit for every contact, whooshes on fast moves, a riser into the climax.
+**Judge every genre the same way:** watch out.mp4 as a stranger, second by second (Card 9); ask
+of each signature "does a template pack have this?" (Card 10); a weak second gets a new idea.
+
+---
+
+## 22. LYRICS AND WORDS YOU CAN TRUST (moved from WORKFLOW, 2026-12-14)
+- Run `captions(src, song=true)`, then READ the result. ASR mishears sung lines: on the
+  KX-COLD-20 song it got two words of the hook wrong, and the user caught it.
+- Get the published lyrics with ONE web search (title and artist from the file name or tags).
+  Where the user has said what is sung, they win.
+- Re-time the corrected lines: `captions(song=true)` aligns on the vocal stem but can squash fast
+  words (3 into 0.3 s: cold agent, 2026-12-14). No packaged CTC aligner until PLAN V11-02: check
+  each hook word's onset on the stem and fix it; write `[{text, onset_s}]` for the meter.
+- Generate the on-screen words (`words_on_screen.json`: `[{w, t, out}]`, edit seconds) from
+  the aligned file BY CODE; the edit reads it. A hand-typed word list dropped 10 of 62 sung words
+  and a group exit at a cut hid 4 more (truth-bench). Check: `bench/edit_meter.py out.mp4 --words
+  <aligned> --shown words_on_screen.json --offset <song s at edit 0>`.
+- Never put an unconfirmed word on screen. Real quotes on screen are attributed (PLAYBOOK §13).
 
 ---
 

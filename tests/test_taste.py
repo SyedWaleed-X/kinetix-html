@@ -224,3 +224,13 @@ def test_an_even_pulse_is_music_and_a_ragged_one_is_not() -> None:
     ragged = np.cumsum(rng.uniform(0.2, 1.2, 20))
     assert not ears.steady_pulse(ragged)
     assert not ears.steady_pulse(np.array([0.0, 0.6, 1.2]))  # too few to call
+
+
+def test_a_lone_kick_after_a_quiet_bar_is_not_a_drop() -> None:
+    # A 0.3 s 50 Hz kick on the 4 s downbeat rises 3x+ for half a second, then nothing: no
+    # drop (a lo-fi cue got one per bar before drops had to hold for 2 s).
+    rate = ears.SAMPLE_RATE
+    t = np.arange(int(8.0 * rate)) / rate
+    kick = np.where((t >= 4.0) & (t < 4.3), 0.9 * np.sin(2 * np.pi * 50 * t), 0.0)
+    firm, _ = ears.sub_drops(kick.astype(np.float32), np.array([2.0, 4.0, 6.0]))
+    assert firm == []

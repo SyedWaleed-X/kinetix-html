@@ -151,9 +151,11 @@ def _color(stream: dict[str, Any], lines: int) -> tuple[str, str, str, bool]:
     matrix = _MATRIX.get(str(stream.get("color_space") or ""), "smpte170m" if sd else "bt709")
     family = {"bt2020-ncl": "bt2020", "rgb": "bt709"}.get(matrix, matrix)
     primaries = _PRIMARIES.get(str(stream.get("color_primaries") or ""), family)
-    transfer = _TRANSFER.get(
-        str(stream.get("color_transfer") or ""), "bt709" if family == "bt2020" else family
-    )
+    # No transfer tag: the matrix family's curve, in WebCodecs' names. bt470bg (PAL, JPEG) is a
+    # matrix, not a transfer: its curve is BT.601's, "smpte170m" (a still photo's proxy failed
+    # VideoDecoder.configure with transfer "bt470bg").
+    fallback = {"bt2020": "bt709", "bt470bg": "smpte170m"}.get(family, family)
+    transfer = _TRANSFER.get(str(stream.get("color_transfer") or ""), fallback)
     pix_fmt = str(stream.get("pix_fmt") or "")
     full = stream.get("color_range") == "pc" or pix_fmt.startswith("yuvj")
     return matrix, primaries, transfer, full

@@ -141,7 +141,10 @@ def sub_drops(
             continue
         after, before = mean(d, d + 0.5), mean(d - 2.0, d - 0.1)
         level, rise = after / float(sub.max()), after / (before + 1e-9)
-        if level < SUB_LEVEL:
+        # A drop STAYS: the 2 s after it hold at least half the rise. A lone kick on a sparse
+        # bar's downbeat rose 3x for 0.5 s every bar (a lo-fi cue had five "drops").
+        held = mean(d, d + 2.0) / (before + 1e-9)
+        if level < SUB_LEVEL or held < 0.5 * rise:
             continue
         for found, need in ((firm, SUB_RISE_FIRM), (soft, SUB_RISE_SOFT)):
             if rise >= need and (not found or d - found[-1] >= DROP_SPACING_S):
