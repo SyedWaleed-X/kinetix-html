@@ -449,6 +449,17 @@ def loudness(video: str) -> dict:
     return loudness_of(done.stderr)
 
 
+def loudness_fix(loud: dict, target: float = -14.0) -> str:
+    """What to change when the mix misses LOUD: one gain for every track, in dB and as the
+    number k.audio's `gain` multiplies by. A podcast export came out at -18.6 LUFS and the agent
+    reached for ffmpeg after the export instead (2026-12-15): the fix belongs in the edit."""
+    if loud["lufs"] is None or LOUD[0] <= loud["lufs"] <= LOUD[1]:
+        return ""
+    db = target - loud["lufs"]
+    return (f"multiply every k.audio gain by {10 ** (db / 20):.2f} ({db:+.1f} dB), export again: "
+            "the mix's limiter (-1.5 dBFS) holds the peaks")  # fmt: skip
+
+
 def judge_loudness(loud: dict) -> list[str]:
     if loud["lufs"] is None:
         return ["no_sound"]
@@ -503,6 +514,8 @@ def main() -> None:
         rep["watch"] = watch_sheet(a.video, a.watch, rows, intent)
     rep["loudness"] = loudness(a.video)
     rep["floors_failed"] += judge_loudness(rep["loudness"])
+    if fix := loudness_fix(rep["loudness"]):
+        rep["loudness"]["fix"] = fix
     if sections and not rep["last_section_is_peak"]:
         rep["floors_failed"].append("last_section_is_peak")
     if a.words and a.shown:

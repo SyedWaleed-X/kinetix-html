@@ -152,3 +152,10 @@ def test_a_shot_that_comes_back_after_cutting_away_is_a_repeat_unless_planned() 
     assert meter.repeats(seq, {5: "callback: the bamboo again, at night"}) == []
     assert meter.repeats([a, a, a, a, a, a], None) == []  # one long shot is not a repeat
     assert meter.repeats([a, b, c, b], None) == []  # 3 s apart at least
+
+
+def test_a_quiet_or_loud_mix_comes_with_the_gain_that_fixes_it() -> None:
+    fix = meter.loudness_fix({"lufs": -18.6, "lra": 5, "true_peak_db": -6})
+    assert "1.70" in fix and "+4.6 dB" in fix
+    assert meter.loudness_fix({"lufs": -10.0, "lra": 5, "true_peak_db": -1}).find("-4.0 dB") > 0
+    assert meter.loudness_fix({"lufs": -14.0, "lra": 5, "true_peak_db": -1}) == ""
