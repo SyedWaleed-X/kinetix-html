@@ -109,6 +109,14 @@ def test_watch_sheet_labels_every_second(tmp_path: Path, bad: int) -> None:
     img = cv2.imread(paths[0])
     assert img is not None
     assert img.shape[1] == 8 * 240 and img.shape[0] == 2 * (136 + 22)  # 12 frames: 2 rows
+    tall = tmp_path / "tall.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=180x320:rate=30:duration=1",
+         "-pix_fmt", "yuv420p", str(tall)],
+        check=True,
+    )  # fmt: skip
+    vertical = cv2.imread(meter.watch_sheet(str(tall), str(tmp_path / "t.png"), rows, None)[0])
+    assert vertical is not None and vertical.shape[1] == 8 * 136 and vertical.shape[0] == 240 + 22
 
 
 def test_a_cut_between_shots_of_one_palette_is_an_event_a_pan_is_not() -> None:

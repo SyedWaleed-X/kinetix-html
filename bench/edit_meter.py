@@ -389,32 +389,41 @@ def watch_sheet(video: str, out: str, rows: list[dict], intent: dict[int, str] |
     labelled: second, activity, intent. Returns the sheet paths."""
     import cv2
 
+    size = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height", "-of", "csv=p=0", video],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip().split(",")  # fmt: skip
+    # a vertical export gets tall tiles: squeezed into 16:9 cells it could not be judged
+    # (a 9:16 podcast clip, 2026-12-15)
+    tw, th = (240, 136) if int(size[0]) >= int(size[1]) else (136, 240)
+    fit = f"fps=4,scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:-1:-1"
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", video, "-vf", "fps=4,scale=240:136", "-f", "rawvideo",
+        ["ffmpeg", "-v", "error", "-i", video, "-vf", fit, "-f", "rawvideo",
          "-pix_fmt", "bgr24", "-"],
         capture_output=True, check=True,
     ).stdout  # fmt: skip
-    shots = np.frombuffer(raw, np.uint8).reshape(-1, 136, 240, 3)
+    shots = np.frombuffer(raw, np.uint8).reshape(-1, th, tw, 3)
     label_h, per_row, per_sheet = 22, 8, 15
     paths = []
     by_s = {r["s"]: r for r in rows}
     for k, start in enumerate(range(0, len(shots), per_row * per_sheet)):
         chunk = shots[start : start + per_row * per_sheet]
         n_rows = -(-len(chunk) // per_row)
-        sheet = np.zeros((n_rows * (136 + label_h), per_row * 240, 3), np.uint8)
+        sheet = np.zeros((n_rows * (th + label_h), per_row * tw, 3), np.uint8)
         for i, img in enumerate(chunk):
             r, c = divmod(i, per_row)
-            y = r * (136 + label_h) + label_h
-            sheet[y : y + 136, c * 240 : (c + 1) * 240] = img
+            y = r * (th + label_h) + label_h
+            sheet[y : y + th, c * tw : (c + 1) * tw] = img
         for r in range(n_rows):
-            y = r * (136 + label_h) + 16
+            y = r * (th + label_h) + 16
             for half in (0, 1):
                 sec = (start // 4) + r * 2 + half
                 row = by_s.get(sec)
                 said = (intent or {}).get(sec, "-" if intent is None else "NO INTENT")
                 act = f"a{row['activity']} e{row['events']}" if row else ""
-                text = f"{sec}s {act} {said}"[:62]
-                cv2.putText(sheet, text, (half * 960 + 4, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                text = f"{sec}s {act} {said}"[: 62 if tw > th else 34]
+                cv2.putText(sheet, text, (half * 4 * tw + 4, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
                             (0, 230, 255), 1, cv2.LINE_AA)  # fmt: skip
         path = out if k == 0 else str(Path(out).with_name(f"{Path(out).stem}_{k + 1}.png"))
         cv2.imwrite(path, sheet)
