@@ -91,7 +91,7 @@ editor is never the bottleneck. Every decision should raise UX, DX and AX togeth
   flags what a viewer would not notice, fix the rule with a measurement, not the edit.
 - Be bold where it is a real visual win and the lyric, story or beat motivates it: type behind
   the subject, rack focus, flow blur, impact frames, 3D type. Per-shot gimmicks are banned;
-  signature moments are welcome.
+  signatures built from the edit's own passes are required (PLAYBOOK Card 10).
 
 ## Environment gotchas (this machine; the full list: `ENGINE.md`)
 - `python` on PATH is LibreOffice's: always `uv run`. Windows Python cannot open `/c/...`

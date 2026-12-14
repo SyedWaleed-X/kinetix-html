@@ -1370,6 +1370,7 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
     findings = (
         taste.rhythm(picture.cuts, beats, firm, picture.motion, fps, soft)
         + taste.code(source.read_text(encoding="utf-8"), library)
+        + (taste.dimension(source.read_text(encoding="utf-8")) if beats else [])  # music only
         + taste.strobe([list(row) for row in picture.luma], fps)
         + taste.contrast(samples, fps)
         + taste.type_over_face(samples, fps)

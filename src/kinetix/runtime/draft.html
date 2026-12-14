@@ -257,13 +257,19 @@
     const local = f - cut.start;
     const [dx, dy] = K.shake(f, 12 * hitPulse(f, 14, 2), 3);
     const progress = local / (cut.len * FPS);
-    const scale = cut.drop ? K.key(local, [[0, 1.03 + 0.11 * (cut.hit ?? 1)], [10, 1.03, 'outExpo']])
-      : cut.section === 'run' ? 1.03 + 0.05 * progress : 1.0 + 0.04 * progress;
+    // The push lives in the camera now (camOf); 4 % overscan keeps its edges out of frame.
+    const scale = cut.drop ? K.key(local, [[0, 1.04 + 0.11 * (cut.hit ?? 1)], [10, 1.04, 'outExpo']]) : 1.04;
     const next = CUTS[i + 1];
     const whipping = next && next.whip !== null && next.start - f <= WHIP ? [cut, next]
       : cut.whip !== null && i && local < WHIP ? [CUTS[i - 1], cut] : null;
-    return { i, cut, local, dx, dy, scale, sat: saturation(f), whipping };
+    return { i, cut, local, dx, dy, scale, sat: saturation(f), whipping, progress };
   };
+  // Every shot moves through space, not only in scale (PLAYBOOK Card 10): a measured camera
+  // per shot, gentle (amount 0.5 stays inside the 4 % overscan). Patch /cuts/i/move to pick one
+  // (SKILL §6.11 names); runs dolly in, drops rush, the rest alternate.
+  const MOVES = ['push', 'orbit', 'dolly', 'arc'];
+  const camOf = (cut, progress) => k.move(cut.move ?? (cut.drop ? 'dolly' : cut.section === 'run' ? 'dolly' : MOVES[cut.index % MOVES.length]),
+    Math.min(Math.max(progress, 0), 1), { amount: cut.moveAmount ?? 0.5 });
   // Reframed shots (/cuts/i/crop, vertical drafts): the footage is drawn at its full width
   // and slid so the subject's x (k.key stops: still, or one eased pan) sits mid-frame. A
   // canvas-sized quad cannot slide: its cover fit crops the centre and the rest is black.
@@ -315,7 +321,8 @@
 
   k.scene('picture', 0, DRAFT.frames, (s) => {
     const f = s.frame;
-    const { i, cut, local, dx, dy, scale, sat, whipping } = pose(f);
+    const { i, cut, local, dx, dy, scale, sat, whipping, progress } = pose(f);
+    s.camera(camOf(cut, progress));
     if (whipping) {
       const [from, to] = whipping;
       const p = (f - to.start + WHIP) / (2 * WHIP);
@@ -387,7 +394,8 @@
     k.scene('subject', 0, DRAFT.frames, (s) => {
       const f = s.frame;
       if (!typeUp(f)) return;
-      const { cut, local, dx, dy, scale, sat, whipping } = pose(f);
+      const { cut, local, dx, dy, scale, sat, whipping, progress } = pose(f);
+      s.camera(camOf(cut, progress)); // the subject redraw stays locked to the picture
       const matte = MATTES[cut.index];
       if (!matte || whipping) return;
       const drawn = shotDraw(f, cut, local, dx, dy, scale, sat);

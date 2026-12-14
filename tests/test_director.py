@@ -649,6 +649,7 @@ def test_a_real_time_shot_later_in_the_edit_plays_its_own_source_frames(
         "speed": [[0, 1.0, "linear"]],
         "whip": None,
         "match": None,
+        "move": "push",  # the same camera on both (the default alternates moves by shot)
     }
     ops = [
         {"op": "replace", "path": "/frames", "value": 240},

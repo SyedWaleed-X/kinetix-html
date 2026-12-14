@@ -178,3 +178,16 @@ def test_drops_have_hysteresis_so_a_re_encode_cannot_flip_the_verdict() -> None:
     on_soft = [60, 120, 262, 300]
     assert taste.rhythm(on_soft, BEATS, firm, [0.1] * 600, FPS, soft) == []
     assert rules(taste.rhythm(on_soft, BEATS, firm, [0.1] * 600, FPS)) == ["off_beat_cut"]
+
+
+def test_a_music_edit_needs_space_and_a_signature_and_comments_do_not_count() -> None:
+    flat = "k.scene('a', 0, 9, (s) => { s.draw(c, { x: 1, scale: 1.1 }); });"
+    faked = flat + "\n// s.camera(k.move('dolly', 1)); w.dust('a.mp4')\n/* k.world(THREE) */"
+    assert [f.rule for f in taste.dimension(flat)] == ["flat_edit", "no_signature"]
+    assert [f.rule for f in taste.dimension(faked)] == ["flat_edit", "no_signature"]
+    moving = flat.replace("{ x: 1,", "{ z: 0, x: 1,")
+    assert [f.rule for f in taste.dimension(moving)] == ["no_signature"]
+    signed = moving + "\nconst g = w.footage('a.mp4', { depth: 'd.mp4' });"
+    assert taste.dimension(signed) == []
+    blade = "s.camera(k.move('push', p)); k.transition(s, 'depth', q, a, b, { depth: d });"
+    assert taste.dimension(blade) == []

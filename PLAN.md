@@ -737,6 +737,8 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
   (19, incl. the `depth` blade), `k.cuts`; `w.dust`; held world frames decode once (depth shot
   117 -> 224 fps, FORGE 157 -> 177). `tests/test_fx.py` 30 known answers, 8 mutants killed.
   Proof edit `../kinetix-work/ash` (Beat This!: 10/13 cuts within 1 f, median 10 ms).
+- **The floor (ADR-123).** Card 10; review `flat_edit` / `no_signature`; draft camera per shot;
+  `examples/ash` + its judge log.
 - **Next in this line.** Lint grid -> Beat This! (V11-03: it flags half-beat cuts); flow
   datamosh; a roto-held transition (the subject stays, the world swaps); clean plates for
   parallax; three past r170 (ADR); world segments off the code key.

@@ -23,6 +23,10 @@ WEIGHTS: dict[str, tuple[int, int]] = {
     "system_font": (10, 10),
     "one_ease": (5, 5),
     "opacity_only": (3, 12),
+    # The floor (PLAYBOOK Card 10): a music edit with no space at all, or with nothing built
+    # from its own passes, is a template edit however clean its cuts.
+    "flat_edit": (12, 12),
+    "no_signature": (10, 10),
     # Safety, not taste: one strobe costs as much as the worst taste rule.
     "strobe": (30, 30),
     "low_contrast": (6, 18),
@@ -386,6 +390,46 @@ def code(source: str, library: frozenset[str]) -> list[Finding]:
                     "give it travel or scale (y, scale, clipPath, letter stagger) with the fade",
                 )
             )
+    return found
+
+
+# Space: a camera that moves through the shot, a layer in depth, a world.
+_SPACE = re.compile(
+    r"\bs\.camera\(|\bk\.(?:move|world|transition|cube|flip|orbit|ring)\(|[{,]\s*(?:z|rx|ry)\s*:"
+)
+# Signatures built from the edit's own passes (depth, mattes) or its own pixels.
+_SIGNATURE = re.compile(
+    r"\bw\.(?:footage|dust|shatter|writeOn|letters)\(|k\.transition\([^)]*['\"]depth['\"]"
+    r"|['\"]depth['\"]\s*,\s*\{\s*depth|\bmatte\s*:|\bkx_depth\w*\("
+)
+_COMMENT = re.compile(r"/\*.*?\*/|(?<![:'\"])//[^\n]*", re.S)
+
+
+def dimension(source: str) -> list[Finding]:
+    """The floor every music edit meets unasked (EDIT_PLAYBOOK Card 10): space, and at least one
+    signature moment built from its own depth/matte passes. Comments do not count."""
+    code = _COMMENT.sub("", source)
+    found: list[Finding] = []
+    if not _SPACE.search(code):
+        found.append(
+            Finding(
+                "flat_edit",
+                None,
+                "no space anywhere: no camera move, no layer in depth, no world (a flat slideshow)",
+                "k.move(name, p) per shot into s.camera; kinetix depth on your best shots and "
+                "w.footage for real 3D; light in depth (PLAYBOOK Card 10, SKILL §6.10-11)",
+            )
+        )
+    if not _SIGNATURE.search(code):
+        found.append(
+            Finding(
+                "no_signature",
+                None,
+                "no moment built from this edit's own passes: only stock moves a template has",
+                "one per section from depth/mattes: the 'depth' blade transition, w.dust, "
+                "w.footage, w.shatter, w.writeOn, type behind a roto matte (example: examples/ash)",
+            )
+        )
     return found
 
 

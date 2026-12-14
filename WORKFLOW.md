@@ -50,7 +50,7 @@ always**: never trade one away silently; say what you skipped and why.
 | 0 | **Plan** | this file, `HANDOFF.md`, the request | 5-15 line plan | 0 tool calls |
 | 1 | **Inventory** | `probe`, `ingest` | per file: kind, length, fps, size, audio (rows; details in a file) | 7 files cold 28 s; warm < 1 s |
 | 2 | **Shots** (by hand until PLAN V12-01) | `ingest` shot cuts, `inspect_frames` per shot (anime: also look for hard cuts the detector missed), ffmpeg per shot when files are needed | `<edit>/shots/NN_what-happens_1.6s.mp4` + `shots.json` (file, source + in/out, seconds, motion, faces, who) | ~0.3 s/shot target |
-| 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, beats/drops from `ingest`/`draft`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges | timed words, beats, drops, mattes | lyrics 79 s with a cold server (38 s with warm models); roto 32 s / depth 8 s / flow 4.5 s on short ranges |
+| 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, beats/drops from `ingest`/`draft`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges (an edit: `depth` on every shot it builds on, Card 10) | timed words, beats, drops, mattes | lyrics 79 s with a cold server (38 s with warm models); roto 32 s / depth 8 s / flow 4.5 s on short ranges |
 | 4 | **Plan the edit as data** | the stage-3 files | `<edit>/EDIT_PLAN.md` (below), written before edit.html; grid, sections, type moments, sfx, transitions as data | 0 GPU |
 | 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
 | 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames`, `bench/edit_meter.py --sync --cuts` (energy, word coverage, cuts vs Beat This! on the export) | lint + meter floors + frames that pass the taste bar | review 3-13 s, meter ~3 s |
@@ -112,19 +112,9 @@ the energy table gets the meter's measured numbers before you call it done.
 
 ## Where things live
 - **Source folder** (the user's): originals, untouched. Nothing is written there.
-- **Edit folder**:
-  - `EDIT_PLAN.md` (the living plan), `edit.html`, `timeline.json` (the edit's data),
-    `directives.json` (pins)
-  - `clips/` (hardlinks when on the same drive, else copies), `shots/`, `assets/` (fetched,
-    credited in CREDITS.txt)
-  - `mattes/`, `depth/`, `flow/`
-  - `.kinetix/` (words.json, pins/*.jpg, review.json, patch log)
-  - `out.mp4`
-- **Project**:
-  - `.kinetix-cache/`: content-addressed passes, stems, analyses
-  - `models/`: weights (`kinetix models`)
-  - `bench/`: spikes and the KX-COLD-20 benchmark
-  - `../kinetix-work/`: big media, renders, local truth fixtures
+- **Edit folder:** `EDIT_PLAN.md`, `edit.html`, `timeline.json`, `directives.json` (pins), `clips/`
+  (hardlinks or copies), `shots/`, `assets/` (+ CREDITS.txt), `mattes/ depth/ flow/`, `.kinetix/`,
+  `out.mp4`. **Project:** `.kinetix-cache/` (passes), `models/`, `bench/`, `../kinetix-work/`.
 
 ## Known traps until their cards land (PLAN ledger)
 - Swapped an image, SVG or font file, or changed the code behind a keyed `k.canvas`? The export

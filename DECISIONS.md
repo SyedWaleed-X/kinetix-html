@@ -120,6 +120,7 @@
 - ADR-120 Light: mip-chain bloom in the runtime, stateless GPU particles in k.world, rays/anamorph as toolkit
 - ADR-121 Forms: depth-mesh footage, Voronoi shatter, write-on light, per-letter type; lint masks glyphs
 - ADR-122 Named vocabulary: k.move, k.transition (incl. depth blade), k.cuts, w.dust; held world frames decode once
+- ADR-123 The floor: space + a signature from the edit's own passes in every music edit (Card 10, lint, draft)
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1126,4 +1127,18 @@ Why: the user asked for any 3D effect on the fly; names make the measured versio
 and the user judged stock transitions generic, so the signatures are built on what only we have.
 Revisit: true datamosh from flow passes; a subject-held transition from a roto matte; the lint's
 beat grid (V11-03) still disagrees with Beat This! on half-beat cuts.
+
+**ADR-123: Space and a signature are the floor of every music edit, unasked (2026-12-14, V12-30)**
+Decision: PLAYBOOK Card 10 makes depth passes, a camera move per shot, light in depth and one
+moment per section built from the edit's own passes the default; stock transitions only where the
+story turns. Review enforces it on music edits (beats heard): `flat_edit` (no camera, no depth,
+no world: 12) and `no_signature` (nothing from w.footage/dust/shatter/writeOn/letters, the depth
+blade, a matte or kx_depth: 10), read from edit.html with comments stripped. `draft` gives every
+shot a measured camera move (`/cuts/i/move`, amount 0.5 inside a 4 % overscan) and keeps its roto
+and depth signature, so a draft still scores 100. `examples/ash` is the worked example, with the
+judge-and-replace log in its EDIT_PLAN.
+Why: the user wants ASH-level work from any agent with no reference; prose alone let agents fall
+back to stock whips and flashes. A static scan is crude (it proves presence, not quality): the
+Card's judge loop and the user's eye still decide.
+Revisit: score signature quality from frames (novelty vs a stock-transition bank), not presence.
 

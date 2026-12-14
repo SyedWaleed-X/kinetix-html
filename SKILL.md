@@ -503,7 +503,7 @@ The default camera sees z 0 exactly as 2D, so 3D is opt-in per draw and costs no
   (2D base 4.5). One `k.video` per simultaneous playhead: six cards from one clip 18.9 ms
   -> 2.0 ms/frame of decode. A world clip held on one frame decodes once (a depth shot 117 -> 224 fps).
 
-### 6.11 Named moves, transitions and the cut list (ADR-122; example `../kinetix-work/ash`)
+### 6.11 Named moves, transitions and the cut list (ADR-122; example `examples/ash`)
 The vocabulary, so an agent asks for an idea by name and gets the measured version. Every name
 is a pure function of its progress; unknown names fail loudly with the list.
 - **Moves** `k.move(name, p, {amount, at, seed})` -> a camera for `s.camera`; p 0..1 across the

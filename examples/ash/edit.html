@@ -1,0 +1,195 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ASH</title></head>
+<body>
+<script>
+  // Beat This! beats of the song in this window (seconds; the full file: kinetix-work/ash/beats_bt.json).
+  window.BT = { beats: [18.78, 19.42, 20.08, 20.72, 21.36, 22.02, 22.66, 23.3, 23.94, 24.58, 25.26, 25.78, 25.86, 26.5, 27.14, 27.78, 28.44, 29.08, 29.74, 30.38, 31.02] };
+</script>
+<script src="/kinetix.js"></script>
+<script type="module">
+  // ASH: a cold memory, the world catching fire behind him on the drop, and at the end he
+  // burns away into embers. Three signature moments (her name in light, the depth blade on
+  // the drop, the disintegration); everything else is hard cuts carried by the camera.
+  import * as THREE from 'three';
+  const K = Kinetix, E = K.ease;
+  // The media (anime clips, a song) stays in kinetix-work: never committed (AGENTS Safety).
+  // Literal paths: the server serves a file outside the edit only when the edit names it.
+  const CLIP = {
+    mt11: '../../../kinetix-work/ash/clips/mt11.mp4',
+    mt10: '../../../kinetix-work/ash/clips/mt10.mp4',
+    mt15: '../../../kinetix-work/ash/clips/mt15.mp4',
+    mt06: '../../../kinetix-work/ash/clips/mt06.mp4',
+    ds37_01: '../../../kinetix-work/ash/clips/ds37_01.mp4',
+    mt02: '../../../kinetix-work/ash/clips/mt02.mp4',
+    mt09: '../../../kinetix-work/ash/clips/mt09.mp4',
+    mt08: '../../../kinetix-work/ash/clips/mt08.mp4',
+    aot53_02: '../../../kinetix-work/ash/clips/aot53_02.mp4',
+    ds100_01: '../../../kinetix-work/ash/clips/ds100_01.mp4',
+    mt16: '../../../kinetix-work/ash/clips/mt16.mp4',
+    aot5_01: '../../../kinetix-work/ash/clips/aot5_01.mp4',
+    mt13: '../../../kinetix-work/ash/clips/mt13.mp4',
+  };
+  const DEPTH = {
+    mt11: '../../../kinetix-work/ash/depth/mt11.mp4',
+    mt10: '../../../kinetix-work/ash/depth/mt10.mp4',
+    mt15: '../../../kinetix-work/ash/depth/mt15.mp4',
+    mt08: '../../../kinetix-work/ash/depth/mt08.mp4',
+    aot5_01: '../../../kinetix-work/ash/depth/aot5_01.mp4',
+    mt02: '../../../kinetix-work/ash/depth/mt02.mp4',
+    mt13: '../../../kinetix-work/ash/depth/mt13.mp4',
+  };
+  const SONG = '../../../kinetix-work/ash/clips/song.mp3';
+  const FPS = 60, FROM = 19.10, LEN = 12.0;
+  const k = K.edit({ size: [1920, 1080], fps: FPS, frames: Math.round(LEN * FPS) });
+  const W = k.width, H = k.height;
+  k.audio(SONG, { from: FROM });
+  // Beat This! beats as edit frames (the drop's twin 80 ms later is one hit).
+  const B = BT.beats.map((t) => Math.round((t - FROM) * FPS)).filter((f, i, a) => f > 0 && f < k.frames && !(i && f - a[i - 1] < 12));
+  const DROP = B.find((b) => b >= Math.round((25.78 - FROM) * FPS) - 2);
+  const half = (i) => Math.round((B[i] + B[i + 1]) / 2); // the off-beat between beat i and i + 1
+  const iDrop = B.indexOf(DROP);
+
+  const ids = ['mt11', 'mt10', 'mt15', 'mt06', 'ds37_01', 'mt02', 'mt09', 'mt08', 'aot53_02', 'ds100_01', 'mt16', 'aot5_01', 'mt13'];
+  const V = Object.fromEntries(ids.map((id) => [id, k.video(CLIP[id])]));
+  const depthOf = { mt02: k.video(DEPTH.mt02) };
+
+  // ---- the world: depth shots, her name in light, letters, embers, the end in dust ------
+  const w = k.world(THREE);
+  const deep = (id, amount) => w.footage(CLIP[id], { depth: DEPTH[id], amount });
+  const D = { mt11: deep('mt11', 380), mt10: deep('mt10', 480), mt15: deep('mt15', 440), mt08: deep('mt08', 640), aot5_01: deep('aot5_01', 620) };
+  const ink = w.writeOn('Roxy', { font: 'Instrument Serif', size: 300, width: 3.2, color: 0xffb46a, intensity: 1.8 });
+  ink.material.depthTest = false; ink.renderOrder = 10;
+  const burn = w.letters('BURN', { font: 'Anton', size: 300, depth: 70, tracking: 0.08,
+    material: new THREE.MeshStandardMaterial({ color: 0x0c0907, metalness: 0.85, roughness: 0.35, emissive: 0xff5a14, emissiveIntensity: 0.12 }) }); // dark metal: a silhouette against the fire
+  burn.renderOrder = 11;
+  const embers = w.particles('embers', { at: [W / 2, H / 2, 300], count: 380, seed: 4 });
+  const near = w.particles('embers', { at: [W / 2, H / 2, -420], box: [W * 1.3, H * 1.1, 500], count: 70, size: [2.2, 5.5], blur: 46, seed: 8 });
+  const sparks = w.particles('sparks', { at: [W * 0.5, H * 0.45, -60], count: 900, speed: [400, 3400], seed: 11 });
+  const ash = w.dust(CLIP.mt13, { depth: DEPTH.mt13, dir: [1, -0.35], wind: 1100, amount: 300, glow: 0xff6a20 });
+  const forms = [...Object.values(D), ink, burn, embers, near, sparks, ash];
+
+  // ---- the cut list: [beat frame, clip, source seconds in, move, how it arrives] ----------
+  const S = (at, id, from, move, arrive) => ({ at, id, from, move, in: arrive, len: arrive && arrive[1]?.len });
+  const END = B[B.length - 4]; // the last shot gets four beats: he turns, BURN lands, he burns away
+  const shots = [
+    S(0, 'mt11', 0.2, 'dolly'),
+    S(B[2], 'mt10', 0.3, 'orbit', ['luma', { soft: 0.2, len: 14 }]),
+    S(B[5], 'mt15', 0.2, 'vertigo'),
+    S(B[7], 'mt06', 0.6, 'push'),
+    S(B[8], 'ds37_01', 0.0, 'roll'),
+    S(B[9], 'mt02', 0.4, 'rush'),
+    // The drop: a blade of fire-light travels through his glare's real depth; the world
+    // behind him is already burning before it reaches him.
+    S(DROP, 'mt09', 0.3, 'still', ['depth', { depth: depthOf.mt02, depthStart: 0, color: [1.0, 0.5, 0.18], soft: 0.05, len: 30 }]),
+    S(half(iDrop), 'mt08', 0.4, 'orbit', ['whip', { angle: 180, len: 10 }]),
+    S(B[iDrop + 1], 'aot53_02', 0.8, 'push'),
+    S(half(iDrop + 1), 'ds100_01', 0.5, 'dolly'),
+    S(B[iDrop + 2], 'mt16', 0.6, 'arc', ['glitch', { amount: 0.8, len: 6 }]),
+    S(half(iDrop + 2), 'aot5_01', 0.6, 'crane'),
+    S(B[iDrop + 3], 'mt08', 1.5, 'spiral'),
+    S(half(iDrop + 3), 'mt09', 1.2, 'dolly'),
+    S(END, 'mt13', 1.6, 'push', ['burn', { len: 14 }]),
+  ];
+  const cuts = k.cuts(shots);
+  const LAND = [0, 10, 20, 39].map((d) => END + d); // B on the beat, U R tumbling after it, N on the next beat
+  const GONE = B[B.length - 2]; // he lets go on the second-to-last beat
+
+  k.scene('ash', 0, k.frames, (s) => {
+    const f = s.frame;
+    s.clear(0, 0, 0);
+    for (const m of forms) m.visible = false;
+    const hot = f >= DROP;
+    const hit = K.pulse(f, B, 8, 3) * (hot ? 9 : 4) + K.pulse(f, [DROP], 22, 3) * 22;
+    const [sx, sy] = K.shake(f, hit, 3);
+    const x = cuts.at(f);
+    const cam = k.move(x.shot.move, x.p, { amount: x.shot.move === 'still' ? 1 : 1.1 });
+    const kick = K.pulse(f, B, 9, 3) * (hot ? 110 : 70);
+    cam.pos = [cam.pos[0] + sx, cam.pos[1] + sy, cam.pos[2] + kick];
+    s.camera(cam);
+
+    const srcTime = (shot, since) => shot.from + since / FPS;
+    let worldShot = null;
+    cuts.draw(s, (shot, since, info) => {
+      const t = srcTime(shot, since);
+      // A depth shot is real geometry, except inside a transition (a flat stand-in there).
+      if (D[shot.id] && !info.transition) {
+        const g = D[shot.id]; g.visible = true; worldShot = shot;
+        g.userData.color.userData.frame = g.userData.depth.userData.frame = Math.round(t * g.userData.color.userData.kxVideo.clip.fps);
+        return null;
+      }
+      if (shot.id === 'mt13' && f >= GONE - 2 && !info.transition) return null; // the dust has him
+      const punch = shot.move === 'push' ? 1.06 : 1.08;
+      return [V[shot.id], { time: t, z: 0, scale: punch, motionBlur: true }];
+    });
+
+    // Her name writes itself while he holds her.
+    if (x.shot.id === 'mt10' && !x.t) {
+      ink.visible = true;
+      ink.position.copy(w.at(W * 0.30, H * 0.30, -40));
+      ink.progress = E.inOutCubic(K.clamp(x.since / (x.len - 8), 0, 1));
+    }
+    // The drop's spark burst rides the blade.
+    const dt = (f - DROP) / FPS;
+    if (dt >= -0.05 && dt < 1.4) { sparks.visible = true; sparks.time = Math.max(dt, 0); }
+    if (f >= DROP - 20) { embers.visible = near.visible = true; embers.time = near.time = s.t * 1.4; }
+    // The last shot: he turns, BURN lands a letter a beat, then he and the letters burn away.
+    if (x.shot.id === 'mt13') {
+      burn.visible = true;
+      burn.position.copy(w.at(W / 2, H * 0.56, -280));
+      const away = K.clamp((f - GONE) / (k.frames - GONE - 6), 0, 1);
+      burn.children.forEach((m, j) => {
+        if (!m.userData.home) return;
+        const q = E.outExpo(K.clamp((f - LAND[j] + 3) / 10, 0, 1));
+        const drift = E.inCubic(away) * (1 + j * 0.3);
+        m.position.set(m.userData.home.x + drift * 900, m.userData.home.y + drift * 260, (1 - q) * 1400 + drift * 600);
+        m.rotation.set((1 - q) * 0.9 + drift * 0.8, drift * 0.6, (1 - q) * (j % 2 ? -0.4 : 0.4));
+        m.scale.setScalar(q > 0 && away < 0.95 ? 1 - 0.9 * E.inCubic(away) : 0.0001);
+      });
+      if (f >= GONE - 2) {
+        ash.visible = true;
+        ash.progress = away;
+        ash.userData.color.userData.frame = ash.userData.depth.userData.frame = Math.round(srcTime(x.shot, x.since) * 60);
+      }
+    }
+    w.draw(s, { motionBlur: true });
+
+    const pump = K.pulse(f, B.filter((b) => b >= DROP), 14, 2);
+    s.bloom({ threshold: hot ? 0.84 : 0.8, knee: 0.12, intensity: hot ? 0.3 + 0.5 * pump : 0.9, radius: 0.82, tint: hot ? [1.0, 0.88, 0.78] : [1.0, 0.72, 0.5] });
+    s.post(finish, {
+      // The grade warms as the depth blade travels (the 30 frames before the drop), not in one frame.
+      cold: 1 - E.inCubic(K.clamp((f - (DROP - 15)) / 15, 0, 1)),
+      expo: x.shot.id === 'mt13' ? 0.62 : 1,
+      flash: K.pulse(f, [DROP], 9, 3), // one flash: the drop (more within a second strobes: WCAG 2.3.1)
+      split: 0.004 + 0.02 * K.pulse(f, [DROP], 16, 2) + (x.shot.move === 'rush' ? 0.012 * E.inCubic(x.p) : 0),
+      fade: K.clamp((f - (k.frames - 10)) / 9, 0, 1),
+    });
+  });
+
+  // One grade for everything (shots, world, light): cold and drained before the drop, fire
+  // after it with the highlights rolled off so nothing clips to yellow.
+  const finish = k.shader(`
+    uniform float cold; uniform float expo; uniform float flash; uniform float split; uniform float fade;
+    vec4 pixel(vec2 uv) {
+      vec3 c = kx_chroma(uv, vec2(0.5), split).rgb * expo;
+      vec3 g = vec3(kx_luma(c)) * vec3(0.84, 0.94, 1.12) * 0.86 + c * 0.1;
+      // Fire: the shots keep their own colours. A filmic shoulder (ACES fit) holds flames
+      // instead of clipping them white; split-toning puts teal in the shadows and warmth in
+      // the highlights (complementary, not one orange wash); an S-curve keeps blacks deep.
+      vec3 x = c * 0.92;
+      vec3 h = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+      float l = kx_luma(h);
+      h = mix(h * vec3(0.82, 0.98, 1.12), h * vec3(1.1, 0.94, 0.8), smoothstep(0.15, 0.65, l));
+      h = mix(vec3(kx_luma(h)), h, 1.12);
+      h = h * h * (3.0 - 2.0 * h) * 0.55 + h * 0.45; // S-curve: deeper blacks, firmer mids
+      c = mix(h, g, cold);
+      c += kx_rays(uv, vec2(0.5, 1.15), 0.7, 0.4, 0.965, vec3(1.0, 0.6, 0.3)) * 0.4 * (1.0 - cold);
+      c += kx_anamorph(uv, 0.86, 600.0, vec3(1.0, 0.55, 0.25)) * 0.6;
+      c = kx_grade(c, vec3(0.012, 0.004, 0.0), vec3(1.0), vec3(1.04, 0.98, 0.92), 1.08);
+      c = c * (1.0 + 1.6 * flash) + vec3(0.1, 0.05, 0.02) * flash;
+      c = kx_vignette(c, uv, 0.4, 0.55);
+      c = kx_grain(c, 0.045);
+      float bars = step(abs(uv.y - 0.5), 0.5 * 1920.0 / 2.39 / 1080.0);
+      return vec4(c * bars * (1.0 - fade), 1.0);
+    }`);
+</script>
+</body></html>
