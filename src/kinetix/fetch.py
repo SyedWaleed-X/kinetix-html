@@ -32,14 +32,16 @@ import numpy as np
 from kinetix import PROJECT_URL, cache
 from kinetix.errors import KinetixError
 
-FETCH_VERSION = 2  # part of every fetch cache key: bump when a hit's fields or renditions change
+FETCH_VERSION = 4  # part of every fetch cache key: bump when a hit's fields or renditions change
 KINDS = ("video", "image", "audio")
 RESULTS = 12  # resources.md: a search returns at most 12 hits (bounded replies)
 SEARCH_TTL_S = 24 * 3600  # Pixabay: "requests must be cached for 24 hours"
 TIMEOUT_S = 30
 # Wikimedia's robot policy wants a contact URL: without one, 7 of 12 back-to-back downloads
 # from upload.wikimedia.org were 429; with it, 12 of 12 were 200 (measured 2026-11-22).
-USER_AGENT = f"KinetixHTML/0.1 (open-source local video editor; {PROJECT_URL}) python-urllib"
+# No "python-urllib" token: StockSnap's CDN answers 403 to any agent naming it (every one of 3
+# picks in a cold run; the same agent without it: 200, measured 2026-12-14).
+USER_AGENT = f"KinetixHTML/0.1 (open-source local video editor; {PROJECT_URL})"
 CREDITS = "CREDITS.txt"
 # Asking for more than we return leaves room for the licence and length filters below.
 ASK = {
@@ -113,7 +115,7 @@ class Hit:
     id: str  # "<provider>:<kind>/<native id>": what `download` takes
     title: str
     author: str
-    licence: str  # "pexels", "pixabay", "cc0", "pdm"
+    licence: str  # "pexels", "pixabay", "cc0", "pdm", "by" (CC BY: only with attribution=True)
     seconds: float  # 0 for images
     width: int
     height: int
@@ -176,6 +178,8 @@ def save(url: str, dest: Path) -> int:
         fix = (
             "the host is rate limiting: wait a minute, then download the same id again"
             if error.code == 429
+            else "this host refuses automated downloads: pick a hit from another source"
+            if error.code == 403
             else "search again (provider links expire) and download the new id"
         )
         raise KinetixError(
@@ -265,8 +269,14 @@ def _checked(provider: Provider, reply: Reply) -> object:
         ) from error
 
 
+# CC BY (any version; never NC, ND or SA): free for commercial use with a credit line. Opt-in
+# (attribution=True): Blender's open movies and most good Commons photography are CC BY, and
+# the default CC0/PD pool returned 480p films and 1024 px photos (cold runs, 2026-12-14).
+WIKI_BY = "Q20007257|Q14947546|Q19125117"  # P275 = CC BY 4.0 | 3.0 | 2.0
+
+
 def search_url(
-    provider: Provider, kind: str, text: str, seconds: float, key: str
+    provider: Provider, kind: str, text: str, seconds: float, key: str, attribution: bool = False
 ) -> tuple[str, dict[str, str]]:
     """URL and headers of one search. Keys travel in headers where the provider allows it."""
     q = urllib.parse.quote_plus
@@ -295,7 +305,8 @@ def search_url(
         # Commons search through the Wikimedia API gateway: commons.wikimedia.org itself is
         # reset at TLS on some networks (measured here), api.wikimedia.org answers. Licence
         # first: only files whose structured data says CC0 (P275) or public domain (P6216).
-        filt = f" filetype:{WIKI_FILETYPE[kind]} haswbstatement:P275=Q6938433|P6216=Q19652"
+        by = f"|P275={WIKI_BY.replace('|', '|P275=')}" if attribution else ""
+        filt = f" filetype:{WIKI_FILETYPE[kind]} haswbstatement:P275=Q6938433|P6216=Q19652{by}"
         url = f"https://api.wikimedia.org/core/v1/commons/search/page?q={q(text[:200] + filt)}"
         return f"{url}&limit={n}", {}
     if provider.name == "archive":
@@ -304,8 +315,13 @@ def search_url(
         words = re.sub(r"[^\w\s]", " ", text).strip() or "film"
         query = (
             f"(title:({words}) OR subject:({words})) AND mediatype:movies"
-            " AND licenseurl:(*publicdomain*)"
-            " AND format:(MPEG4 OR h.264)"
+            + (
+                # "/" escaped: unescaped, Lucene matched nothing (Sintel's CC BY item missed)
+                " AND licenseurl:(*publicdomain* OR *licenses\\/by\\/*)"
+                if attribution
+                else " AND licenseurl:(*publicdomain*)"
+            )
+            + " AND format:(MPEG4 OR h.264)"
         )
         fields = "".join(
             f"&fl%5B%5D={f}" for f in ("identifier", "title", "creator", "licenseurl", "runtime")
@@ -313,7 +329,8 @@ def search_url(
         url = f"https://archive.org/advancedsearch.php?q={q(query)}{fields}&rows={n}&output=json"
         return url, {}
     base = f"https://api.openverse.org/v1/{'audio' if kind == 'audio' else 'images'}/"
-    url = f"{base}?q={q(text[:200])}&license=cc0,pdm&page_size={n}"
+    licences = "cc0,pdm,by" if attribution else "cc0,pdm"
+    url = f"{base}?q={q(text[:200])}&license={licences}&page_size={n}"
     return url, ({"Authorization": f"Bearer {key}"} if key else {})
 
 
@@ -461,12 +478,30 @@ def _freesound(doc: dict) -> list[Hit]:
     return hits
 
 
+# Openverse lists an image's ORIGINAL size, but some sources' `url` is a downscaled rendition:
+# StockSnap ".../img-thumbs/960w/...", rawpixel ".../editor_1024/..." (a cold agent downloaded
+# "5184x3456" hits as 1024x683 WebP, 2026-12-14). The rendition's width is in its URL.
+RENDITION = re.compile(r"/(?:img-thumbs/(\d+)w|editor_(\d+))/")
+
+
+def delivered_size(url: str, width: int, height: int) -> tuple[int, int]:
+    """The size a hit's url really delivers: the listed one, or scaled to its rendition."""
+    found = RENDITION.search(url)
+    if not found or not width:
+        return width, height
+    shown = int(found.group(1) or found.group(2))
+    if shown >= width:
+        return width, height
+    return shown, round(height * shown / width)
+
+
 def _openverse(kind: str, doc: dict) -> list[Hit]:
     hits = []
     for r in doc.get("results", []):
-        if r.get("license") not in ("cc0", "pdm") or not r.get("url"):
+        if r.get("license") not in ("cc0", "pdm", "by") or not r.get("url"):
             continue
         audio = kind == "audio"
+        size = delivered_size(r["url"], int(r.get("width") or 0), int(r.get("height") or 0))
         hits.append(
             Hit(
                 id=f"openverse:{kind}/{r['id']}",
@@ -475,8 +510,8 @@ def _openverse(kind: str, doc: dict) -> list[Hit]:
                 licence=str(r["license"]),
                 # Openverse gives audio duration in milliseconds (a 3.155 s whoosh is 3155).
                 seconds=round((r.get("duration") or 0) / 1000, 2) if audio else 0.0,
-                width=int(r.get("width") or 0),
-                height=int(r.get("height") or 0),
+                width=size[0],
+                height=size[1],
                 url=r["url"],
                 page=r.get("foreign_landing_url") or r["url"],
                 via=str(r.get("source") or ""),
@@ -517,7 +552,9 @@ def _wiki_licence(meta: dict) -> str:
         return "cc0"
     if code.startswith("pd") or short.startswith("public domain"):
         return "pdm"
-    return ""  # anything else (CC BY, GFDL...) is refused even when the search let it in
+    if re.fullmatch(r"cc-by-[234]\.0", code) or re.fullmatch(r"cc by [234]\.0", short):
+        return "by"  # kept only when the search asked for attribution
+    return ""  # anything else (BY-SA, NC, GFDL...) is refused even when the search let it in
 
 
 def _wikimedia(kind: str, doc: dict) -> list[Hit]:
@@ -554,10 +591,10 @@ def _wikimedia(kind: str, doc: dict) -> list[Hit]:
         elif f.get("thumburl") and int(f.get("thumbwidth") or 0) < width:
             # Originals run to 6000+ px; a 1920 px rendition is what an edit can show.
             url, width, height = f["thumburl"], int(f["thumbwidth"]), int(f["thumbheight"])
-        # A 400 px rendition of the same file for the contact sheet (Commons thumbnails are
-        # .../NNNpx-name: any width is served).
+        # A 500 px rendition for the contact sheet. Commons serves STANDARD widths only (330,
+        # 500, 960, 1280, 1920...): 400px answered HTTP 400 and 7 of 12 cells were black.
         thumb = (
-            re.sub(r"/\d+px-", "/400px-", f["thumburl"])
+            re.sub(r"/\d+px-", "/500px-", f["thumburl"])
             if kind == "image" and f.get("thumburl")
             else ""
         )
@@ -592,6 +629,8 @@ def _archive_licence(url: object) -> str:
         return "cc0"
     if "publicdomain/mark" in text or "licenses/publicdomain" in text:
         return "pdm"
+    if "/licenses/by/" in text:  # by-sa, by-nc, by-nd are other paths: refused
+        return "by"
     return ""
 
 
@@ -636,22 +675,27 @@ def _archive(doc: dict) -> list[Hit]:
     return hits
 
 
+VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov")
+
+
 def archive_file(hit: Hit) -> Hit:
-    """The hit with its mp4: the largest whose short side is <= 1080 (else the smallest one),
-    after the item's own licence is checked again."""
+    """The hit with its video file: the largest whose short side is <= 1080 (else the smallest
+    mp4), after the item's own licence is checked again. Matroska/WebM count: Spring's Archive
+    item holds 2048x858 only as .mkv beside a 1146x480 .mp4 (2026-12-14); ingest proxies both."""
     doc = _checked(PROVIDERS["archive"], request(hit.url, {}))
     if not isinstance(doc, dict) or not doc.get("files"):
         raise KinetixError(f"the Archive has no files for {hit.id}", fix="pick another id")
     if _archive_licence(doc.get("metadata", {}).get("licenseurl")) != hit.licence:
         raise KinetixError(f"{hit.id} is no longer public domain", fix="pick another id")
-    mp4 = [f for f in doc["files"] if str(f.get("name", "")).lower().endswith(".mp4")]
+    videos = [f for f in doc["files"] if str(f.get("name", "")).lower().endswith(VIDEO_EXTS)]
+    mp4 = [f for f in videos if str(f["name"]).lower().endswith(".mp4")]
     if not mp4:
         raise KinetixError(f"{hit.id} has no mp4 file", fix="pick another id")
 
     def short(f: dict) -> int:
         return min(int(f.get("width") or 0), int(f.get("height") or 0))
 
-    fit = [f for f in mp4 if 0 < short(f) <= 1080]
+    fit = [f for f in videos if 0 < short(f) <= 1080]
     best = (
         max(fit, key=lambda f: int(f["width"]) * int(f["height"]))
         if fit
@@ -690,8 +734,11 @@ class Search:
     notes: list[str]
 
 
-def search(query: str, kind: str, provider: str = "", seconds: float = 0.0) -> Search:
-    """Up to RESULTS hits for `query`; `seconds` > 0 keeps only media at most that long."""
+def search(
+    query: str, kind: str, provider: str = "", seconds: float = 0.0, attribution: bool = False
+) -> Search:
+    """Up to RESULTS hits for `query`; `seconds` > 0 keeps only media at most that long;
+    attribution=True also takes CC BY (credited)."""
     text = " ".join(query.split())
     if not text:
         raise KinetixError("empty query", fix='e.g. query="ocean waves at dusk"')
@@ -699,21 +746,23 @@ def search(query: str, kind: str, provider: str = "", seconds: float = 0.0) -> S
     notes = [f"provider: {why}"] if why else []
     entry = cache.entry(
         "fetch",
-        cache.key_of("search", FETCH_VERSION, chosen.name, kind, text.lower(), seconds),
+        cache.key_of(
+            "search", FETCH_VERSION, chosen.name, kind, text.lower(), seconds, attribution
+        ),
         ".json",
     )
     if entry.is_file():
         stored = json.loads(entry.read_text(encoding="utf-8"))
         if time.time() - stored["at"] < SEARCH_TTL_S:
             return Search(chosen.name, [Hit(**h) for h in stored["hits"]], True, notes)
-    url, headers = search_url(chosen, kind, text, seconds, api_key(chosen))
+    url, headers = search_url(chosen, kind, text, seconds, api_key(chosen), attribution)
     reply = request(url, headers)
     doc = _checked(chosen, reply)
     if not isinstance(doc, dict):
         raise KinetixError(f"{chosen.name} sent an unexpected reply", fix="try another query")
     if chosen.name == "wikimedia":
         doc = wikimedia_doc(doc)
-    found = hits_of(chosen.name, kind, doc)
+    found = [h for h in hits_of(chosen.name, kind, doc) if attribution or h.licence != "by"]
     hits = [h for h in found if not seconds or kind == "image" or 0 < h.seconds <= seconds][
         :RESULTS
     ]
@@ -766,6 +815,42 @@ class Download:
     hit: Hit
     cached: bool  # the bytes came from the content cache, not the network
     credit: str
+    width: int = 0  # an image's real decoded size (0: not an image)
+    height: int = 0
+
+
+# What the bytes are, whatever the URL said: a WebP served from a .jpg link kept a .jpg name
+# and broke ffprobe ("invalid TIFF header"), 2026-12-14.
+MAGIC = (
+    (b"\xff\xd8\xff", "jpg"), (b"\x89PNG", "png"), (b"GIF8", "gif"),
+    (b"ID3", "mp3"), (b"OggS", "ogg"), (b"fLaC", "flac"),
+)  # fmt: skip
+
+
+def sniffed_ext(head: bytes, fallback: str) -> str:
+    """The file type from its first bytes (RIFF/ftyp containers by their brand)."""
+    if head[:4] == b"RIFF" and head[8:12] in (b"WEBP", b"WAVE", b"AVI "):
+        return {b"WEBP": "webp", b"WAVE": "wav", b"AVI ": "avi"}[head[8:12]]
+    if head[4:8] == b"ftyp":
+        return (
+            "mov"
+            if head[8:10] == b"qt"
+            else ("avif" if head[8:12] in (b"avif", b"avis") else "mp4")
+        )
+    if head.startswith(b"\x1aE\xdf\xa3"):  # EBML: Matroska and WebM share it
+        return fallback if fallback in ("mkv", "webm") else "mkv"
+    for magic, ext in MAGIC:
+        if head.startswith(magic):
+            return ext
+    return fallback
+
+
+def image_size(path: Path) -> tuple[int, int]:
+    """Decoded width, height of an image file (0, 0 if it does not decode)."""
+    import cv2
+
+    image = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_UNCHANGED)
+    return (0, 0) if image is None else (int(image.shape[1]), int(image.shape[0]))
 
 
 SHOWN = {"wikimedia": "Wikimedia Commons", "archive": "Internet Archive"}
@@ -777,6 +862,7 @@ def credit_line(rel: str, hit: Hit) -> str:
         "pixabay": "Pixabay Content License",
         "cc0": "CC0 1.0",
         "pdm": "Public Domain Mark 1.0",
+        "by": "CC BY (attribution required: show this credit with the video)",
     }[hit.licence]
     provider = SHOWN.get(hit.id.split(":", 1)[0], hit.id.split(":", 1)[0].capitalize())
     if hit.via:
@@ -821,7 +907,9 @@ def download(hit_id: str, folder: Path) -> Download:
         with cache.atomic_output(meta) as tmp:
             tmp.write_text(json.dumps(asdict(hit)), encoding="utf-8")
         cached = False
-    rel = f"assets/{provider}/{kind}-{native}.{hit.ext}"
+    with content.open("rb") as head:
+        ext = sniffed_ext(head.read(16), hit.ext)
+    rel = f"assets/{provider}/{kind}-{native}.{ext}"
     target = folder / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.is_file() or target.stat().st_size != content.stat().st_size:
@@ -834,7 +922,8 @@ def download(hit_id: str, folder: Path) -> Download:
         # and a person shipping the edit needs to know where every file came from.
         with credits.open("a", encoding="utf-8", newline="\n") as out:
             out.write(line + "\n")
-    return Download(target, hit, cached, line)
+    width, height = image_size(target) if kind == "image" else (0, 0)
+    return Download(target, hit, cached, line, width, height)
 
 
 def contact_sheet(hits: list[Hit]) -> Path | None:
@@ -876,7 +965,11 @@ def contact_sheet(hits: list[Hit]) -> Path | None:
             out[i, y : y + fitted.shape[0], x : x + fitted.shape[1]] = fitted
         return out
 
-    labels = [f"#{hits.index(h) + 1} {h.width}x{h.height}" for h in shown]  # #n = found[n - 1]
+    # #n = found[n - 1]; a preview that did not load says so (a black cell read as a black photo)
+    labels = [
+        f"#{hits.index(h) + 1} {h.width}x{h.height}" + (" NO PREVIEW" if im.shape[0] == 9 else "")
+        for h, im in zip(shown, images, strict=True)
+    ]
     return sheet.build(
         cache.key_of("fetch-sheet", *[h.id for h in shown]),
         list(range(len(shown))),

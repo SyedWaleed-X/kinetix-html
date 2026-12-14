@@ -55,6 +55,7 @@ from kinetix import (
     review as review_pass,
 )
 from kinetix import style as style_pass
+from kinetix import voice as voice_pass
 from kinetix.depth import Depth
 from kinetix.errors import KinetixError
 from kinetix.export import Export
@@ -2008,6 +2009,57 @@ def captions(
     )
 
 
+# --- voice: a narrator when there is none -------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Voice:
+    path: str  # the WAV (48 kHz stereo): k.audio('vo.wav', { at })
+    captions: str  # its words in captions.json form (seconds from the WAV's start)
+    length_s: float
+    lines: list[voice_pass.Line]  # each script line's first-word start / last-word end, WAV s
+    notes: list[str]
+    seconds: float
+
+
+def voice(
+    text: str, out: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0.3,
+    max_chars: int = 32,
+) -> Voice:  # fmt: skip
+    """Voice-over spoken offline (Kokoro-82M) from a script: one breath per line, `gap` s after
+    each (a blank line = one more gap). Writes `out` (e.g. "my-edit/vo.wav") and its words beside
+    it (`vo.captions.json`, word times exact from synthesis, no ASR). Voices: af_heart (warm
+    woman), af_bella (bright: ads), am_michael (calm man: explainers), am_fenrir (deep: trailers),
+    bm_george (British narrator), bf_emma. Cost: ~1 s per 10 s of speech, then cached. In the edit:
+    `k.audio('vo.wav', { at })`, cut on `lines` (+ at), `K.caption(s - at, k.data(...).value)`."""
+    started = time.perf_counter()
+    spoken = voice_pass.speak(text, voice=voice, speed=speed, gap=gap)
+    ms = Fraction(1000)
+    words = [ears.Word(round(a * 1000), max(round(a * 1000) + 1, round(b * 1000)), t)
+             for t, a, b in spoken.words]  # fmt: skip
+    found = captions_pass.phrases(words, ms, max_chars=max_chars)
+    target = Path(out)
+    if target.suffix.lower() != ".wav":
+        raise KinetixError(
+            f"voice: out must be a .wav path, not {out!r}", fix="out='my-edit/vo.wav'"
+        )
+    path = _copied(str(spoken.wav), out)
+    side = target.with_suffix(".captions.json")
+    with cache.atomic_output(side) as tmp:
+        tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")
+    words_per_s = len(words) / max(spoken.length_s, 1e-6)
+    notes = [f"{len(words)} words in {spoken.length_s:.2f} s ({words_per_s:.1f} words/s; "
+             "ads and hooks read best near 2.5-3.2)"]  # fmt: skip
+    return Voice(
+        path=path,
+        captions=str(side.resolve()),
+        length_s=spoken.length_s,
+        lines=spoken.lines,
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )
+
+
 # --- faces: where the people are -----------------------------------------------------------
 
 FACE_FRAMES_CAP = 60  # ~30 ms each at 720p on the CPU: a bounded look, not a pass
@@ -2067,7 +2119,7 @@ class Found:
     title: str
     seconds: float  # 0 for images
     size: str  # "1920x1080" ("" for audio)
-    licence: str  # pexels | pixabay | cc0 | pdm: all free for commercial use, none owe credit
+    licence: str  # pexels | pixabay | cc0 | pdm: free, no credit owed; by: CC BY, credit owed
     author: str
 
 
@@ -2090,6 +2142,7 @@ def fetch(
     id: str = "",
     provider: str = "",
     seconds: float = 0.0,
+    attribution: bool = False,
 ) -> Fetched:
     """Stock footage, photos and sound effects. query -> up to 12 hits (kind video|image|audio,
     seconds = at most this long); then id=<a hit's id> downloads it into edit's folder (or a
@@ -2097,7 +2150,8 @@ def fetch(
     Pexels/Pixabay licences only. No key needed (Wikimedia Commons, Openverse,
     provider=archive); KINETIX_PEXELS_KEY etc. add Pexels... Image searches return `sheet`:
     the previews in one PNG, look before downloading (largest wins only if it is the best
-    picture). Cached 24 h; prefer sfx:<kind> / music:<mood> for sound (offline).
+    picture). attribution=true adds CC BY (Blender films, most good Commons photos; the credit
+    must ship with the video). Cached 24 h; prefer sfx:<kind> / music:<mood> for sound (offline).
     """
     started = time.perf_counter()
     root = Path(edit)
@@ -2106,16 +2160,24 @@ def fetch(
         raise KinetixError(f"no folder at {edit}", fix="pass an edit's folder or a clips folder")
     if id:
         got = fetch_pass.download(id, folder.resolve())
+        notes = []
+        if got.width:
+            listed = f" (listed {got.hit.width}x{got.hit.height})" if (got.width, got.height) != (
+                got.hit.width, got.hit.height) else ""  # fmt: skip
+            notes.append(f"delivered {got.width}x{got.height}{listed}")
+            if min(got.width, got.height) < 1080:
+                notes.append("under 1080 px on its short side: soft as a full 1080p frame; "
+                             "use it small or in depth, or fetch a sharper one")  # fmt: skip
         return Fetched(
             provider=got.hit.id.split(":", 1)[0],
             found=[],
             path=got.path.relative_to(folder.resolve()).as_posix(),
             credit=got.credit,
             cached=got.cached,
-            notes=[],
+            notes=notes,
             seconds=round(time.perf_counter() - started, 3),
         )
-    result = fetch_pass.search(query, kind, provider, seconds)
+    result = fetch_pass.search(query, kind, provider, seconds, attribution)
     found = [
         Found(
             id=h.id,

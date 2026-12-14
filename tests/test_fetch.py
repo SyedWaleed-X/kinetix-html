@@ -90,7 +90,9 @@ def test_each_provider_reply_becomes_licence_checked_hits() -> None:
     audio = fetch.hits_of("openverse", "audio", doc)
     assert audio[0].title == "Deep Whoosh #1" and audio[0].seconds == 3.15  # 3155 ms
     assert audio[0].via == "freesound" and audio[0].ext == "mp3"
-    doc["results"][0]["license"] = "by"  # an attribution licence slipping through: refused
+    doc["results"][0]["license"] = "by"  # CC BY is parsed as "by" (search drops it by default)
+    assert fetch.hits_of("openverse", "audio", doc)[0].licence == "by"
+    doc["results"][0]["license"] = "by-nc"  # never usable: refused at the parser
     assert fetch.hits_of("openverse", "audio", doc)[0].id != audio[0].id
     images = fetch.hits_of("openverse", "image", _fixture("openverse_image.json"))
     assert {h.licence for h in images} <= {"cc0", "pdm"} and images[0].width == 697
@@ -356,3 +358,70 @@ def test_a_search_comes_with_a_contact_sheet_of_its_previews(
     for (name, bgr), pixel in zip(colours.items(), centres[:3], strict=True):
         assert np.abs(pixel.astype(int) - np.array(bgr)).max() < 40, (name, pixel)
     assert centres[3].max() < 40  # an unreachable preview is an empty tile, not an error
+
+
+def test_a_hit_says_the_size_its_url_really_delivers() -> None:
+    # Openverse lists the original; StockSnap and rawpixel urls are downscaled renditions
+    snap = "https://cdn.stocksnap.io/img-thumbs/960w/LIB0TB3A8K.jpg"
+    raw = "https://images.rawpixel.com/editor_1024/czNmcy1wcml2.jpg"
+    assert fetch.delivered_size(snap, 5356, 2752) == (960, 493)
+    assert fetch.delivered_size(raw, 5184, 3456) == (1024, 683)
+    assert fetch.delivered_size(raw, 800, 600) == (800, 600)  # already smaller: as listed
+    assert fetch.delivered_size("https://live.staticflickr.com/1/2_b.jpg", 1024, 768) == (1024, 768)
+
+
+def test_a_file_is_named_by_its_bytes_not_its_url() -> None:
+    assert fetch.sniffed_ext(b"RIFF\x00\x00\x00\x00WEBPVP8 ", "jpg") == "webp"
+    assert fetch.sniffed_ext(b"\xff\xd8\xff\xe0\x00\x10JFIF", "png") == "jpg"
+    assert fetch.sniffed_ext(b"\x89PNG\r\n\x1a\n", "jpg") == "png"
+    assert fetch.sniffed_ext(b"\x00\x00\x00\x18ftypmp42", "mkv") == "mp4"
+    assert fetch.sniffed_ext(b"\x00\x00\x00\x14ftypqt  ", "mp4") == "mov"
+    assert fetch.sniffed_ext(b"\x1aE\xdf\xa3\x9fB\x86", "mkv") == "mkv"
+    assert fetch.sniffed_ext(b"\x1aE\xdf\xa3\x9fB\x86", "webm") == "webm"
+    assert fetch.sniffed_ext(b"\x1aE\xdf\xa3\x9fB\x86", "mp4") == "mkv"
+    assert fetch.sniffed_ext(b"ID3\x04", "wav") == "mp3"
+    assert fetch.sniffed_ext(b"unknown!", "jpg") == "jpg"
+
+
+def test_an_archive_item_gives_its_sharpest_video_that_fits_mkv_included(net: Net) -> None:
+    item = {
+        "metadata": {"licenseurl": "http://creativecommons.org/publicdomain/mark/1.0/"},
+        "files": [
+            {"name": "film.mkv", "width": "2048", "height": "858", "size": "81782463"},
+            {"name": "film.mp4", "width": "1146", "height": "480", "size": "48274047"},
+            {"name": "film 4k.mkv", "width": "4096", "height": "1716", "size": "900000000"},
+        ],
+    }
+    net.answer_each(item)
+    hit = fetch.Hit("archive:video/film", "Film", "", "pdm", 0.0, 0, 0, "https://a/m", "p", "mp4")
+    got = fetch.archive_file(hit)
+    assert got.url.endswith("/film.mkv") and (got.width, got.height) == (2048, 858)
+
+
+def test_the_user_agent_never_names_python_urllib() -> None:
+    # StockSnap's CDN answers 403 to any agent with that token (measured 2026-12-14)
+    assert "urllib" not in fetch.USER_AGENT.lower() and "https://" in fetch.USER_AGENT
+
+
+def test_cc_by_only_with_attribution_and_credited_as_owed(net: Net, tmp_path: Path) -> None:
+    doc = _fixture("openverse_audio.json")
+    doc["results"][0]["license"] = "by"
+    net.answer_each(doc)
+    plain = fetch.search("whoosh", "audio", "openverse")
+    assert "license=cc0%2Cpdm&" in net.requests[-1][0] or "license=cc0,pdm&" in net.requests[-1][0]
+    assert all(h.licence != "by" for h in plain.hits)
+    net.answer_each(doc)
+    wide = fetch.search("whoosh", "audio", "openverse", attribution=True)
+    assert "cc0,pdm,by" in net.requests[-1][0].replace("%2C", ",")
+    assert wide.hits[0].licence == "by"
+    assert "attribution required" in fetch.credit_line("a.mp3", wide.hits[0])
+    # every provider's own licence text: CC BY yes, its share-alike / non-commercial kin no
+    assert fetch._archive_licence("http://creativecommons.org/licenses/by/3.0/") == "by"
+    assert fetch._archive_licence("http://creativecommons.org/licenses/by-sa/3.0/") == ""
+    assert fetch._archive_licence("http://creativecommons.org/licenses/by-nc/4.0/") == ""
+    meta = {"License": {"value": "cc-by-4.0"}, "LicenseShortName": {"value": "CC BY 4.0"}}
+    assert fetch._wiki_licence(meta) == "by"
+    meta = {"License": {"value": "cc-by-sa-4.0"}, "LicenseShortName": {"value": "CC BY-SA 4.0"}}
+    assert fetch._wiki_licence(meta) == ""
+    wiki = fetch.search_url(fetch.PROVIDERS["wikimedia"], "image", "x", 0, "", attribution=True)[0]
+    assert "P275%3DQ20007257" in wiki and "P275%3DQ6938433" in wiki
