@@ -613,12 +613,13 @@ knee], y` (hips lift, px).
 ```js
 const red = K.rig({ color: '#c8281e', width: 10, scale: 1.4 });   // ~265 px tall
 const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080;
-const ink = k.canvas(cv, { paint: (f) => {
-  const c = cv.getContext('2d'); c.clearRect(0, 0, 1920, 1080);
-  const keys = [[0, 'guard'], [B(4) - 3, 'windup'], [B(4), 'punch', 'outExpo'], [B(4) + 12, 'guard']];
-  red.draw(c, K.rig.key(f, keys), { x: 760, y: 820, prev: K.rig.key(f - 1, keys) });
-} });
-k.scene('fight', 0, N, (s) => s.draw(ink, { key: [s.frame] }));
+const ink = k.canvas(cv);
+const keys = [[0, 'guard'], [B(4) - 3, 'windup'], [B(4), 'punch', 'outExpo'], [B(4) + 12, 'guard']];
+k.scene('fight', 0, N, (s) => {
+  const c = cv.getContext('2d'); c.clearRect(0, 0, 1920, 1080);   // cleared: a function of f
+  red.draw(c, K.rig.key(s.frame, keys), { x: 760, y: 820, prev: K.rig.key(s.frame - 1, keys) });
+  s.draw(ink, { key: [s.frame] });
+});
 ```
 - Poses (`K.rig.poses`): `stand guard windup punch uppercut kick run1 run2 jump hit fall ko`;
   any object of joints works, and `K.rig.blend(a, b, t)` mixes two.
