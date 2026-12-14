@@ -527,6 +527,8 @@ pixels has to be tuned twice. V11-09 is absorbed by V11-15.
 - **Bench.** <= +12 s on the 81 s song cold; cached <= 0.1 s.
 
 ### V11-03 Beats you can trust · M (spike first)
+- **2026-12-14 core landed (ADR-124):** Beat This! beats/downbeats in `ears.listen` (review,
+  analysis, draft), sub-band drops, even-pulse music gate. Left: bars, sections, per-section fits.
 - **2026-12-02 update (proof edit, ADR-118): do this BEFORE the next showcase.** A hand-fit
   comb grid was half a beat out (310 ms median vs Beat This!; librosa agrees with Beat This!
   within 35 ms) and every check passed it. Beat This! (installed, final0) becomes the beat and

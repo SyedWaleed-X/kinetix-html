@@ -30,7 +30,7 @@ from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
 
 STATS_VERSION = 2  # bump when what a segment's stats hold or mean changes
-EARS_VERSION = 4  # bump when ears.listen's output changes
+EARS_VERSION = 5  # bump when ears.listen's output changes
 
 
 def _tags(full_range: bool) -> str:

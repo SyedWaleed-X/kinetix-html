@@ -525,6 +525,9 @@ is a pure function of its progress; unknown names fail loudly with the list.
   - **`depth {depth: k.video(A's depth pass), depthStart, color, near, soft, across, dir}`**: a
     blade of light travels through A's REAL depth; what is behind it is already B, so the world
     turns over first and the subject last (`near: true` reverses). Ours alone: no plugin has it.
+  - **`hold {matte: k.video(A's rotoscope matte), matteStart, leave, color, rim}`**: A's subject
+    stays (still moving) while the world behind it turns into B at the cut; from `leave - 0.25` to
+    `leave` it burns away along a ragged glowing front. Needs the roto pass; tested per pixel.
 - **`k.cuts(shots, {end})`**: `shots = [{ at: editFrame, in: ['cube', {...}], len: 12, ...yours }]`;
   `.at(f)` -> `{i, shot, since, len, p, t}` (t = the transition owning f: `{name, q, a, b}`);
   `.draw(s, (shot, since, info) => [res, opts] | null)` draws the shot or the transition (null =

@@ -66,7 +66,7 @@ from kinetix.proxy import Proxy
 from kinetix.roto import Matte
 from kinetix.timeline import Json
 
-ANALYZER_VERSION = 9  # bump when eyes/ears output changes: it is part of the cache key
+ANALYZER_VERSION = 10  # bump when eyes/ears output changes: it is part of the cache key
 # 5: word times were 1.378x late (whisper fed 22050 Hz as 16 kHz). 6: flow samples kept.
 # 7: per-frame luminance (whole frame + quarters) for flash safety.
 # Most items any one list in a response carries. A 20-minute clip has ~3200 beats: listing
@@ -1355,13 +1355,21 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
     elif heard is None:
         notes.append(f"audio tier not installed: beats/energy skipped (fix: {ears.AUDIO_FIX})")
     clarity = taste.pulse(list(heard.accent_frames) if heard else [], beats, fps)
+    # Beat This! judges music itself: an even pulse (ADR-124). The onset test below is the
+    # fallback without it (it called a 93 BPM song "free time" at 0.59: a 100 that never
+    # checked sync, found by a cold agent, 2026-12-14).
+    if heard is not None and heard.steady is not None:
+        clarity = 1.0 if heard.steady else 0.0
     if len(beats) < taste.MIN_BEATS:
         notes.append(
             f"fewer than {taste.MIN_BEATS} beats heard in the export: beat and drop rules skipped"
         )
     elif clarity < taste.PULSE_MIN:
         notes.append(
-            f"the audio has no steady pulse ({clarity:.2f} of onsets on the beat grid; music "
+            "the audio has no steady pulse (Beat This! found no even beat): speech or free "
+            "time, so beat and drop rules skipped"
+            if heard is not None and heard.steady is not None
+            else f"the audio has no steady pulse ({clarity:.2f} of onsets on the beat grid; music "
             f"is >= {taste.PULSE_MIN}): speech or free time, so beat and drop rules skipped; "
             "music? check sync with bench/edit_meter.py out.mp4 --sync --cuts (Beat This!)"
         )

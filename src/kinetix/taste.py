@@ -399,8 +399,8 @@ _SPACE = re.compile(
 )
 # Signatures built from the edit's own passes (depth, mattes) or its own pixels.
 _SIGNATURE = re.compile(
-    r"\bw\.(?:footage|dust|shatter|writeOn|letters)\(|k\.transition\([^)]*['\"]depth['\"]"
-    r"|['\"]depth['\"]\s*,\s*\{\s*depth|\bmatte\s*:|\bkx_depth\w*\("
+    r"\bw\.(?:footage|dust|shatter|writeOn|letters)\(|k\.transition\([^)]*['\"](?:depth|hold)['\"]"
+    r"|['\"](?:depth|hold)['\"]\s*,\s*\{\s*(?:depth|matte)|\bmatte\s*:|\bkx_depth\w*\("
 )
 _COMMENT = re.compile(r"/\*.*?\*/|(?<![:'\"])//[^\n]*", re.S)
 

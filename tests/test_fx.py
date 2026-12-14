@@ -24,19 +24,21 @@ W, H = 640, 360
 ZOOM = W * 50 / 36
 TRANSITIONS = [
     "cut", "cube", "flip", "tunnel", "spin", "door", "swing", "drop", "carousel", "slide",
-    "depth", "glitch", "lens", "shockwave", "flash", "burn", "whip", "zoom", "luma",
+    "depth", "hold", "glitch", "lens", "shockwave", "flash", "burn", "whip", "zoom", "luma",
 ]  # fmt: skip
 EDGE_ON = {"carousel"}  # A ends turned 90 degrees: an edge-on hairline
 FRAMES: dict[str, str] = {"a": "s.draw(A)", "b": "s.draw(B)"}
 for _name in TRANSITIONS:
     for _q in (0, 1):
-        _opts = "{ depth: D }" if _name == "depth" else "{}"
+        _opts = {"depth": "{ depth: D }", "hold": "{ matte: D }"}.get(_name, "{}")
         FRAMES[f"{_name}{_q}"] = f"k.transition(s, '{_name}', {_q}, [A, {{}}], [B, {{}}], {_opts})"
 FRAMES |= {
     "cube_quarter": "k.transition(s, 'cube', 0.5, [A, {}], [B, {}], { dir: 'left' })",
     "shock_early": "k.transition(s, 'shockwave', 0.3, [A, {}], [B, {}])",
     # Depth: the left half is near (white), the right half far: the blade reaches far first.
     "depth_half": "k.transition(s, 'depth', 0.5, [A, {}], [B, {}], { depth: D, across: 0 })",
+    # Hold: the matte's white left half is the subject; after the cut it is still A there.
+    "hold_after": "k.transition(s, 'hold', 0.6, [A, {}], [B, {}], { matte: D, rim: 0 })",
     "dust0": "dust.progress = 0; ramp.visible = false; w.draw(s)",
     "dust1": "dust.progress = 1; ramp.visible = false; w.draw(s)",
     # A world clip held on one frame, then moved: the held frame is decoded once and kept.
@@ -216,3 +218,10 @@ def test_a_held_world_frame_stays_and_a_new_one_shows(shots: dict) -> None:
     a, b, c = (float(shots[n][H // 2, W // 2].mean()) for n in ("hold_a", "hold_b", "hold_c"))
     assert abs(a - b) <= 2, (a, b)  # held: the same picture, not a stale or black one
     assert c - a > 60, (a, c)  # moved: the new frame, not the held one
+
+
+def test_hold_keeps_the_subject_while_the_world_turns_into_b(shots: dict) -> None:
+    img = shots["hold_after"]
+    subject, world = img[H // 2 - 60, W // 4], img[H // 2 - 60, 3 * W // 4]
+    assert subject[0] > 150 and subject[1] < 100, subject  # A's subject, held past the cut
+    assert world[1] > 150 and world[0] < 100, world  # the world behind it is already B

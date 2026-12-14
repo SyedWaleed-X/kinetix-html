@@ -101,7 +101,7 @@
       const hinge = x + side * lw / 2;
       return { x: hinge - side * (lw / 2) * Math.cos(b), z: z - side * (lw / 2) * Math.sin(b), ry: deg, zAbs: true };
     };
-    const SHADED = { depth: 1, glitch: 1, lens: 1, shockwave: 1, flash: 1, burn: 1, whip: 1, zoom: 1, luma: 1 };
+    const SHADED = { depth: 1, hold: 1, glitch: 1, lens: 1, shockwave: 1, flash: 1, burn: 1, whip: 1, zoom: 1, luma: 1 };
     function shaderOf(name, o) {
       const v = (key, fallback) => num(o[key], `transition ${name} ${key}`, fallback);
       const c = o.color ?? [1, 0.92, 0.85];
@@ -129,6 +129,32 @@
             float ahead = exp(-max(-x, 0.0) * 0.35) * step(x, 0.0);
             float lines = smoothstep(0.08, 0.0, abs(fract(d * 48.0) - 0.5) - 0.42) * ahead;
             c.rgb += glow * (edge * 1.8 + lines * 0.55) * kx_peak(p);
+            return c;
+          }`);
+        // The subject of A (its roto matte, white = subject) stays, still moving, while the world
+        // behind it turns into B at the cut; at `leave` (0.6-0.95) the subject goes too, through
+        // a rim of light. Ours alone: it needs the matte pass.
+        case 'hold': return lens(`kx_hold(uv, p, ${vec3}, ${v('leave', 0.85).toFixed(4)}, ${v('rim', 1).toFixed(4)})`,
+          `uniform sampler2D fromMatte;
+          float kx_fromMatte(vec2 p) { return texture(fromMatte, 0.5 + (clamp(p + fromShift, 0.0, 1.0) - 0.5) * fromFit).r; }
+          float kx_holdNoise(vec2 uv) { // smooth value noise, two octaves: a ragged burn front
+            vec2 g = uv * vec2(resolution.x / resolution.y, 1.0) * 6.0; float n = 0.0, a = 0.65;
+            for (int o = 0; o < 2; o++) { vec2 i = floor(g), f = fract(g); f = f * f * (3.0 - 2.0 * f);
+              n += a * mix(mix(kx_hash(i), kx_hash(i + vec2(1, 0)), f.x), mix(kx_hash(i + vec2(0, 1)), kx_hash(i + vec2(1, 1)), f.x), f.y);
+              g *= 2.3; a *= 0.55; }
+            return clamp(n, 0.0, 1.0);
+          }
+          vec4 kx_hold(vec2 uv, float p, vec3 glow, float leave, float rim) {
+            float m = smoothstep(0.1, 0.9, kx_fromMatte(uv));
+            // The subject burns away along a ragged front over the 0.25 before leave: by leave
+            // it is gone (B exact at 1), before leave - 0.25 it is whole.
+            float t = clamp((clamp(p, 0.0, 1.0) - (leave - 0.25)) / 0.25, 0.0, 1.0);
+            float n = kx_holdNoise(uv) * 0.9 + 0.05;
+            float keep = t <= 0.0 ? 1.0 : smoothstep(t - 0.03, t + 0.03, n) * step(t, 0.999);
+            vec4 c = mix(kx_side(uv, p), kx_from(uv), m * keep);
+            float edge = clamp(length(vec2(dFdx(m), dFdy(m))) * 6.0, 0.0, 1.0);
+            float front = exp(-pow((n - t) / 0.022, 2.0)) * step(0.001, t) * step(t, 0.999) * m;
+            c.rgb += glow * rim * (edge * keep * kx_peak(p) * 1.5 + front * 2.2);
             return c;
           }`);
         case 'glitch': return lens(`kx_glitch(uv, p, ${v('amount', 1).toFixed(4)})`);
@@ -213,6 +239,10 @@
         if (name === 'depth') {
           if (!o.depth || o.depth.kind !== 'video') throw new Error("k.transition('depth'): needs { depth: k.video('depth/a.mp4') }, the outgoing shot's kinetix depth pass (white = near); depthStart: its first source frame");
           textures.fromDepth = [o.depth, (fromFrame ?? 0) - num(o.depthStart, 'depth depthStart', 0)];
+        }
+        if (name === 'hold') {
+          if (!o.matte || o.matte.kind !== 'video') throw new Error("k.transition('hold'): needs { matte: k.video('mattes/a.mp4') }, the outgoing shot's kinetix rotoscope matte (white = subject); matteStart: its first source frame");
+          textures.fromMatte = [o.matte, (fromFrame ?? 0) - num(o.matteStart, 'hold matteStart', 0)];
         }
         s.draw(B[0], { motionBlur: true, ...B[1], shader: shaderOf(name, o), uniforms: { p: q }, textures });
         return;

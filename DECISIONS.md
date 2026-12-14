@@ -121,6 +121,7 @@
 - ADR-121 Forms: depth-mesh footage, Voronoi shatter, write-on light, per-letter type; lint masks glyphs
 - ADR-122 Named vocabulary: k.move, k.transition (incl. depth blade), k.cuts, w.dust; held world frames decode once
 - ADR-123 The floor: space + a signature from the edit's own passes in every music edit (Card 10, lint, draft)
+- ADR-124 Beat This! in ears: beats, downbeats, sub-band drops, even-pulse music gate; `hold` transition
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1141,4 +1142,20 @@ Why: the user wants ASH-level work from any agent with no reference; prose alone
 back to stock whips and flashes. A static scan is crude (it proves presence, not quality): the
 Card's judge loop and the user's eye still decide.
 Revisit: score signature quality from frames (novelty vs a stock-transition bank), not presence.
+
+**ADR-124: Beat This! is what review, analysis and draft hear; drops are sub-bass entries (2026-12-14, V11-03 core)**
+Decision: `ears.listen` runs Beat This! (final0, no DBN; loaded once per process) after the
+librosa pass when beat_this is installed: beats and downbeats replace librosa's grid; drops are
+downbeats where the 20-120 Hz band over the next 0.5 s is >= 3x the 2 s before it at >= 0.3 of the
+clip's loudest sub (soft: 2x, plus the old energy drops as acceptable cut points); music = an
+even pulse (median absolute interval deviation <= 15 % of the median). Review's music gate uses
+that verdict instead of onset-on-grid share. Without beat_this the old path is unchanged.
+Measured: ASH review 69 -> 95 (six false off-beat findings and a drop 0.8 s early gone); the cold
+agent's edit was "no steady pulse" (sync never checked) and is now judged on 15 beats; speech
+(TTS) gets no beats at all; true drops at rise 4.0-5.0, the next downbeat 2.3.
+Also: `hold`, a transition from the roto matte (A's subject stays while the world becomes B, then
+burns away along a noise front).
+Why: a review that skips sync or names the wrong drop made 100 meaningless (cold-agent run).
+Revisit: bars/sections and per-section tempo fits (rest of V11-03); flow datamosh (`mosh`) needs
+the flow quadrant decoder in the transition shader.
 

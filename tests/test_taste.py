@@ -1,6 +1,8 @@
 """The taste linter flags what an editor would, with times and fixes, and spares good edits."""
 
-from kinetix import taste
+import numpy as np
+
+from kinetix import ears, taste
 
 FPS = 60.0
 BEATS = list(range(30, 30 + 30 * 20, 30))  # 120 BPM at 60 fps: a beat every 30 frames
@@ -191,3 +193,34 @@ def test_a_music_edit_needs_space_and_a_signature_and_comments_do_not_count() ->
     assert taste.dimension(signed) == []
     blade = "s.camera(k.move('push', p)); k.transition(s, 'depth', q, a, b, { depth: d });"
     assert taste.dimension(blade) == []
+
+
+def test_a_drop_is_the_downbeat_where_the_sub_enters() -> None:
+    # Known answer: kicks every 0.5 s from 0 s; a 50 Hz sub starts at 4.0 s; downbeats each 2 s.
+    rate = ears.SAMPLE_RATE
+    t = np.arange(int(8.0 * rate)) / rate
+    kick = np.zeros_like(t)
+    for start in np.arange(0.0, 8.0, 0.5):
+        i = int(start * rate)
+        kick[i : i + 2000] += np.sin(2 * np.pi * 900 * t[:2000]) * np.exp(-t[:2000] * 60)
+    sub = np.where(t >= 4.0, 0.8 * np.sin(2 * np.pi * 50 * t), 0.0)
+    samples = (0.3 * kick + sub).astype(np.float32)
+    firm, soft = ears.sub_drops(samples, np.array([0.0, 2.0, 4.0, 6.0]))
+    assert firm == [4.0] and 4.0 in soft
+    # The same song without the sub entering has no drop at all.
+    none, _ = ears.sub_drops((0.3 * kick).astype(np.float32), np.array([0.0, 2.0, 4.0, 6.0]))
+    assert none == []
+    # A song that opens on the sub has nothing to rise from at 0 s: no drop there.
+    loud = (0.3 * kick + 0.8 * np.sin(2 * np.pi * 50 * t)).astype(np.float32)
+    opening, _ = ears.sub_drops(loud, np.array([0.0, 2.0, 4.0, 6.0]))
+    assert opening == []
+
+
+def test_an_even_pulse_is_music_and_a_ragged_one_is_not() -> None:
+    even = np.arange(20, dtype=np.float64) * 0.64
+    assert ears.steady_pulse(even)
+    assert ears.steady_pulse(np.delete(even, 7))  # one missed beat is still music (robust)
+    rng = np.random.default_rng(3)
+    ragged = np.cumsum(rng.uniform(0.2, 1.2, 20))
+    assert not ears.steady_pulse(ragged)
+    assert not ears.steady_pulse(np.array([0.0, 0.6, 1.2]))  # too few to call

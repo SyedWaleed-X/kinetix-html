@@ -11,7 +11,7 @@ import importlib
 import importlib.util
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -67,6 +67,11 @@ class Ears:
     firm_drop_frames: list[int]  # drop_frames clearly above the threshold (see DROP_MARGIN)
     soft_drop_frames: list[int]  # anything that may be a drop, uncapped up to 4x MAX_DROPS
     energy: list[float]  # per video frame, RMS normalised to 0..1
+    # Beat This! (ADR-124): where the beats came from, its downbeats, and whether it heard an
+    # even pulse (music) at all. "librosa" when beat_this is not installed (the old grid).
+    downbeat_frames: list[int] = field(default_factory=list)
+    beat_source: str = "librosa"
+    steady: bool | None = None  # None: not judged by Beat This! (fall back to taste.pulse)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +87,75 @@ class Transcript:
     language: str
     device: str
     note: str  # why a device fallback happened; empty when the first choice worked
+
+
+# Beat This! (MIT, final0 weights, no madmom DBN) is the beat truth (ADR-118, ADR-124). Its
+# drops: a downbeat where the sub band (20-120 Hz) over the next 0.5 s is this many times the
+# 2 s before it, at this share of the clip's loudest sub. Measured on two exports: the true
+# drops at ratio 5.0 and 4.0 (level 0.78, 0.76); the next downbeat 2.3 (0.62); librosa's
+# energy drops were 0.8 s and 0.7 s early on both.
+SUB_BAND_HZ = (20.0, 120.0)
+SUB_RISE_FIRM, SUB_RISE_SOFT, SUB_LEVEL = 3.0, 2.0, 0.3
+# An even pulse: the median beat interval deviates from itself by at most this share (music
+# measured 0.0-0.09; a TTS voice gets no beats at all).
+STEADY_MAD = 0.15
+_BEAT_THIS: list[Any] = []  # the loaded tracker, once per process (load 0.5-4.5 s, infer < 1 s)
+
+
+def beat_this_available() -> bool:
+    return importlib.util.find_spec("beat_this") is not None
+
+
+def _track(samples: Samples) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Beat This! beats and downbeats (seconds) of mono samples at SAMPLE_RATE."""
+    if not _BEAT_THIS:
+        torch: Any = importlib.import_module("torch")
+        inference: Any = importlib.import_module("beat_this.inference")
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        _BEAT_THIS.append(inference.Audio2Beats(checkpoint_path="final0", device=device, dbn=False))
+    beats, downs = _BEAT_THIS[0](samples, SAMPLE_RATE)
+    return np.asarray(beats, dtype=np.float64), np.asarray(downs, dtype=np.float64)
+
+
+def sub_drops(
+    samples: Samples, downbeats: npt.NDArray[np.float64]
+) -> tuple[list[float], list[float]]:
+    """(firm, soft) drop times: downbeats where the sub band enters (see SUB_RISE_*)."""
+    librosa: Any = importlib.import_module("librosa")
+    hop = 220
+    spec = np.abs(librosa.stft(samples, n_fft=2048, hop_length=hop))
+    freqs = librosa.fft_frequencies(sr=SAMPLE_RATE, n_fft=2048)
+    sub = spec[(freqs >= SUB_BAND_HZ[0]) & (freqs <= SUB_BAND_HZ[1])].sum(axis=0)
+    if sub.size == 0 or float(sub.max()) <= 0.0:
+        return [], []
+    rate = SAMPLE_RATE / hop
+
+    def mean(a: float, b: float) -> float:
+        i, j = int(max(a, 0.0) * rate), int(b * rate)
+        return float(sub[i:j].mean()) if j > i else 0.0
+
+    firm: list[float] = []
+    soft: list[float] = []
+    for d in (float(x) for x in downbeats):
+        if d < 0.6:  # no "before" to rise from
+            continue
+        after, before = mean(d, d + 0.5), mean(d - 2.0, d - 0.1)
+        level, rise = after / float(sub.max()), after / (before + 1e-9)
+        if level < SUB_LEVEL:
+            continue
+        for found, need in ((firm, SUB_RISE_FIRM), (soft, SUB_RISE_SOFT)):
+            if rise >= need and (not found or d - found[-1] >= DROP_SPACING_S):
+                found.append(d)
+    return firm[:MAX_DROPS], soft[: 4 * MAX_DROPS]
+
+
+def steady_pulse(beats: npt.NDArray[np.float64]) -> bool:
+    """Music: enough beats, evenly spaced (robust to a gap: median absolute deviation)."""
+    if len(beats) < 4:
+        return False
+    ibi = np.diff(beats)
+    med = float(np.median(ibi))
+    return med > 0 and float(np.median(np.abs(ibi - med))) / med <= STEADY_MAD
 
 
 def available() -> bool:
@@ -251,7 +325,7 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
     drops = find_drops(coarse, DROP_GRID)
     firm = [(d, r) for d, r in drops if r >= DROP_MIN_RISE + DROP_MARGIN]
     soft = find_drops(coarse, DROP_GRID, DROP_MIN_RISE - DROP_MARGIN, 4 * MAX_DROPS)
-    return Ears(
+    heard = Ears(
         tempo_bpm=round(float(np.atleast_1d(tempo)[0]), 2),
         beat_frames=_to_frames(beats, fps, frames),
         onset_frames=_to_frames(onsets, fps, frames),
@@ -262,6 +336,29 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
         firm_drop_frames=on_grid(firm),
         soft_drop_frames=on_grid(soft),
         energy=[round(float(value), 4) for value in energy],
+    )
+    if not beat_this_available():
+        return heard
+    bt, db = _track(samples)
+    if not steady_pulse(bt):
+        # Beat This! is trained on recorded music: on a bare click track it finds 0-3 beats
+        # (measured: the suite's fixtures), on speech none. Then librosa's grid stands and
+        # review falls back to its onset test, exactly as before ADR-124.
+        return heard
+    period = float(np.median(np.diff(bt))) if len(bt) > 2 else 0.0
+    firm_s, soft_s = sub_drops(samples, db)
+    # Drops: the sub-band entries; the energy ones stay acceptable cut points (soft).
+    soft_all = sorted({*_to_frames(soft_s, fps, frames), *on_grid(soft)})
+    return replace(
+        heard,
+        tempo_bpm=round(60.0 / period, 2) if period > 0 else heard.tempo_bpm,
+        beat_frames=_to_frames(bt, fps, frames),
+        downbeat_frames=_to_frames(db, fps, frames),
+        drop_frames=_to_frames(firm_s, fps, frames),
+        firm_drop_frames=_to_frames(firm_s, fps, frames),
+        soft_drop_frames=soft_all,
+        beat_source="beat_this",
+        steady=True,
     )
 
 
