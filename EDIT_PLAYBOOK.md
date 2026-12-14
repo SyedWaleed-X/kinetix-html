@@ -39,16 +39,18 @@ Never ship sloppy: fast and efficient, but look, test, re-look, and redo what is
    building: what is in this frame (light, eyes, mouth, motion, empty space, texture) and what
    could be built from it right here? Write 2+ ideas per second, build the best.
 9. **Never hand back mediocre; watch as a viewer.** Watch EVERY frame of out.mp4 as a stranger
-   scrolling (would I stop, feel it, rewind?), not as an engineer checking a mechanism. Score each
-   second; do not stop the loop while any second is under 8 or the whole is not better than the
-   ask. Any second under 9 is redone with a new idea (not a stronger move), exported and watched again; loop
-   until it holds. "The tools can't" counts only after two other ideas the tools CAN sell were
-   tried. Meters must pass too; they are the minimum, never the verdict.
+   scrolling (would I stop, feel it, rewind?). Any second under 9 is redone with a new idea (not a
+   stronger move), exported and watched again. "The tools can't" counts only after two other ideas
+   the tools CAN sell were tried. Meters are the minimum, never the verdict.
 10. **Space and a signature are the floor, asked or not** (§20, SKILL §6.10-11, `examples/ash`):
    `kinetix depth` on the shots you build on, a `k.move` per shot, light in depth, and per section
    one moment built from its own passes (`depth` blade, `hold`, `mosh`, `w.dust`, `w.footage`, `w.shatter`,
    `w.writeOn`, type behind a matte). Stock transitions only where the story turns. "Does a
    template pack have this?" Yes = replace it. Review: `flat_edit`, `no_signature`.
+11. **Every second is intended, then checked.** EDIT_PLAN's seconds table says what each second
+   gives the viewer. After export: `bench/edit_meter.py out.mp4 --genre hype|calm|ad|talk|story
+   --intent EDIT_PLAN.md --watch w.png` (fails `no_hook`, `dead_seconds`, `flat_stretch`,
+   `unplanned_seconds`); read w.png row by row: a second that misses or repeats is rebuilt.
 
 ---
 

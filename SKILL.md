@@ -197,7 +197,8 @@ exists before `K.edit`, so it can size the edit).
 - Speed (§6.9): read the export's `ms_per_frame` and `notes`.
 - 3D + light (§6.10; asked for 3D or cool effects: PLAYBOOK §20 first): `s.camera`, draws take `z rx ry cull shade`; `k.cube(p)`, `k.flip(p)`, `k.ring(i, n)`,
   `k.orbit({})`; `k.world(THREE)`; `k.camera()` = the default camera; `k.wait(promise)` holds
-  frame 0. Named (§6.11): `k.move(name, p)`, `k.transition(s, name, q, a, b)`, `k.cuts(shots)`.
+  frame 0. Named (§6.11): `k.move(name, p)`, `k.transition(s, name, q, a, b)`, `k.cuts(shots)`;
+  `w.reel(shots)` = stills/clips in depth, moved and cut, in one call (photos, ads).
 
 ## 3. Taste rules — hard bans (each has a fix)
 Motion
@@ -550,6 +551,28 @@ is a pure function of its progress; unknown names fail loudly with the list.
   `.draw(s, (shot, since, info) => [res, opts] | null)` draws the shot or the transition (null =
   you drew it, e.g. a `w.footage` shot; inside a transition, `info.transition` is set: return a
   flat stand-in so the transition has both sides).
+- **`w.reel(shots, {end})`: photos or clips in depth, one call** (an ad, a wedding, a property, a
+  hospital). Each shot is a `w.footage` on its depth pass, moved by `k.move` across its length, cut
+  by `k.cuts`; transitions draw both sides flat at the same framing (tested: no pop at the seam);
+  `in: ['depth']` finds the outgoing shot's own depth pass. Grade everything in ONE `s.post`.
+  ```js
+  const w = k.world(THREE);
+  const reel = w.reel([   // at: edit frames (put cuts on beats: music: beat i = i*60/bpm s)
+    { at: 0, src: 'stills/beans.jpg', depth: 'depth/beans.mp4', move: 'dolly', amount: 1.5 },
+    { at: 96, src: 'stills/roast.jpg', depth: 'depth/roast.mp4', move: 'arc', in: ['depth'], len: 14 },
+    { at: 192, src: 'clips/pour.mp4', from: 40, depth: 'depth/pour.mp4', move: 'vertigo', in: ['whip'], len: 8 },
+  ]);
+  const sparks = w.particles('sparks', { at: [960, 600, -400], count: 1200, seed: 3 });
+  k.scene('ad', 0, N, (s) => {
+    const x = reel.draw(s);   // { i, shot, since, len, p, t }: add your per-shot touches
+    sparks.visible = x.i === 0; sparks.time = s.frame / FPS;
+    s.post(grade, {}); s.draw(typeLayer, { camera: false });
+  });
+  ```
+  Set particles, type and `visible` BEFORE `reel.draw` (it renders the world). Particles and 3D type
+  sit at z < 0 (towards the camera): at z 0 they hide behind the footage's near depth. Shot keys:
+  `move amount seed look` (camera), `from` + `depthFrom` (clips: first frame, depth pass start),
+  `footage: {amount, cut, overscan}`. Depth passes of stills: `kinetix depth <still>`.
 - **`w.dust(src, {depth, dir, wind, amount, glow, step, seed})`**: the shot as a point cloud in its
   own depth that lets go along `dir` (near things first) and blows away as ash wisps with ~14 %
   embers; `.progress` 0 = the whole picture (tested), 1 = gone. Draw the next shot BEFORE

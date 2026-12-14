@@ -48,13 +48,13 @@ always**: never trade one away silently; say what you skipped and why.
 | # | Stage | Tools | Output | Typical cost (KX-COLD-20 cold, 2026-11-24) |
 |---|---|---|---|---|
 | 0 | **Plan** | this file, `HANDOFF.md`, the request | 5-15 line plan | 0 tool calls |
-| 1 | **Inventory** | `probe`, `ingest` | per file: kind, length, fps, size, audio (rows; details in a file) | 7 files cold 28 s; warm < 1 s |
-| 2 | **Shots** (by hand until PLAN V12-01) | `ingest` shot cuts, `inspect_frames` per shot (anime: also look for hard cuts the detector missed), ffmpeg per shot when files are needed | `<edit>/shots/NN_what-happens_1.6s.mp4` + `shots.json` (file, source + in/out, seconds, motion, faces, who) | ~0.3 s/shot target |
-| 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, beats/drops from `ingest`/`draft`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges (an edit: `depth` on every shot it builds on, Card 10) | timed words, beats, drops, mattes | lyrics 79 s with a cold server (38 s with warm models); roto 32 s / depth 8 s / flow 4.5 s on short ranges |
-| 4 | **Plan the edit as data** | the stage-3 files | `<edit>/EDIT_PLAN.md` (below), written before edit.html; grid, sections, type moments, sfx, transitions as data | 0 GPU |
+| 1 | **Inventory** | `probe`, `ingest` | per file: kind, length, fps, size, audio | 7 files cold 28 s |
+| 2 | **Shots** | `ingest` shot cuts, `inspect_frames` per shot (anime: hard cuts the detector missed) | `<edit>/shots/NN_what_1.6s.mp4` + `shots.json` | ~0.3 s/shot |
+| 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, `voice` for a narrator (offline, word-timed), beats/drops from `ingest`/`draft`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges (an edit: `depth` on every shot it builds on, Card 10) | timed words, beats, drops, mattes | lyrics 38-79 s; roto 32 s, depth 8 s, flow 4.5 s |
+| 4 | **Plan the edit as data** | the stage-3 files | `<edit>/EDIT_PLAN.md` + seconds table | 0 GPU |
 | 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
-| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames`, `bench/edit_meter.py --sync --cuts` (energy, word coverage, cuts vs Beat This! on the export) | lint + meter floors + frames that pass the taste bar | review 3-13 s, meter ~3 s |
-| 7 | **Deliver** | `export`; Words/vocals exports from the Studio | out.mp4 / .srt / vocals.wav at the path asked | heavy 1080p60 edit: 64-85 fps; the first export ever with new shaders adds their compile (20-30 s) |
+| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames`, `bench/edit_meter.py out.mp4 --genre G --intent EDIT_PLAN.md --watch w.png --sync --cuts c.json` (every second, energy, words, cuts vs Beat This! on the export) | lint + meter + every row of w.png meets its intent | review 3-13 s, meter ~3 s |
+| 7 | **Deliver** | `export`; Words/vocals from the Studio | out.mp4 / .srt / vocals.wav | 64-85 fps heavy 1080p60 (+20-30 s first shader compile) |
 
 ## EDIT_PLAN.md: every choice has a why (serious edits)
 Write `<edit>/EDIT_PLAN.md` (<= 150 lines) before edit.html; `review` notes it missing or stale.
@@ -63,8 +63,9 @@ A plan that names shots but no moves, effects or type treatments is a slideshow 
    target events/s and motion (PLAYBOOK Card 2 floors), what is withheld, the last drop the max.
 2. **Look:** palette (2 opposed families, real blacks), type pairing and size ladder, one light.
 3. **Motif:** the signature move, its 2-4 appearances, how it grows each time.
-4. **Moments:** `frame | cue | shot | camera move | type | effect/transition | why here | feel`.
-   Every row names its camera move (PLAYBOOK §17 family) and type treatment, or says "none: why".
+4. **Seconds (the intent sheet, Card 11):** a table, ONE row per second (`| 4 | ...` or `| 4-6 | ...`):
+   what the viewer sees and hears, camera move (§17), type, effect, why here, feel; `hold: why` = a
+   chosen stillness. The meter reads it (`--intent EDIT_PLAN.md`): an unplanned second fails.
 5. **Effects & transitions ledger:** one row per effect or transition: where (frames), why THIS
    one HERE (what in the music, lyric or picture motivates it), what it does to the viewer, what
    simpler choice it beat, and the strength that reads at phone size (checked on a frame).
@@ -96,8 +97,8 @@ signature comes from ITS material (PLAYBOOK §12 + §21):
 |---|---|---|
 | AMV, montage, hype, highlight | `depth` blade, `hold`, `mosh`, `w.dust` on story turns; light in depth | the song (Beat This!) |
 | Podcast, interview, talking head | the quote as 3D type behind the speaker (roto); depth punch-ins on the hook word | the voice: `captions`; words on the syllable |
-| Photos (brand, client, property, hospital) | every still -> `depth` -> `w.footage`: the camera moves through it (2.5D) | `music:` or a fetched bed |
-| From nothing (stickman, explainer, logo, kinetic type) | built in code: `k.world`, SVG + GSAP, `k.canvas`; light, particles | `music:<mood>` + `sfx:` (offline) |
+| Photos (brand, ad, wedding, travel, hospital) | every still -> `depth` -> `w.reel` (SKILL 6.11): the camera moves through each (2.5D) | `music:` + `voice` narrator + `sfx:` |
+| From nothing (stickman, explainer, logo, kinetic type) | built in code: `k.world`, SVG + GSAP, `k.canvas`; light, particles | `music:<mood>` + `sfx:` + `voice` (explainer, ad) |
 **Assets:** media you lack comes from `fetch` (Wikimedia, Openverse, Archive; Pexels/Pixabay with
 keys): the highest resolution that fits, licence checked, credited. Never a placeholder.
 
@@ -122,6 +123,6 @@ keys): the highest resolution that fits, licence checked, credited. Never a plac
 Renamed assets that keep old pixels, `:root`-driven layers, timers, mono first tracks: SKILL §6.12.
 
 ## Hand back, every time
-Only after the final watch (PLAYBOOK §19) scores 9+ on every second: paths, measurements, what you
-skipped and why, the next best step. Below 9, keep looping (Card 8-9). Ambiguous request: ask ONE
+Only after the final watch (PLAYBOOK §19) scores 9+ on every second and the meter's every-second
+check passes: paths, measurements, what you skipped and why, the next best step. Below 9, keep looping (Card 8-9). Ambiguous request: ask ONE
 question first.
