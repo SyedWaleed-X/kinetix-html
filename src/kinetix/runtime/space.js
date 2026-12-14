@@ -701,6 +701,9 @@
           const box = new THREE.Box2();
           for (const pts of lines) for (const p of pts) box.expandByPoint(p);
           const c = box.getCenter(new THREE.Vector2());
+          // Centred on its own ink: position is the text's centre; .userData.size = [w, h] px
+          // (known once fonts load: after k.wait or inside a scene) to place it by its edges.
+          mesh.userData.size = [box.max.x - box.min.x, box.max.y - box.min.y];
           let total = 0;
           for (const pts of lines) for (let i = 1; i < pts.length; i++) total += pts[i].distanceTo(pts[i - 1]);
           let run = 0;

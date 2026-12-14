@@ -23,13 +23,16 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+
+import numpy as np
 
 from kinetix import PROJECT_URL, cache
 from kinetix.errors import KinetixError
 
-FETCH_VERSION = 1  # part of every fetch cache key: bump when a hit's fields or renditions change
+FETCH_VERSION = 2  # part of every fetch cache key: bump when a hit's fields or renditions change
 KINDS = ("video", "image", "audio")
 RESULTS = 12  # resources.md: a search returns at most 12 hits (bounded replies)
 SEARCH_TTL_S = 24 * 3600  # Pixabay: "requests must be cached for 24 hours"
@@ -118,6 +121,7 @@ class Hit:
     page: str  # the provider's page for this item: the credit's link
     ext: str
     via: str = ""  # where an aggregator (Openverse) found it: "freesound", "flickr"
+    thumb: str = ""  # a small preview (<= ~640 px) for the search's contact sheet
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +336,7 @@ def _pexels(kind: str, doc: dict) -> list[Hit]:
                 url=p["src"]["large2x"],
                 page=p["url"],
                 ext=_ext(p["src"]["large2x"], "jpg"),
+                thumb=p["src"].get("medium", ""),
             )
             for p in doc.get("photos", [])
         ]
@@ -396,6 +401,7 @@ def _pixabay(kind: str, doc: dict) -> list[Hit]:
                     url=h["largeImageURL"],
                     page=h["pageURL"],
                     ext=_ext(h["largeImageURL"], "jpg"),
+                    thumb=h.get("webformatURL", ""),
                 )
             )
             continue
@@ -475,6 +481,7 @@ def _openverse(kind: str, doc: dict) -> list[Hit]:
                 page=r.get("foreign_landing_url") or r["url"],
                 via=str(r.get("source") or ""),
                 ext=_ext(r["url"], r.get("filetype") or ("mp3" if audio else "jpg")),
+                thumb="" if audio else str(r.get("thumbnail") or ""),
             )
         )
     return hits
@@ -547,6 +554,13 @@ def _wikimedia(kind: str, doc: dict) -> list[Hit]:
         elif f.get("thumburl") and int(f.get("thumbwidth") or 0) < width:
             # Originals run to 6000+ px; a 1920 px rendition is what an edit can show.
             url, width, height = f["thumburl"], int(f["thumbwidth"]), int(f["thumbheight"])
+        # A 400 px rendition of the same file for the contact sheet (Commons thumbnails are
+        # .../NNNpx-name: any width is served).
+        thumb = (
+            re.sub(r"/\d+px-", "/400px-", f["thumburl"])
+            if kind == "image" and f.get("thumburl")
+            else ""
+        )
         url = url.split("?", 1)[0]  # renditions carry utm_* tracking queries: not part of the file
         meta = f.get("extmetadata") or {}
         name = str(found["title"]).removeprefix("File:")
@@ -566,6 +580,7 @@ def _wikimedia(kind: str, doc: dict) -> list[Hit]:
                     or f"https://commons.wikimedia.org/wiki/{found.get('key', '')}"
                 ),
                 ext=_ext(url, "webm" if kind == "video" else "jpg" if kind == "image" else "ogg"),
+                thumb=thumb,
             )
         )
     return hits
@@ -704,6 +719,12 @@ def search(query: str, kind: str, provider: str = "", seconds: float = 0.0) -> S
     ]
     if quota := _quota(reply):
         notes.append(f"{chosen.name}: {quota}")
+    if kind == "image" and hits and max(min(h.width, h.height) for h in hits) < 1080:
+        # Quality first: a hero shot wants >= 1080 px on its short side.
+        notes.append(
+            f"{chosen.name}: largest here is {max(max(h.width, h.height) for h in hits)} px; "
+            "provider=wikimedia serves 1920 px renditions (Pexels/Pixabay keys: originals)"
+        )
     if not hits:
         notes.append(
             "no hits" + (f" at most {seconds:g} s long" if seconds else "") + ": try other words"
@@ -814,3 +835,52 @@ def download(hit_id: str, folder: Path) -> Download:
         with credits.open("a", encoding="utf-8", newline="\n") as out:
             out.write(line + "\n")
     return Download(target, hit, cached, line)
+
+
+def contact_sheet(hits: list[Hit]) -> Path | None:
+    """One labelled PNG of the hits' previews (12 thumbnails, fetched in parallel, ~0.5 s):
+    look before downloading. None when no hit has a preview (audio, most videos)."""
+    shown = [h for h in hits if h.thumb][:RESULTS]
+    if not shown:
+        return None
+    import cv2
+
+    from kinetix import sheet
+
+    def grab(hit: Hit) -> np.ndarray:
+        # A dead or empty preview is an empty tile, never a failed search (imdecode throws on
+        # an empty buffer: a 404 did).
+        blank = np.zeros((9, 16, 3), np.uint8)
+        try:
+            reply = request(hit.thumb, {})
+        except KinetixError:
+            return blank
+        if reply.status != 200 or not reply.body:
+            return blank
+        image = cv2.imdecode(np.frombuffer(reply.body, np.uint8), cv2.IMREAD_COLOR)
+        return image if image is not None else blank
+
+    with ThreadPoolExecutor(max_workers=6, thread_name_prefix="kinetix-thumbs") as pool:
+        images = list(pool.map(grab, shown))
+
+    def tiles(width: int) -> np.ndarray:
+        height = round(width * 9 / 16)
+        out = np.zeros((len(images), height, width, 3), np.uint8)
+        for i, image in enumerate(images):  # letterboxed: the whole picture, its own aspect
+            h, w = image.shape[:2]
+            s = min(width / w, height / h)
+            fitted = cv2.resize(
+                image, (max(1, round(w * s)), max(1, round(h * s))), interpolation=cv2.INTER_AREA
+            )
+            y, x = (height - fitted.shape[0]) // 2, (width - fitted.shape[1]) // 2
+            out[i, y : y + fitted.shape[0], x : x + fitted.shape[1]] = fitted
+        return out
+
+    labels = [f"#{hits.index(h) + 1} {h.width}x{h.height}" for h in shown]  # #n = found[n - 1]
+    return sheet.build(
+        cache.key_of("fetch-sheet", *[h.id for h in shown]),
+        list(range(len(shown))),
+        labels,
+        tiles,
+        columns=4,
+    )

@@ -805,13 +805,17 @@ vertigo on the hero), light in depth (dust in a sunbeam, bokeh at night), `depth
 between rooms. Order is a story (arrive -> people -> the craft -> the result -> the brand);
 type is designed (a size ladder, the brand's own font if supplied); real blacks even when the
 brand is white. Sound: `music:bright` or `music:epic` at the brand's pace, `sfx:` on reveals.
-Never Ken Burns on a flat card: the floor is 2.5D.
+Never Ken Burns on a flat card: the floor is 2.5D. Source quality: `fetch` returns a contact
+sheet: pick the sharpest, >= 1080 px on the short side for a hero (provider=wikimedia 1920 px).
 **From nothing (stickman, explainer, logo, kinetic type).** Everything is code, so make it
 alive: characters as SVG with a skeleton (GSAP on joint angles), anticipation-action-follow
 through on every move, squash and stretch, impact frames (one white frame, a shake, `sfx:impact`),
 camera moves in `k.world` even on 2D art (layers at z), particles on hits, a motif that returns.
 Write the beat sheet against a `music:` cue's exact beats (beat i = i * 60 / bpm). Sound design
 is half of it: a hit for every contact, whooshes on fast moves, a riser into the climax.
+The energy floor holds for animation too: picture events are cuts, impact frames, camera snaps
+and flashes, so a fight shot as one long take needs 2-3 of those a second (a cold agent's ink
+duel measured 0.87/s: beautiful and slow). The quietest stretch is short and chosen.
 **Judge every genre the same way:** watch out.mp4 as a stranger, second by second (Card 9); ask
 of each signature "does a template pack have this?" (Card 10); a weak second gets a new idea.
 

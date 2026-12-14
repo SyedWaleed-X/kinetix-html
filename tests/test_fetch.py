@@ -297,3 +297,62 @@ def test_video_needs_no_key_commons_first_archive_on_request(net: Net, tmp_path:
     net.answer_each(item)
     with pytest.raises(KinetixError, match="no longer public domain"):
         api.fetch(str(tmp_path), id=films.found[1].id)
+
+
+def test_a_search_comes_with_a_contact_sheet_of_its_previews(
+    net: Net, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cv2
+    import numpy as np
+
+    colours = {"red": (0, 0, 255), "green": (0, 255, 0), "blue": (255, 0, 0)}
+    pngs = {
+        n: cv2.imencode(".png", np.full((90, 160, 3), c, np.uint8))[1].tobytes()
+        for n, c in colours.items()
+    }
+    hits = [
+        fetch.Hit(
+            f"wikimedia:image/{n}",
+            n,
+            "",
+            "cc0",
+            0.0,
+            1920,
+            1080,
+            "u",
+            "p",
+            "jpg",
+            thumb=f"https://t/{n}.png",
+        )
+        for n in colours
+    ] + [
+        fetch.Hit(
+            "wikimedia:image/gone",
+            "gone",
+            "",
+            "cc0",
+            0.0,
+            10,
+            10,
+            "u",
+            "p",
+            "jpg",
+            thumb="https://t/x",
+        )
+    ]
+
+    def answer(url: str, headers: dict[str, str]) -> fetch.Reply:
+        name = url.rsplit("/", 1)[-1].removesuffix(".png")
+        return fetch.Reply(200, {}, pngs[name]) if name in pngs else fetch.Reply(404, {}, b"")
+
+    monkeypatch.setattr(fetch, "request", answer)
+    made = fetch.contact_sheet(hits)
+    assert made is not None and made.is_file()
+    image = cv2.imread(str(made))
+    assert image is not None
+    # Four tiles in one row; each preview in its own tile, in the search's order.
+    w = image.shape[1] // 4
+    centres = [image[image.shape[0] // 2, i * w + w // 2] for i in range(4)]
+    for (name, bgr), pixel in zip(colours.items(), centres[:3], strict=True):
+        assert np.abs(pixel.astype(int) - np.array(bgr)).max() < 40, (name, pixel)
+    assert centres[3].max() < 40  # an unreachable preview is an empty tile, not an error

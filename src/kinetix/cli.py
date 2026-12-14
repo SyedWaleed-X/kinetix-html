@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import io
 import json
@@ -171,7 +172,10 @@ def _capability_command(capability: Capability) -> Callable[..., None]:
     def command(**arguments: object) -> None:
         as_json = bool(arguments.pop("as_json"))
         try:
-            result = call(capability, **arguments)
+            # --json: stdout carries ONE JSON document. Whatever a library prints while the
+            # call runs goes to stderr ("xFormers not available" broke `depth --json` parsing).
+            with contextlib.redirect_stdout(sys.stderr if as_json else sys.stdout):
+                result = call(capability, **arguments)
         except (KinetixError, *EXPLAINED) as raised:
             exc = explained(raised, command=capability.cli_name)  # the MCP door's words too
             if as_json:

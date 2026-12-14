@@ -183,11 +183,11 @@ def test_drops_have_hysteresis_so_a_re_encode_cannot_flip_the_verdict() -> None:
 
 
 def test_a_music_edit_needs_space_and_a_signature_and_comments_do_not_count() -> None:
-    flat = "k.scene('a', 0, 9, (s) => { s.draw(c, { x: 1, scale: 1.1 }); });"
+    flat = "const c = k.video('a.mp4'); k.scene('a', 0, 9, (s) => { s.draw(c, { x: 1 }); });"
     faked = flat + "\n// s.camera(k.move('dolly', 1)); w.dust('a.mp4')\n/* k.world(THREE) */"
     assert [f.rule for f in taste.dimension(flat)] == ["flat_edit", "no_signature"]
     assert [f.rule for f in taste.dimension(faked)] == ["flat_edit", "no_signature"]
-    moving = flat.replace("{ x: 1,", "{ z: 0, x: 1,")
+    moving = flat.replace("{ x: 1 }", "{ z: 0, x: 1 }")
     assert [f.rule for f in taste.dimension(moving)] == ["no_signature"]
     signed = moving + "\nconst g = w.footage('a.mp4', { depth: 'd.mp4' });"
     assert taste.dimension(signed) == []
@@ -234,3 +234,22 @@ def test_a_lone_kick_after_a_quiet_bar_is_not_a_drop() -> None:
     kick = np.where((t >= 4.0) & (t < 4.3), 0.9 * np.sin(2 * np.pi * 50 * t), 0.0)
     firm, _ = ears.sub_drops(kick.astype(np.float32), np.array([2.0, 4.0, 6.0]))
     assert firm == []
+
+
+def test_a_slow_beat_counts_its_quarters_and_a_fast_one_does_not() -> None:
+    motion = [0.05] * 600
+    slow = list(range(0, 600, 48))  # 75 BPM at 60 fps: a half-time reading of 150
+    on_eighth = [48 * 3 + 12]  # an eighth of the real 150 BPM
+    assert not [
+        f for f in taste.rhythm(on_eighth, slow, [], motion, FPS) if f.rule == "off_beat_cut"
+    ]
+    fast = list(range(0, 600, 30))  # 120 BPM: its quarter-beats are 16ths, not a cut grid
+    off = taste.rhythm([30 * 3 + 7], fast, [], motion, FPS)
+    assert [f.rule for f in off if f.rule == "off_beat_cut"] == ["off_beat_cut"]
+
+
+def test_an_edit_made_from_nothing_needs_space_but_no_pass_signature() -> None:
+    drawn = "const ink = k.canvas(el, { paint }); k.scene('a', 0, 9, (s) => { s.draw(ink); });"
+    assert [f.rule for f in taste.dimension(drawn)] == ["flat_edit"]
+    moving = "k.scene('a', 0, 9, (s) => { s.camera(k.move('push', p)); s.draw(ink, { z: 0 }); });"
+    assert taste.dimension("const ink = k.canvas(el, { paint });" + moving) == []

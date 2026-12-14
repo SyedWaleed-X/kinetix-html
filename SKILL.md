@@ -293,6 +293,18 @@ Colour, type, layout
 The full example with a `s.post` grade pass is in `docs/archive/2026-11-30_pre-diet/SKILL.md`.
 
 ### 6.1 Resources, scenes, draw options
+- **Sound with no file (offline, cached, the same bytes every time):**
+  - `sfx:<kind>?seconds=&seed=`: `impact` (on the beat), `sub` (a drop), `riser` (place it to
+    END on the hit: at = hit - seconds), `whoosh` (centre on a whip), `glitch`, `reverse` (swells
+    into its end), `braam` (trailer brass), `shing` (a blade). No pitch control: vary `seed`.
+  - `music:<mood>?bpm=&bars=&drop=&seed=&key=`: moods `dark` 140, `epic` 100, `bright` 118,
+    `drive` 124, `chill` 84 (no drop). 4/4; the build is the 4 bars before `drop` (a snare roll,
+    an arp, a riser landing on it); the drop brings the kit, a sidechained sub bass, a sub hit and
+    a crash; the last 2 bars thin out; 1 s tail. **Beat i is at i * 60 / bpm s, the drop at
+    drop * 4 beats: write the beat sheet from these, no tracking needed.**
+- **Stills are footage:** `k.video('photo.jpg')`, `kinetix depth photo.jpg` (a 1-frame depth pass)
+  and `w.footage('photo.jpg', {depth})` all take images: a photo becomes a shot the camera moves
+  through (frame 0 of both: set `userData.frame = 0`).
 - `k.video(src)`, `k.html(selectorOrElement)`, `k.canvas(anyCanvas)` (three.js, 2D, Pixi),
   `k.shader(glsl)`, `k.audio(src, {at, gain, from, length})` (at: edit frame; from: seconds
   into the file; length: edit frames; gain: a number or `[[editFrame, gain], ...]` joined
@@ -425,7 +437,7 @@ axes you can animate. All load before frame 0, so late or JS-set text is never a
 |---|---|
 | Workhorse / kinetic width | `"Archivo"` (weight 100-900, width 62-125%, italic), `"Mona Sans"` (200-900, 75-125%) |
 | Character display | `"Bricolage Grotesque"` (200-800, 75-100%), `"Unbounded"`, `"Syne"`, `"Space Grotesk"` |
-| Condensed impact | `"Big Shoulders"` (100-900), `"Anton"`, `"Bebas Neue"` (caps) |
+| Condensed impact | `"Big Shoulders"` (100-900; its N has a deliberate ink-trap notch that can read as a glitch at 900: check it at size), `"Anton"`, `"Bebas Neue"` (caps) |
 | Serif | `"Instrument Serif"` (+italic, editorial), `"Fraunces"` (100-900, SOFT/WONK, +italic), `"Playfair Display"` |
 | Mono (credits, data) | `"JetBrains Mono"` (100-800, +italic) |
 - Pairings that work (a menu, not a house style: pick by the edit's tone): tall condensed
@@ -547,6 +559,14 @@ is a pure function of its progress; unknown names fail loudly with the list.
   = sourceFrame` every frame (`w.dust`: the same two keys).
 - **Overscan:** a 2D shot under `k.move` amount <= 1 needs `scale: 1.04-1.08`; amount 1.5-2 shows
   its edges unless scaled ~1.15 or a `w.footage` shot (which overscans itself).
+- **One grade for every shot when shots meet in transitions:** `g.look()` grades a `w.footage`
+  shot, but the flat stand-ins a transition draws are ungraded, so each transition pops (review
+  then reads the pop as a cut). Grade in one `s.post` over everything, or give the flat draw the
+  same look shader. `look({rolloff})` compresses highlights AND lifts everything below them by up
+  to (1 + rolloff): lower `exposure` with it to keep the mids.
+- **Camera cuts and motion blur:** motion blur includes the camera's move since the last frame:
+  on the first frame after a hard camera cut set `motionBlur: false` (or it smears the jump).
+- **`w.writeOn`** is centred on its own ink; `.userData.size` = [w, h] px once fonts load.
 - **Sync of a bespoke edit:** write `{"cuts": [{"at": seconds}]}` and run
   `bench/edit_meter.py out.mp4 --sync --cuts that.json` (Beat This! on the export).
 

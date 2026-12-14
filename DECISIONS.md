@@ -122,6 +122,7 @@
 - ADR-122 Named vocabulary: k.move, k.transition (incl. depth blade), k.cuts, w.dust; held world frames decode once
 - ADR-123 The floor: space + a signature from the edit's own passes in every music edit (Card 10, lint, draft)
 - ADR-124 Beat This! in ears: beats, downbeats, sub-band drops, even-pulse music gate; `hold` transition
+- ADR-125 Any genre from a vague prompt: `music:` cues, `mosh`, photos as footage, genre router
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1158,4 +1159,21 @@ burns away along a noise front).
 Why: a review that skips sync or names the wrong drop made 100 meaningless (cold-agent run).
 Revisit: bars/sections and per-section tempo fits (rest of V11-03); flow datamosh (`mosh`) needs
 the flow quadrant decoder in the transition shader.
+
+**ADR-125: Any genre from a vague prompt (2026-12-14)**
+Decision: (1) `music:<mood>?bpm&bars&drop&seed&key` (kinetix.music): offline, deterministic cues
+resolved like `sfx:` names, with exact beats and a real drop (the low end held out of intro and
+build, every bass root folded into 44-82 Hz). Measured: Beat This! hears every designed tempo,
+the drop finder hears each drop within 2 frames of its bar and none in `chill`. (2) `mosh`: a
+datamosh along the incoming shot's real optical flow (kinetix flow), per macroblock, tested with a
+hand-encoded flow. (3) Photos are footage: a JPEG's proxy said transfer "bt470bg" (a matrix, not
+a transfer) and VideoDecoder refused it; the fallback is now BT.601's curve. A still + `kinetix
+depth` + `w.footage` = a shot the camera moves through. (4) Drops must hold 2 s (a lone kick
+after a quiet bar is not one). (5) WORKFLOW routes any genre (AMV, podcast, photos, from
+nothing) to its signature and sound; PLAYBOOK §21 holds the psychology and recipes; lyrics and
+traps left the pre-read for on-demand sections (the budget pays for the router).
+Why: the user wants a masterpiece from any vague prompt in any genre; each genre lacked either a
+tool (no music, photos refused) or a recipe. Proof: cold agents on a stickman short (no media)
+and a hospital promo (web photos).
+Revisit: TTS voice-over (offline, licence-clean); a skeleton rig helper for 2D characters.
 

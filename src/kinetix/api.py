@@ -2080,6 +2080,7 @@ class Fetched:
     cached: bool
     notes: list[str]
     seconds: float
+    sheet: str = ""  # a search's previews as one labelled PNG: LOOK, then download the best
 
 
 def fetch(
@@ -2094,8 +2095,9 @@ def fetch(
     seconds = at most this long); then id=<a hit's id> downloads it into edit's folder (or a
     clips folder before `draft`) as assets/<provider>/..., credited in CREDITS.txt. CC0, PD,
     Pexels/Pixabay licences only. No key needed (Wikimedia Commons, Openverse,
-    provider=archive); KINETIX_PEXELS_KEY etc. add Pexels... Cached 24 h; prefer sfx:<kind>
-    for whooshes and hits (offline).
+    provider=archive); KINETIX_PEXELS_KEY etc. add Pexels... Image searches return `sheet`:
+    the previews in one PNG, look before downloading (largest wins only if it is the best
+    picture). Cached 24 h; prefer sfx:<kind> / music:<mood> for sound (offline).
     """
     started = time.perf_counter()
     root = Path(edit)
@@ -2125,6 +2127,7 @@ def fetch(
         )
         for h in result.hits
     ]
+    previews = fetch_pass.contact_sheet(result.hits)
     return Fetched(
         provider=result.provider,
         found=found,
@@ -2133,4 +2136,5 @@ def fetch(
         cached=result.cached,
         notes=result.notes,
         seconds=round(time.perf_counter() - started, 3),
+        sheet=str(previews) if previews else "",
     )

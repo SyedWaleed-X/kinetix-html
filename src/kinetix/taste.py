@@ -127,9 +127,20 @@ def rhythm(
         # Drops do too: they are energy onsets, often between tracked beats, and the drop
         # rule below asks for a cut there (the first version flagged the director's own
         # drop cuts as off-beat).
-        grid = sorted(
-            {*beats, *((a + b) // 2 for a, b in pairwise(beats)), *drops, *(soft_drops or [])}
+        halves = [(a + b) // 2 for a, b in pairwise(beats)]
+        # A slow beat (<= 100 BPM) is often the tracker hearing half-time (Beat This! read a 150
+        # BPM half-time cue as 75): its quarters are the real eighths, a real rhythm too.
+        slow = (
+            len(beats) > 2
+            and sorted(b - a for a, b in pairwise(beats))[len(beats) // 2 - 1] >= 0.6 * fps
         )
+        quarters = (
+            [(a + h) // 2 for a, h in zip(beats, halves, strict=False)]
+            + [(h + b) // 2 for h, b in zip(halves, beats[1:], strict=False)]
+            if slow
+            else []
+        )
+        grid = sorted({*beats, *halves, *quarters, *drops, *(soft_drops or [])})
         for cut in cuts:
             if beats[0] - tol <= cut <= beats[-1] + tol and not _near(grid, cut, tol):
                 nearest = min(grid, key=lambda g: abs(g - cut))
@@ -402,6 +413,7 @@ _SIGNATURE = re.compile(
     r"\bw\.(?:footage|dust|shatter|writeOn|letters)\(|k\.transition\([^)]*['\"](?:depth|hold|mosh)['\"]"
     r"|['\"](?:depth|hold|mosh)['\"]\s*,\s*\{\s*(?:depth|matte|flow)|\bmatte\s*:|\bkx_depth\w*\("
 )
+_FOOTAGE = re.compile(r"\bk\.video\(|\bw\.(?:video|footage|dust|shatter)\(")
 _COMMENT = re.compile(r"/\*.*?\*/|(?<![:'\"])//[^\n]*", re.S)
 
 
@@ -420,7 +432,10 @@ def dimension(source: str) -> list[Finding]:
                 "w.footage for real 3D; light in depth (PLAYBOOK Card 10, SKILL §6.10-11)",
             )
         )
-    if not _SIGNATURE.search(code):
+    # Made from nothing (no footage at all): every picture is built in code, so there is no
+    # stock move to fall back on and no pass to build from; space alone is the floor there
+    # (a cold agent's ink stickman short was flagged, 2026-12-14).
+    if _FOOTAGE.search(code) and not _SIGNATURE.search(code):
         found.append(
             Finding(
                 "no_signature",
