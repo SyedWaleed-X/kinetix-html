@@ -21,13 +21,31 @@ Floors (EDIT_PLAYBOOK Card 2) come ONLY from external, popular references (2 AoT
 578K and 893K views, measured 2026-12-02 then deleted; numbers only). Our own past edits
 (MONSTERS, SHOWCASE45, truth-bench) were all rejected by the user and are never a yardstick.
 n = 2 is thin: these are "not dead" floors, not a quality bar. Add references the user picks.
---genre calm uses the calm lyric reference's events floor.
+--genre calm uses the calm lyric reference's events floor; ad / talk / story are PROVISIONAL
+floors for genres with no reference measured yet (labelled as such in the output).
+
+SOUND (all genres): integrated loudness -16.5..-11 LUFS (streams normalise to ~-14) and true peak
+<= -1 dBTP, else `mix_too_loud` / `mix_too_quiet` / `true_peak_over_-1dB` / `no_sound`.
+
+EVERY SECOND (all genres, PLAYBOOK Card 11): per second, `activity` = the 98th percentile of how
+far any pixel moved from the second's first frame (0..255, 96x54 grey: a word appearing or
+sparks in a corner count, a global mean would miss them) and `events`. Calibrated 2026-12-14 on
+frozen seconds (hospital s3: 4, s6: 30) vs every second of examples/ash (>= 92):
+- dead: activity < 40 and no event. Two dead seconds in a row fail `dead_seconds`.
+- hook: second 0 needs activity >= 90 or an event, else `no_hook` (a viewer scrolls on).
+- flat: 3+ seconds in a row under 70 with no event fail `flat_stretch`.
+--intent EDIT_PLAN.md reads its per-second table (rows whose first cell is a second "4" or a
+range "4-6") and fails `unplanned_seconds` for any second no row covers; a row whose intent
+starts with "hold" excuses that second from dead/flat (a chosen stillness, named).
+--watch sheet.png writes the export at 4 fps, 2 s per row, every row labelled with its second,
+activity and intent: look at it, second by second, against your intent sheet.
 """
 
 import argparse
 import io
 import itertools
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,6 +59,16 @@ FLOORS = {  # hype / AMV. Reference A (hype) | B (calm lyric) | truth-bench (rej
     "luma_span": 130.0,  # A 172 | B 132 | truth-bench 95
 }
 CALM = {**FLOORS, "events_per_s": 1.5}
+# PROVISIONAL (no external reference measured yet; replace when one is): ad / brand / photos,
+# talk = podcast / interview / explainer, story = animation and short narrative.
+PROVISIONAL = {
+    "ad": {"events_per_s": 1.0, "motion_peak_1s": 6.0, "luma_span": 90.0},
+    "talk": {"events_per_s": 0.5, "motion_peak_1s": 4.0, "luma_span": 60.0},
+    "story": {"events_per_s": 1.5, "motion_peak_1s": 10.0, "luma_span": 110.0},
+}
+# a plan table row: | 4 | ... | or | 4-6 s | ... | (seconds; a range is [a, b))
+ROW = re.compile(r"\s*\|\s*(\d+(?:\.\d+)?)(?:\s*[-\u2013]\s*(\d+(?:\.\d+)?))?\s*s?\s*\|(.*)")
+DEAD, FLAT, HOOK = 40.0, 70.0, 90.0  # activity thresholds (see EVERY SECOND)
 
 
 def decode(path: str) -> tuple[np.ndarray, float]:
@@ -84,9 +112,23 @@ def decode(path: str) -> tuple[np.ndarray, float]:
     return np.frombuffer(raw, np.uint8).reshape(-1, H, W).astype(np.float32), fps
 
 
+def jumps(frames: np.ndarray) -> np.ndarray:
+    """Per frame step (len n-1): does the picture jump? A global jump (a cut, a flash: the mean
+    change spikes) OR a structural one: >= 30 % of the 6x8 px blocks change by > 20 levels and
+    that share is twice its neighbours' (a cut between two shots of one palette keeps the mean:
+    a paper-and-ink fight measured 7 of 47 real cuts on the mean, 33 with blocks; unchanged on
+    5 other exports, 2026-12-14)."""
+    d = np.abs(np.diff(frames, axis=0))
+    mean = d.mean(axis=(1, 2))
+    blocks = d.reshape(-1, H // 6, 6, W // 8, 8).mean(axis=(2, 4))
+    share = (blocks > 20).mean(axis=(1, 2))
+    near = np.maximum(np.r_[0.0, share[:-1]], np.r_[share[1:], 0.0])
+    return (mean > np.median(mean) * 6 + 8) | ((share > 0.3) & (share > 2.0 * near + 0.05))
+
+
 def energy(frames: np.ndarray, fps: float, sections: list[float]) -> dict:
     d = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
-    jump = d > np.median(d) * 6 + 8
+    jump = jumps(frames)
     scale = fps / 30.0
     inside = d[~jump] * scale
     n = len(frames)
@@ -229,6 +271,148 @@ def sync(video: str, frames: np.ndarray, fps: float, planned: list[float] | None
     }
 
 
+def per_second(frames: np.ndarray, fps: float) -> list[dict]:
+    """Each whole second: activity (p98 of each pixel's largest move from the second's first
+    frame) and events (picture jumps, the same detector as events_per_s)."""
+    jump = jumps(frames)
+    rows = []
+    for sec in range(int(len(frames) // fps)):
+        a, b = round(sec * fps), round((sec + 1) * fps)
+        seg = frames[a:b]
+        act = float(np.percentile(np.abs(seg - seg[0]).max(axis=0), 98))
+        rows.append({"s": sec, "activity": round(act), "events": int(jump[a : b - 1].sum())})
+    return rows
+
+
+def read_intent(path: str) -> dict[int, str]:
+    """Seconds -> intent from a JSON list [{s, intent}] / {"s": intent}, or a markdown file's
+    table rows whose first cell is a second ("4") or an inclusive-exclusive range ("4-6")."""
+    text = Path(path).read_text(encoding="utf-8")
+    out: dict[int, str] = {}
+    if path.endswith(".json"):
+        data = json.loads(text)
+        items = data.items() if isinstance(data, dict) else [(r["s"], r["intent"]) for r in data]
+        return {int(float(k)): str(v) for k, v in items}
+    for line in text.splitlines():
+        m = ROW.match(line)
+        if not m:
+            continue
+        a = float(m.group(1))
+        b = float(m.group(2)) if m.group(2) else a  # one second: the max() below
+        said = " ".join(c.strip() for c in m.group(3).split("|") if c.strip())
+        for sec in range(int(a), max(int(a) + 1, int(np.ceil(b)))):
+            out.setdefault(sec, said)
+    return out
+
+
+def judge_seconds(rows: list[dict], intent: dict[int, str] | None) -> dict:
+    """Dead, flat and unplanned seconds and the hook, from per_second rows (pure)."""
+    held = {s for s, why in (intent or {}).items() if why.lower().startswith("hold")}
+    quiet = [
+        r["s"] for r in rows if r["events"] == 0 and r["activity"] < DEAD and r["s"] not in held
+    ]
+    low = [r["s"] for r in rows if r["events"] == 0 and r["activity"] < FLAT and r["s"] not in held]
+
+    def runs(secs: list[int], n: int) -> list[list[int]]:
+        out, cur = [], []
+        for x in secs:
+            cur = [*cur, x] if cur and x == cur[-1] + 1 else [x]
+            if len(cur) == n:
+                out.append([cur[0], cur[-1] + 1])
+            elif len(cur) > n:
+                out[-1][1] = cur[-1] + 1
+        return out
+
+    first = rows[0] if rows else {"activity": 0, "events": 0}
+    rep = {
+        "dead_s": quiet,
+        "dead_runs": runs(quiet, 2),
+        "flat_runs": runs(low, 3),
+        "hook": bool(first["events"] or first["activity"] >= HOOK),
+    }
+    if intent is not None:
+        rep["unplanned_s"] = [r["s"] for r in rows if r["s"] not in intent]
+    return rep
+
+
+def watch_sheet(video: str, out: str, rows: list[dict], intent: dict[int, str] | None) -> list[str]:
+    """The export at 4 fps, 8 frames (2 s) per row, 15 rows (30 s) per sheet, each row
+    labelled: second, activity, intent. Returns the sheet paths."""
+    import cv2
+
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", video, "-vf", "fps=4,scale=240:136", "-f", "rawvideo",
+         "-pix_fmt", "bgr24", "-"],
+        capture_output=True, check=True,
+    ).stdout  # fmt: skip
+    shots = np.frombuffer(raw, np.uint8).reshape(-1, 136, 240, 3)
+    label_h, per_row, per_sheet = 22, 8, 15
+    paths = []
+    by_s = {r["s"]: r for r in rows}
+    for k, start in enumerate(range(0, len(shots), per_row * per_sheet)):
+        chunk = shots[start : start + per_row * per_sheet]
+        n_rows = -(-len(chunk) // per_row)
+        sheet = np.zeros((n_rows * (136 + label_h), per_row * 240, 3), np.uint8)
+        for i, img in enumerate(chunk):
+            r, c = divmod(i, per_row)
+            y = r * (136 + label_h) + label_h
+            sheet[y : y + 136, c * 240 : (c + 1) * 240] = img
+        for r in range(n_rows):
+            y = r * (136 + label_h) + 16
+            for half in (0, 1):
+                sec = (start // 4) + r * 2 + half
+                row = by_s.get(sec)
+                said = (intent or {}).get(sec, "-" if intent is None else "NO INTENT")
+                act = f"a{row['activity']} e{row['events']}" if row else ""
+                text = f"{sec}s {act} {said}"[:62]
+                cv2.putText(sheet, text, (half * 960 + 4, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                            (0, 230, 255), 1, cv2.LINE_AA)  # fmt: skip
+        path = out if k == 0 else str(Path(out).with_name(f"{Path(out).stem}_{k + 1}.png"))
+        cv2.imwrite(path, sheet)
+        paths.append(path)
+    return paths
+
+
+LOUD = (-16.5, -11.0)  # integrated LUFS that streams leave alone (YouTube/Spotify ~-14)
+PEAK_DBTP = -1.0  # true peak ceiling: above it AAC encoding and phone speakers clip
+
+
+def loudness_of(report: str) -> dict:
+    """Integrated loudness, range and true peak from ffmpeg's ebur128 summary (pure)."""
+
+    def last(label: str) -> float | None:
+        found = re.findall(rf"{label}:\s+(-?[\d.]+|-inf)", report)
+        return None if not found or found[-1] == "-inf" else float(found[-1])
+
+    return {"lufs": last("I"), "lra": last("LRA"), "true_peak_db": last("Peak")}
+
+
+def loudness(video: str) -> dict:
+    """The export's mix measured (EBU R128 via ffmpeg, ~0.2 s): nothing judged the sound before
+    (a cold stickman mix left at -9.7 LUFS with 0 dB peaks, 2026-12-14)."""
+    done = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", video, "-vn", "-af", "ebur128=peak=true",
+         "-f", "null", "-"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    if "Integrated loudness" not in done.stderr:
+        return {"lufs": None, "lra": None, "true_peak_db": None, "note": "no audio stream"}
+    return loudness_of(done.stderr)
+
+
+def judge_loudness(loud: dict) -> list[str]:
+    if loud["lufs"] is None:
+        return ["no_sound"]
+    bad = []
+    if loud["lufs"] > LOUD[1]:
+        bad.append("mix_too_loud")
+    if loud["lufs"] < LOUD[0]:
+        bad.append("mix_too_quiet")
+    if loud["true_peak_db"] is not None and loud["true_peak_db"] > PEAK_DBTP:
+        bad.append("true_peak_over_-1dB")
+    return bad
+
+
 def main() -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -238,7 +422,9 @@ def main() -> None:
     ap.add_argument("--words", help="aligned lyrics json: [{text, onset_s}] or [{words: [...]}]")
     ap.add_argument("--shown", help="words on screen json [{w,t,out}]")
     ap.add_argument("--offset", type=float, default=0.0, help="song second at edit 0")
-    ap.add_argument("--genre", choices=["hype", "calm"], default="hype")
+    ap.add_argument("--genre", choices=["hype", "calm", "ad", "talk", "story"], default="hype")
+    ap.add_argument("--intent", help="EDIT_PLAN.md (its per-second table) or intent.json")
+    ap.add_argument("--watch", help="write 4 fps sheets labelled per second to this .png")
     ap.add_argument(
         "--sync", action="store_true", help="cuts vs Beat This! on the export (GPU, ~3 s)"
     )
@@ -251,8 +437,21 @@ def main() -> None:
     frames, fps = decode(a.video)
     sections = [float(x) for x in a.sections.split(",") if x.strip()]
     rep = energy(frames, fps, sections)
-    floors = CALM if a.genre == "calm" else FLOORS
+    floors = {"hype": FLOORS, "calm": CALM}.get(a.genre) or PROVISIONAL[a.genre]
+    if a.genre in PROVISIONAL:
+        rep["floors_note"] = f"{a.genre} floors are provisional (no reference measured yet)"
     rep["floors_failed"] = [k for k, v in floors.items() if rep[k] < v]
+    rows = per_second(frames, fps)
+    intent = read_intent(a.intent) if a.intent else None
+    secs = judge_seconds(rows, intent)
+    rep["every_second"] = secs
+    rep["floors_failed"] += [k for k, bad in (("dead_seconds", secs["dead_runs"]),
+                             ("flat_stretch", secs["flat_runs"]), ("no_hook", not secs["hook"]),
+                             ("unplanned_seconds", secs.get("unplanned_s"))) if bad]  # fmt: skip
+    if a.watch:
+        rep["watch"] = watch_sheet(a.video, a.watch, rows, intent)
+    rep["loudness"] = loudness(a.video)
+    rep["floors_failed"] += judge_loudness(rep["loudness"])
     if sections and not rep["last_section_is_peak"]:
         rep["floors_failed"].append("last_section_is_peak")
     if a.words and a.shown:
@@ -275,6 +474,7 @@ def main() -> None:
     for k, v in rep.items():
         print(f"{k:22} {v}")
     print(f"{'motion per second':22} {' '.join(f'{v:.0f}' for v in per_s)}")
+    print(f"{'activity per second':22} {' '.join(str(r['activity']) for r in rows)}")
 
 
 if __name__ == "__main__":
