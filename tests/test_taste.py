@@ -248,8 +248,11 @@ def test_a_slow_beat_counts_its_quarters_and_a_fast_one_does_not() -> None:
     assert [f.rule for f in off if f.rule == "off_beat_cut"] == ["off_beat_cut"]
 
 
-def test_an_edit_made_from_nothing_needs_space_but_no_pass_signature() -> None:
+def test_an_edit_made_from_nothing_is_judged_by_its_measured_motion_not_this_regex() -> None:
+    # its camera may live in its own canvas code: edit_meter's every-second pass judges motion
     drawn = "const ink = k.canvas(el, { paint }); k.scene('a', 0, 9, (s) => { s.draw(ink); });"
-    assert [f.rule for f in taste.dimension(drawn)] == ["flat_edit"]
+    assert taste.dimension(drawn) == []
+    reel = "const w = k.world(T); const r = w.reel([{ at: 0, src: 'a.jpg', depth: 'd.mp4' }]);"
+    assert taste.dimension(reel) == []  # w.reel is space and a pass signature
     moving = "k.scene('a', 0, 9, (s) => { s.camera(k.move('push', p)); s.draw(ink, { z: 0 }); });"
     assert taste.dimension("const ink = k.canvas(el, { paint });" + moving) == []

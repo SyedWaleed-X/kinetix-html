@@ -406,14 +406,14 @@ def code(source: str, library: frozenset[str]) -> list[Finding]:
 
 # Space: a camera that moves through the shot, a layer in depth, a world.
 _SPACE = re.compile(
-    r"\bs\.camera\(|\bk\.(?:move|world|transition|cube|flip|orbit|ring)\(|[{,]\s*(?:z|rx|ry)\s*:"
+    r"\bs\.camera\(|\bk\.(?:move|world|transition|cube|flip|orbit|ring)\(|\bw\.reel\(|[{,]\s*(?:z|rx|ry)\s*:"
 )
 # Signatures built from the edit's own passes (depth, mattes) or its own pixels.
 _SIGNATURE = re.compile(
-    r"\bw\.(?:footage|dust|shatter|writeOn|letters)\(|k\.transition\([^)]*['\"](?:depth|hold|mosh)['\"]"
+    r"\bw\.(?:footage|reel|dust|shatter|writeOn|letters)\(|k\.transition\([^)]*['\"](?:depth|hold|mosh)['\"]"
     r"|['\"](?:depth|hold|mosh)['\"]\s*,\s*\{\s*(?:depth|matte|flow)|\bmatte\s*:|\bkx_depth\w*\("
 )
-_FOOTAGE = re.compile(r"\bk\.video\(|\bw\.(?:video|footage|dust|shatter)\(")
+_FOOTAGE = re.compile(r"\bk\.video\(|\bw\.(?:video|footage|reel|dust|shatter)\(")
 _COMMENT = re.compile(r"/\*.*?\*/|(?<![:'\"])//[^\n]*", re.S)
 
 
@@ -422,7 +422,10 @@ def dimension(source: str) -> list[Finding]:
     signature moment built from its own depth/matte passes. Comments do not count."""
     code = _COMMENT.sub("", source)
     found: list[Finding] = []
-    if not _SPACE.search(code):
+    # Made from nothing, the camera may live in the edit's own canvas or SVG code (a cold ink
+    # fight moved its camera in a 2D canvas and was flagged, then added moves just to pass,
+    # 2026-12-14): there the meter's measured motion per second judges it, not this regex.
+    if _FOOTAGE.search(code) and not _SPACE.search(code):
         found.append(
             Finding(
                 "flat_edit",

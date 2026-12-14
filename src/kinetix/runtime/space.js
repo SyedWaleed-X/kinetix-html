@@ -835,6 +835,66 @@
         s.draw(layer, { ...rest, camera: false, key: keyOf(key) });
       }
 
+      // ---- reel: a shot list made 3D in one call (ADR-126) ---------------------------------
+      // shots: [{ at: editFrame, src, depth, move?, amount?, seed?, look?, in?, len?, from?, depthFrom?,
+      // footage? }] (depthFrom: the clip frame its depth pass starts at, default 0):
+      // every shot a w.footage of src (a still or a clip; `from` = the clip's first frame) on
+      // its depth pass, moved by k.move(move, p) across its length. Transitions are k.cuts'
+      // (`in`, centred on `at`): both sides drawn flat (a k.video of the same src, scaled to what
+      // the camera frames), so any transition works; `depth` with no depth given gets the
+      // outgoing shot's own pass. Grade in ONE s.post (a per-group look pops at transitions).
+      // reel.draw(s, opts) draws the shot or transition plus every visible world object, and
+      // returns k.cuts' info { i, shot, since, len, p, t } for your own per-frame touches.
+      function reel(shots, o = {}) {
+        if (!Array.isArray(shots) || !shots.length) throw new Error('w.reel: expected [{ at, src, depth, move }, ...]');
+        const still = (src) => /\.(jpe?g|png|webp|avif|bmp)$/i.test(src);
+        const groups = new Map(), flats = new Map(), depths = new Map();
+        const keyOf = (sh) => `${sh.src}|${sh.depth}`;
+        shots.forEach((sh, i) => {
+          if (typeof sh.src !== 'string' || typeof sh.depth !== 'string') throw new Error(`w.reel: shot ${i} needs { src, depth } (run kinetix depth on it first)`);
+          if (sh.move !== undefined && !k.move.names.includes(sh.move)) throw new Error(`w.reel: shot ${i} move ${JSON.stringify(sh.move)} (known: ${k.move.names.join(', ')})`);
+          if (!groups.has(keyOf(sh))) {
+            const g = footage(sh.src, { depth: sh.depth, ...(sh.footage || {}) });
+            g.visible = false;
+            groups.set(keyOf(sh), g);
+            flats.set(sh.src, k.video(sh.src));
+          }
+          if (!depths.has(sh.depth)) depths.set(sh.depth, k.video(sh.depth));
+        });
+        const list = shots.map((sh, i) => {
+          const [name, opts] = Array.isArray(sh.in) ? sh.in : [sh.in, {}];
+          if (name !== 'depth' || (opts && opts.depth) || !i) return sh;
+          const prev = shots[i - 1];
+          return { ...sh, in: ['depth', { ...opts, depth: depths.get(prev.depth), depthStart: prev.depthFrom ?? 0 }] };
+        });
+        const cuts = k.cuts(list, { end: o.end });
+        const sourceFrame = (sh, since) => (still(sh.src) ? 0 : (sh.from ?? 0) + since);
+        const cameraOf = (sh, info) => k.move(sh.move ?? 'still', info.p, { amount: sh.amount ?? 1, seed: sh.seed ?? info.i, at: sh.look });
+        function flatOf(sh, info) {
+          const cam = cameraOf(sh, info);
+          const d = Math.hypot(cam.pos[0] - cam.look[0], cam.pos[1] - cam.look[1], cam.pos[2] - cam.look[2]);
+          const over = (sh.footage && sh.footage.overscan) ?? 1.12;
+          return [flats.get(sh.src), { frame: sourceFrame(sh, info.since), fit: 'cover', scale: (over * (cam.zoom ?? ZOOM)) / d }];
+        }
+        function draw(s, opts = {}) {
+          const x = cuts.at(s.frame);
+          for (const g of groups.values()) g.visible = false;
+          if (x.t) cuts.draw(s, (sh, since, info) => flatOf(sh, info));
+          else {
+            const g = groups.get(keyOf(x.shot));
+            g.visible = true;
+            const at = sourceFrame(x.shot, x.since);
+            g.userData.color.userData.frame = at;
+            g.userData.depth.userData.frame = still(x.shot.src) ? 0 : at - (x.shot.depthFrom ?? 0);
+          }
+          s.camera(cameraOf(x.shot, x));
+          // A hard camera cut must not smear: no motion blur on a shot's first frame.
+          world.draw(s, { motionBlur: !x.t && x.since !== 0, ...opts });
+          return x;
+        }
+        return { at: cuts.at, draw, cuts, groups: [...groups.values()], camera: (f) => { const x = cuts.at(f); return cameraOf(x.shot, x); } };
+      }
+
       // Rendered here, not in the scene callback: video frames are decoded by now.
       async function paint() {
         // Only clips whose frame changed: the target still holds the last one. Re-asking a
@@ -854,7 +914,8 @@
       }
       const layer = k.canvas(canvas, { paint });
 
-      return { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, footage, shatter, writeOn, letters, dust, draw };
+      const world = { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, footage, shatter, writeOn, letters, dust, draw, reel };
+      return world;
     }
 
     return Object.assign(k, { cube, flip, orbit, ring, world });
