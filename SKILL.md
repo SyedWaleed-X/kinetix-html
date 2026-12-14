@@ -296,7 +296,7 @@ The full example with a `s.post` grade pass is in `docs/archive/2026-11-30_pre-d
 ### 6.1 Resources, scenes, draw options
 - **Sound with no file (offline, cached, the same bytes every time):**
   - `sfx:<kind>?seconds=&seed=`: `impact` (on the beat), `sub` (a drop), `riser` (place it to
-    END on the hit: at = hit - seconds), `whoosh` (centre on a whip), `glitch`, `reverse` (swells
+    END on the hit: `at` is in FRAMES, so at = hitFrame - seconds * fps), `whoosh` (centre on a whip), `glitch`, `reverse` (swells
     into its end), `braam` (trailer brass), `shing` (a blade). No pitch control: vary `seed`.
   - `music:<mood>?bpm=&bars=&drop=&seed=&key=`: moods `dark` 140, `epic` 100, `bright` 118,
     `drive` 124, `chill` 84 (no drop). 4/4; the build is the 4 bars before `drop` (a snare roll,

@@ -11,12 +11,12 @@ Kinds (48 kHz stereo, peak ~-1 dBFS; set the level with the track's gain):
   sub     a sub drop: a sine falling 80 -> 28 Hz with a little saturation (so small
           speakers hear it). On a drop.
   riser   noise swept up through a narrowing band plus a rising tone, growing to its END:
-          place it to END on the drop (at = drop - seconds).
+          place it to END on the drop (k.audio's `at` is FRAMES: drop - seconds * fps).
   whoosh  band-swept noise panned left to right, loudest in its middle: centre it on a
           whip or a fast move.
   glitch  stuttering grains, bit-crushed: a few frames of digital break-up.
   reverse a hit and its ringing tail played backwards: swells into its END, so place it to
-          end on the hit (at = hit - seconds), like a riser but shorter and percussive.
+          end on the hit (at = hit frame - seconds * fps), like a riser but shorter and percussive.
   braam   a trailer brass stab: detuned saws an octave apart at 55 Hz, low-passed, with a
           slow swell of grit. On the biggest hits and title slams.
   shing   a blade drawn and ringing: a downward scrape into inharmonic metal partials

@@ -60,7 +60,10 @@ class Spoken:
 
 
 def script_lines(text: str) -> list[str | None]:
-    """The script as spoken lines; None is a blank line (an extra pause). Never empty."""
+    """The script as spoken lines; None is a blank line (an extra pause). Never empty. A text
+    that is the path of an existing .txt file is that file's script."""
+    if text.strip().lower().endswith(".txt") and "\n" not in text and Path(text.strip()).is_file():
+        text = Path(text.strip()).read_text(encoding="utf-8")
     rows = [row.strip() for row in text.replace("\r\n", "\n").split("\n")]
     while rows and not rows[0]:
         rows.pop(0)

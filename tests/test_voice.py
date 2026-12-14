@@ -94,3 +94,10 @@ def test_real_speech_word_starts_sit_on_the_waveform_after_pauses(tmp_path: Path
     for claimed, heard in zip(starts, _onsets(Path(got.path), starts), strict=True):
         assert abs(claimed - heard) < 0.06, (claimed, heard)
     assert got.lines[1].start_s - got.lines[0].end_s >= 0.5  # the gap is real
+
+
+def test_a_txt_path_is_read_as_the_script(tmp_path: Path) -> None:
+    script = tmp_path / "vo.txt"
+    script.write_text("First breath.\n\nSecond breath.\n", encoding="utf-8")
+    assert voice.script_lines(str(script)) == ["First breath.", None, "Second breath."]
+    assert voice.script_lines("notes.txt") == ["notes.txt"]  # no such file: the words themselves

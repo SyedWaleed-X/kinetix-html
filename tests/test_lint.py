@@ -126,10 +126,14 @@ def test_the_smallest_line_of_type_is_measured_from_its_glyphs(tmp_path: Path) -
     # ~9 px. Both as shares of the short side (360). Italic or not, the line is its rows.
     alone = write(tmp_path / "alone", "s.fill(plate, { v: 0.0 });")
     label = write(tmp_path / "label", "s.fill(plate, { v: 0.0 });")
-    page = (label / "edit.html").read_text(encoding="utf-8").replace(
-        '<div id="t">TYPE</div>',
-        '<div id="t">TYPE</div><div style="position:absolute;left:40px;top:260px;'
-        'font:500 12px/1 \'JetBrains Mono\';color:#fff">SMALL-BATCH ROASTED</div>',
+    page = (
+        (label / "edit.html")
+        .read_text(encoding="utf-8")
+        .replace(
+            '<div id="t">TYPE</div>',
+            '<div id="t">TYPE</div><div style="position:absolute;left:40px;top:260px;'
+            "font:500 12px/1 'JetBrains Mono';color:#fff\">SMALL-BATCH ROASTED</div>",
+        )
     )
     (label / "edit.html").write_text(page, encoding="utf-8")
     frames = [(f, False) for f in range(0, 60, 15)]

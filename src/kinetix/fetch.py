@@ -862,7 +862,7 @@ def credit_line(rel: str, hit: Hit) -> str:
         "pixabay": "Pixabay Content License",
         "cc0": "CC0 1.0",
         "pdm": "Public Domain Mark 1.0",
-        "by": "CC BY (attribution required: show this credit with the video)",
+        "by": "CC BY (credit owed: where the video is published, e.g. its description)",
     }[hit.licence]
     provider = SHOWN.get(hit.id.split(":", 1)[0], hit.id.split(":", 1)[0].capitalize())
     if hit.via:

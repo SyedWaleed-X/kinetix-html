@@ -2096,9 +2096,10 @@ def voice(
     text: str, out: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0.3,
     max_chars: int = 32,
 ) -> Voice:  # fmt: skip
-    """Voice-over spoken offline (Kokoro-82M) from a script: one breath per line, `gap` s after
-    each (a blank line = one more gap). Writes `out` (e.g. "my-edit/vo.wav") and its words beside
-    it (`vo.captions.json`, word times exact from synthesis, no ASR). Voices: af_heart (warm
+    """Voice-over spoken offline (Kokoro-82M) from a script (`text`: the words themselves, or a
+    .txt file's path): one breath per line, `gap` s after each (a blank line = one more gap).
+    Writes `out` (e.g. "my-edit/vo.wav") and its words beside it (`vo.captions.json`, word times
+    exact from synthesis, no ASR). Voices: af_heart (warm
     woman), af_bella (bright: ads), am_michael (calm man: explainers), am_fenrir (deep: trailers),
     bm_george (British narrator), bf_emma. Cost: ~1 s per 10 s of speech, then cached. In the edit:
     `k.audio('vo.wav', { at })`, cut on `lines` (+ at), `K.caption(s - at, k.data(...).value)`."""

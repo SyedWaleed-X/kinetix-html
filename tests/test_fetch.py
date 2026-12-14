@@ -414,7 +414,7 @@ def test_cc_by_only_with_attribution_and_credited_as_owed(net: Net, tmp_path: Pa
     wide = fetch.search("whoosh", "audio", "openverse", attribution=True)
     assert "cc0,pdm,by" in net.requests[-1][0].replace("%2C", ",")
     assert wide.hits[0].licence == "by"
-    assert "attribution required" in fetch.credit_line("a.mp3", wide.hits[0])
+    assert "credit owed" in fetch.credit_line("a.mp3", wide.hits[0])
     # every provider's own licence text: CC BY yes, its share-alike / non-commercial kin no
     assert fetch._archive_licence("http://creativecommons.org/licenses/by/3.0/") == "by"
     assert fetch._archive_licence("http://creativecommons.org/licenses/by-sa/3.0/") == ""
