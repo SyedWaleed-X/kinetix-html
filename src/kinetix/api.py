@@ -1965,25 +1965,37 @@ class Captions:
 
 def captions(
     src: str, out: str = "", start: int = 0, end: int = 0, max_chars: int = 32,
-    song: bool = False,
+    song: bool = False, lyrics: str = "",
 ) -> Captions:  # fmt: skip
     """What a clip or audio file (a vocal stem too) says, as readable caption phrases (balanced
     lines <= max_chars, no line ending on "and"/"the"), each word timed in clip SECONDS. All phrases
     go to a JSON file (`out`, e.g. "my-edit/captions.json"); the reply previews a few. start/end:
     clip frames. Cost: whisper, ~1 min of speech/s on the GPU, then cached. song=true: lyrics of
     music, even loud (vocals separated; heard by Gemini when GEMINI_API_KEY is set, else Qwen3-ASR;
-    ~14 s/min first; `notes` says who heard them). In the edit: `const lines =
+    ~14 s/min first; `notes` says who heard them). lyrics="<confirmed text or .txt path>" (with
+    song=true): THOSE words, force-aligned on the vocal stem (the published text you checked;
+    `notes` names any word the aligner could not place). In the edit: `const lines =
     k.data('captions.json')`; per frame `K.captionInto(el, K.caption(seconds, lines.value))`.
     """
     started = time.perf_counter()
     notes: list[str] = []
+    if lyrics and not song:
+        raise KinetixError("lyrics= aligns sung words", fix="add song=true")
     if song:  # music: the lyrics pass separates the vocals first (plain speech: analyze)
         info = media.probe(Path(src))
         fps = info.video.fps if info.video else Fraction(100)
-        heard = lyrics_pass.transcribe(Path(src))
+        if lyrics:
+            heard, missing = lyrics_pass.transcribe_confirmed(Path(src), lyrics)
+            if missing:
+                gone = " ".join(missing[:12])
+                notes.append(f"{len(missing)} confirmed word(s) the aligner could not place: "
+                             f"{gone}: time them by hand on the stem")  # fmt: skip
+        else:
+            heard = lyrics_pass.transcribe(Path(src))
         words = [ears.Word(round(a * fps), max(round(a * fps) + 1, round(b * fps)), w)
                  for a, b, w in heard.words]  # fmt: skip
-        frames, stamp = round(info.duration_s * fps), f"{info.sha256}-lyrics"
+        frames = round(info.duration_s * fps)
+        stamp = f"{info.sha256}-lyrics-{cache.key_of(lyrics) if lyrics else ''}"
         notes.append(f"lyrics of {Path(src).name} ({heard.language}); vocals stem: {heard.vocals}")
         remote = heard.heard_by.startswith("gemini")
         sent = "; its vocals went to Google, not stored" if remote else ""

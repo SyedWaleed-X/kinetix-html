@@ -829,9 +829,11 @@ of each signature "does a template pack have this?" (Card 10); a weak second get
   KX-COLD-20 song it got two words of the hook wrong, and the user caught it.
 - Get the published lyrics with ONE web search (title and artist from the file name or tags).
   Where the user has said what is sung, they win.
-- Re-time the corrected lines: `captions(song=true)` aligns on the vocal stem but can squash fast
-  words (3 into 0.3 s: cold agent, 2026-12-14). No packaged CTC aligner until PLAN V11-02: check
-  each hook word's onset on the stem and fix it; write `[{text, onset_s}]` for the meter.
+- Time the CONFIRMED text: `captions(src, song=true, lyrics="<text or lyrics.txt>")` force-aligns
+  those words on the vocal stem (Qwen3-ForcedAligner; tested within 100 ms median on known speech)
+  and names any word it could not place. Then spot-check the hook words on the stem (fast runs can
+  squash) and write `[{text, onset_s}]` for the meter. A web search may refuse to quote lyrics: a
+  public-domain song's text can come from the user or a PD source; never paint ASR unchecked.
 - Generate the on-screen words (`words_on_screen.json`: `[{w, t, out}]`, edit seconds) from
   the aligned file BY CODE; the edit reads it. A hand-typed word list dropped 10 of 62 sung words
   and a group exit at a cut hid 4 more (truth-bench). Check: `bench/edit_meter.py out.mp4 --words

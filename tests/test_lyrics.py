@@ -1,5 +1,7 @@
 """Lyrics (ADR-092): vocals separated, Qwen3-ASR, aligned; repairs checked against known answers."""
 
+import importlib.util
+import json
 from pathlib import Path
 
 import numpy as np
@@ -67,3 +69,41 @@ def test_a_voice_buried_in_a_bass_boosted_beat_comes_back_word_timed(
     # The agent's door: the same lyrics as caption phrases, timed in the song's frames.
     phrases = api.captions(str(song), song=True)
     assert phrases.phrase_count >= 1 and "lyrics of song.wav" in phrases.notes[0]
+
+
+def test_confirmed_lyrics_are_placed_on_the_words_heard() -> None:
+    from kinetix import lyrics as lyr
+
+    heard = [(1.0, 1.3, "my"), (1.3, 1.8, "grandfather's"), (1.8, 2.2, "palace"),  # misheard
+             (2.2, 2.5, "was"), (5.0, 5.3, "too"), (5.3, 5.8, "large")]  # fmt: skip
+    confirmed = ["My", "grandfather's", "clock", "was", "too", "large", "for", "the", "shelf"]
+    placed = lyr.place(confirmed, heard)
+    assert [w for _, _, w in placed] == confirmed
+    at = {w: t for t, _, w in placed}
+    assert at["My"] == 1.0 and at["was"] == 2.2 and at["large"] == 5.3
+    assert 1.3 < at["clock"] < 2.2  # between its anchors, never guessed from the misheard word
+    assert at["shelf"] == 5.3  # after the last anchor: held
+    with pytest.raises(KinetixError):
+        lyr.place(["la", "la"], heard)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    importlib.util.find_spec("kokoro") is None or not lyrics.available(),
+    reason="uv sync --extra voice --extra lyrics",
+)
+def test_confirmed_lyrics_are_aligned_on_the_stem_to_known_times(tmp_path: Path) -> None:
+    from kinetix import api
+
+    line = (
+        "My grandfather's clock was too large for the shelf,\n"
+        "so it stood ninety years on the floor."
+    )
+    norm = lambda t: t.strip(".,").lower()  # noqa: E731 (the aligner drops punctuation)
+    spoken = api.voice(line, str(tmp_path / "vo.wav"), gap=0.6)
+    truth = [w for p in json.loads(Path(spoken.captions).read_text()) for w in p["words"]]
+    got = api.captions(spoken.path, out=str(tmp_path / "c.json"), song=True, lyrics=line)
+    words = [w for p in json.loads(Path(got.path).read_text()) for w in p["words"]]
+    assert [norm(w["text"]) for w in words] == [norm(w["text"]) for w in truth]  # all of it
+    errors = sorted(abs(a["start_s"] - b["start_s"]) for a, b in zip(words, truth, strict=True))
+    assert errors[len(errors) // 2] < 0.1, errors  # median start within 100 ms of synthesis

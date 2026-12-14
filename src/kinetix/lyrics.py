@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import difflib
 import gc
+import hashlib
 import importlib.util
 import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -420,3 +422,77 @@ def transcribe(src: Path) -> Heard:
         {"separate": sep_s, "transcribe": asr_s, "align": time.perf_counter() - started},
         heard_by,
     )
+
+
+def _norm(word: str) -> str:
+    return re.sub(r"[^\w']", "", word.lower())
+
+
+def place(
+    confirmed: list[str], heard: list[tuple[float, float, str]]
+) -> list[tuple[float, float, str]]:
+    """Each confirmed word with a rough time: anchored on the heard word it matches (difflib
+    over normalised words, so a misheard word between two anchors still lands between them),
+    the rest interpolated by position between anchors. Only a placement for sharing the text
+    out to the vocal segments: the aligner times each word itself."""
+    a, b = [_norm(w) for w in confirmed], [_norm(w[2]) for w in heard]
+    times: list[float | None] = [None] * len(confirmed)
+    for block in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        for k in range(block.size):
+            times[block.a + k] = heard[block.b + k][0]
+    known = [i for i, t in enumerate(times) if t is not None]
+    if not known:
+        raise KinetixError(
+            "the confirmed lyrics share no word with what the song was heard to say",
+            fix="check it is this song's text (one line per sung line)",
+        )
+    anchors = [float(times[k] or 0.0) for k in known]
+    # between anchors: linear by position; before the first / after the last: held
+    at = np.interp(np.arange(len(confirmed)), known, anchors)
+    return [(round(float(t), 3), round(float(t), 3), w) for t, w in zip(at, confirmed, strict=True)]
+
+
+def transcribe_confirmed(src: Path, lyrics: str) -> tuple[Heard, list[str]]:
+    """The user's confirmed lyrics, timed on `src`'s vocal stem: placed on the heard words
+    (`place`), shared out to the sung segments, forced-aligned per segment (Qwen3-ForcedAligner).
+    Returns the timed words and the confirmed words the aligner could not place (dropped by
+    `tidy`: say so, never guess them). Cached by (song, text)."""
+    if (
+        lyrics.strip().lower().endswith(".txt")
+        and "\n" not in lyrics
+        and Path(lyrics.strip()).is_file()
+    ):
+        lyrics = Path(lyrics.strip()).read_text(encoding="utf-8")
+    confirmed = lyrics.split()
+    if not confirmed:
+        raise KinetixError(
+            "lyrics is empty", fix="lyrics='first line\\nsecond line' or a .txt path"
+        )
+    heard = transcribe(src)
+    info = media.probe(src)
+    digest = hashlib.sha256(" ".join(confirmed).encode("utf-8")).hexdigest()[:16]
+    memo = cache.entry(
+        "analysis", cache.key_of("lyrics-confirmed", VERSION, info.sha256, digest), ".lyrics.json"
+    )
+    if memo.is_file():
+        words = [(float(a), float(b), str(w)) for a, b, w in json.loads(memo.read_text("utf-8"))]
+    else:
+        voc = _decode(Path(heard.vocals), SR_ASR, 1)[0]
+        spans = segments(voc)
+        clips = [voc[int(a * SR_ASR) : int(b * SR_ASR)] for a, b in spans]
+        lang = "" if heard.language == "auto" else heard.language
+        texts = [(t, lang) for t in assign(place(confirmed, heard.words), spans)]
+        words = align(clips, spans, texts)
+        with cache.atomic_output(memo) as tmp:
+            tmp.write_text(json.dumps(words), encoding="utf-8")
+    timed = [_norm(w) for _, _, w in words]
+    missing, j = [], 0
+    for w in confirmed:  # in order: what the aligner dropped, word by word
+        if j < len(timed) and timed[j] == _norm(w):
+            j += 1
+        else:
+            missing.append(w)
+    got = Heard(
+        words, heard.language, heard.vocals, heard.seconds, "confirmed lyrics + qwen3-aligner"
+    )
+    return got, missing
