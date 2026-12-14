@@ -90,9 +90,9 @@ the energy table gets the meter's measured numbers before you call it done.
   KX-COLD-20 song it got two words of the hook wrong, and the user caught it.
 - Get the published lyrics with ONE web search (title and artist from the file name or tags).
   Where the user has said what is sung, they win.
-- CTC-align the corrected lines: it gives real word times; keeping the old times does not.
-  Until PLAN V11-02 lands the known-good aligner is `../kinetix-work/showcase45/tools/ctc_align.py`
-  (wav2vec2 lv60-self on the vocal stem): reuse it (a fresh agent spent 9 min rebuilding it).
+- Re-time the corrected lines: `captions(song=true)` aligns on the vocal stem but can squash fast
+  words (3 into 0.3 s: cold agent, 2026-12-14). No packaged CTC aligner until PLAN V11-02: check
+  each hook word's onset on the stem and fix it; write `[{text, onset_s}]` for the meter.
 - Generate the on-screen words (`words_on_screen.json`: `[{w, t, out}]`, edit seconds) from
   the aligned file BY CODE; the edit reads it. A hand-typed word list dropped 10 of 62 sung words
   and a group exit at a cut hid 4 more (truth-bench). Check: `bench/edit_meter.py out.mp4 --words

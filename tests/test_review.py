@@ -98,7 +98,10 @@ def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> N
     assert kept is not None and kept["score"] == first.score and not kept["stale"]
     low = [f for f in kept["findings"] if f["rule"] == "low_contrast"]
     assert flagged[0].frame in [f["frame"] for f in low] and low[0]["fix"]
-    assert [f["frame"] for f in kept["findings"]] == sorted(f["frame"] for f in kept["findings"])
+    # In time order; the whole edit's own findings (no frame: flat_edit, system_font) last.
+    frames = [f["frame"] for f in kept["findings"]]
+    timed = [f for f in frames if f is not None]
+    assert timed == sorted(timed) and frames == timed + [None] * (len(frames) - len(timed))
     assert len(kept["findings"]) == sum(first.counts.values())
 
     # Change only the word shown on frames 100-114: segment 3 (frames 90-119) re-renders.

@@ -1362,7 +1362,8 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
     elif clarity < taste.PULSE_MIN:
         notes.append(
             f"the audio has no steady pulse ({clarity:.2f} of onsets on the beat grid; music "
-            f"is >= {taste.PULSE_MIN}): speech or free time, so beat and drop rules skipped"
+            f"is >= {taste.PULSE_MIN}): speech or free time, so beat and drop rules skipped; "
+            "music? check sync with bench/edit_meter.py out.mp4 --sync --cuts (Beat This!)"
         )
         beats, drops, firm, soft = [], [], [], []
     library = frozenset(f.family for f in vendor.load_manifest().fonts)

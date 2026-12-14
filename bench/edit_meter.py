@@ -235,14 +235,17 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("video")
     ap.add_argument("--sections", default="", help="section starts (edit s), e.g. 0,6.1")
-    ap.add_argument("--words", help="aligned lyrics json")
+    ap.add_argument("--words", help="aligned lyrics json: [{text, onset_s}] or [{words: [...]}]")
     ap.add_argument("--shown", help="words on screen json [{w,t,out}]")
     ap.add_argument("--offset", type=float, default=0.0, help="song second at edit 0")
     ap.add_argument("--genre", choices=["hype", "calm"], default="hype")
     ap.add_argument(
         "--sync", action="store_true", help="cuts vs Beat This! on the export (GPU, ~3 s)"
     )
-    ap.add_argument("--cuts", help="timeline.json: judge its cuts[].at instead of pixel jumps")
+    ap.add_argument(
+        "--cuts",
+        help='timeline.json, or for a bespoke edit {"cuts": [{"at": seconds}]}: judge these cuts',
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     frames, fps = decode(a.video)

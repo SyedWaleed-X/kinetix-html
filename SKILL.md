@@ -406,7 +406,8 @@ that reads the frame being rendered, so they are frame-exact in preview and expo
 `new Date()` too. A scene must be a function of its frame: each export draws a few frames twice
 and refuses one that counts up, accumulates on a canvas or starts a CSS transition in a scene.
 - Pinned libraries load offline, no CDN: `<script src="/lib/gsap.min.js">`,
-  `/lib/lottie.min.js`, `/lib/anime.min.js`, `import * as THREE from '/lib/three.module.min.js'`.
+  `/lib/lottie.min.js`, `/lib/anime.min.js`; three.js in a `<script type="module">`:
+  `import * as THREE from 'three'` (addons `'three/addons/...'`; §6.10).
   Put them AFTER `<script src="/kinetix.js">` (it installs the clock first).
 - Prefer seekable motion (scene callbacks, CSS, WAAPI, GSAP, shaders): any frame renders
   alone and only changed 1 s segments re-render. Code that accumulates state in rAF (a
@@ -533,3 +534,10 @@ is a pure function of its progress; unknown names fail loudly with the list.
   own depth that lets go along `dir` (near things first) and blows away as ash wisps with ~14 %
   embers; `.progress` 0 = the whole picture (tested), 1 = gone. Draw the next shot BEFORE
   `w.draw`: it shows through. Signature moments only (an ending, a death, a memory).
+- **Frames of world clips** (`w.footage`, `w.dust`, `w.video`): they follow the scene's local frame
+  from `start`; in one long scene set `g.userData.color.userData.frame = g.userData.depth.userData.frame
+  = sourceFrame` every frame (`w.dust`: the same two keys).
+- **Overscan:** a 2D shot under `k.move` amount <= 1 needs `scale: 1.04-1.08`; amount 1.5-2 shows
+  its edges unless scaled ~1.15 or a `w.footage` shot (which overscans itself).
+- **Sync of a bespoke edit:** write `{"cuts": [{"at": seconds}]}` and run
+  `bench/edit_meter.py out.mp4 --sync --cuts that.json` (Beat This! on the export).
