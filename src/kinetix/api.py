@@ -55,6 +55,7 @@ from kinetix import (
     review as review_pass,
 )
 from kinetix import style as style_pass
+from kinetix import talk as talk_pass
 from kinetix import voice as voice_pass
 from kinetix.depth import Depth
 from kinetix.errors import KinetixError
@@ -2007,6 +2008,73 @@ def captions(
         notes=notes,
         seconds=round(time.perf_counter() - started, 3),
     )
+
+
+# --- talk: a talking clip made tight ---------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Talk:
+    path: str  # JSON: {segments: [{at, src, end}] (seconds), captions: [...] in EDIT seconds}
+    segments: int
+    source_s: float  # the window's length
+    edit_s: float  # what is left
+    dropped_words: int  # fillers and stutters
+    preview: str  # the first words as they now run
+    notes: list[str]
+    seconds: float
+
+
+def talk(
+    src: str, out: str, start_s: float = 0.0, end_s: float = 0.0, max_gap: float = 0.3,
+    pad: float = 0.08, max_chars: int = 32,
+) -> Talk:  # fmt: skip
+    """A talking clip (podcast, interview, vlog) made tight: pauses over `max_gap` s, fillers
+    (um, uh, erm) and stutters cut out, every cut snapped to the quietest 10 ms within `pad` of
+    the word so no consonant is clipped. start_s/end_s: the source window (pick the best line
+    from `captions` first). Writes `out` (JSON): segments laid end to end (at = edit s, src/end
+    = source s) and the captions re-timed to the edit. In the edit: per frame find the segment
+    whose [at, at + end - src) holds t, draw the clip at src + (t - at) (a k.cuts shot per
+    segment: punch in on alternate ones to hide the jump); `K.caption(t, data.captions)`. Cost:
+    the whisper pass (cached) + ~0.1 s."""
+    started = time.perf_counter()
+    seen = analyze(src, words=True)
+    full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+    fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
+    all_words = [(w["text"], float(w["start_frame"] / fps), float(w["end_frame"] / fps))
+                 for w in full.get("words") or []]  # fmt: skip
+    hi = end_s if end_s > 0 else seen.frames / fps
+    window = [w for w in all_words if w[1] >= start_s and w[2] <= hi]
+    if not window:
+        raise KinetixError(f"no words between {start_s} and {hi:.2f} s in {src}",
+                           fix="captions(src) to see where the speech is")  # fmt: skip
+    kept, dropped = talk_pass.kept_words(window)
+    ranges = talk_pass.runs(kept, max_gap, pad, start_s, float(hi))
+    rms = talk_pass.rms_curve(ears.decode_mono(Path(src)), ears.SAMPLE_RATE)
+    segs = talk_pass.segments(talk_pass.snap(ranges, rms, pad))
+    moved = []
+    for text, a, b in kept:
+        if (span := talk_pass.word_in_edit(segs, a, b)) is not None:
+            ea, eb = span
+            moved.append(
+                ears.Word(round(ea * 1000), max(round(ea * 1000) + 1, round(eb * 1000)), text)
+            )
+    phrases = captions_pass.phrases(moved, Fraction(1000), max_chars=max_chars)
+    edit_s = round(sum(s.end - s.src for s in segs), 3)
+    record = {"segments": [asdict(s) for s in segs], "captions": [asdict(p) for p in phrases]}
+    target = Path(out)
+    with cache.atomic_output(target) as tmp:
+        tmp.write_text(json.dumps(record, separators=(",", ":")), "utf-8")
+    source_s = round(float(hi) - start_s, 3)
+    notes = [f"{len(segs)} segments: {source_s:.1f} s -> {edit_s:.1f} s "
+             f"({100 * (1 - edit_s / max(source_s, 1e-6)):.0f} % air and fillers cut)"]  # fmt: skip
+    if len(segs) / max(edit_s, 1e-6) > 1.2:
+        notes.append("more than 1.2 jump cuts/s: raise max_gap or cover cuts with B-roll/punch-ins")
+    return Talk(
+        path=str(target.resolve()), segments=len(segs), source_s=source_s, edit_s=edit_s,
+        dropped_words=dropped, preview=" ".join(w.text for w in moved[:16]), notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )  # fmt: skip
 
 
 # --- voice: a narrator when there is none -------------------------------------------------

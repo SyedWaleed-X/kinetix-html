@@ -55,6 +55,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("variants", api.variants, images=("sheet",)),
     Capability("captions", api.captions),
     Capability("voice", api.voice),
+    Capability("talk", api.talk),
     Capability("faces", api.faces),
     Capability("fetch", api.fetch),
     Capability("cache", api.cache_budget),
