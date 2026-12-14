@@ -123,6 +123,7 @@
 - ADR-123 The floor: space + a signature from the edit's own passes in every music edit (Card 10, lint, draft)
 - ADR-124 Beat This! in ears: beats, downbeats, sub-band drops, even-pulse music gate; `hold` transition
 - ADR-125 Any genre from a vague prompt: `music:` cues, `mosh`, photos as footage, genre router
+- ADR-126 The slop matrix: `voice` (Kokoro), `talk`, `w.reel`, `K.rig`, fetch truth + opt-in CC BY, every-second meter, tiny_type, -1 dBTP mix
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
 **ADR-001 — Python 3.12 + uv, tiered extras (core / roto / audio / all)**
@@ -1176,4 +1177,33 @@ Why: the user wants a masterpiece from any vague prompt in any genre; each genre
 tool (no music, photos refused) or a recipe. Proof: cold agents on a stickman short (no media)
 and a hospital promo (web photos).
 Revisit: TTS voice-over (offline, licence-clean); a skeleton rig helper for 2D characters.
+
+**ADR-126: The slop matrix: every genre from a lazy prompt, judged on the decoded file (2026-12-14)**
+Decision: fresh agents got only the repo, a folder and a one-line sloppy prompt per genre (AMV, coffee ad,
+travel photos, explainer, podcast, lyric video, stickman, "something cool"), media sourced fresh from the
+web (Commons, Openverse, Archive; CC0/PD/CC BY), and every export was watched at 4 fps. Each weak second's
+root cause was fixed in the editor: (1) `voice`: offline narration, Kokoro-82M (Apache-2.0 weights; misaki
+G2P with spaCy's small English model pinned in the `voice` extra, so nothing installs at run time; its
+espeak fallback is GPL, used as a library, never shipped), word times from synthesis (line starts within
+40 ms of the waveform's onset; whisper was 0.42 s off after a pause), captions.json beside the WAV.
+(2) `talk`: fillers, stutters and pauses cut from a talking clip, each cut snapped to the quietest 10 ms
+near the word, captions re-timed. (3) `w.reel`: stills/clips in depth, moved and cut in one call (an ad
+agent hand-wrote ~70 lines of it), flat stand-ins framed like the world (tested: no pop). (4) `K.rig`:
+a joint-angle skeleton with a pose library, rubber-hose limbs and smear ghosts. (5) fetch tells the
+truth: delivered size and type sniffed from the bytes, Openverse renditions sized from their URL, 500 px
+Commons previews (400 px is not a standard width: HTTP 400, 7 of 12 cells black), no "python-urllib"
+User-Agent (StockSnap 403), Archive mkv/webm, opt-in `attribution=true` for CC BY (never NC/ND/SA),
+credited as owed. (6) Every second intended: EDIT_PLAN's `| s |` table; `edit_meter` judges each
+second (activity = p98 pixel move, dead/flat runs, hook, unplanned seconds, repeated shots after cutting
+away, a 4 fps watch sheet labelled with the intent), a structural cut detector (same-palette cuts: 7 ->
+33 of 47 found, unchanged on 5 other edits), loudness (LUFS, true peak), provisional ad/talk/story
+floors. (7) review: `tiny_type` (smallest line from its glyph rows, < 24/1080 of the short side),
+unused CREDITS lines; `flat_edit` judges only edits with footage. (8) The mix ceiling is -1.5 dBFS
+(every loud mix shipped at -0.4..-0.6 dBTP), generated sound at -2 dBFS.
+Why: lint 100 kept passing edits a viewer would scroll past (dead endings, repeated photos, unreadable
+taglines); the fixes make those measurable on the export, and the tools remove the code agents wrote by
+hand. Measured per run: bench/cold_edit/transcript.py; verdicts in ../kinetix-work/matrix/.
+Revisit: an expressive voice (Kokoro reads flat); review's ~7 s per CLI call (process + browser start);
+judging a signature from frames rather than code; bars/sections; external references for the
+provisional floors.
 
