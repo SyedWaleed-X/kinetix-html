@@ -476,12 +476,15 @@ def gain_filter(gain: float | list[list[float]], rate: float) -> str:
     return f"volume='{expr}':eval=frame"
 
 
-MIX_VERSION = 3  # part of the audio cache key: 2 = the limiter after amix, 3 = edge fades
+MIX_VERSION = 4  # audio cache key: 2 = limiter after amix, 3 = edge fades, 4 = -1.5 dBFS
 # A cut into a waveform mid-cycle is a click: a 440 Hz sine cut in and out at arbitrary
 # phases stepped 9-10x its own steepest slope (bench/click_spike.py). 10 ms is below what
 # reads as a fade and long enough to round off any audible frequency's step.
 EDGE_FADE_S = 0.01
-LIMIT = 0.955  # -0.4 dBFS: the mix's ceiling (AAC overshoots a little past its input peak)
+# -1.5 dBFS sample peak: AAC overshoots its input by up to ~0.5 dB between samples, so the
+# delivered file stays <= -1 dBTP (streaming spec; edit_meter's true_peak rule). At -0.4 every
+# loud mix shipped at -0.4..-0.6 dBTP whatever its gains (cold explainer and fight, 2026-12-14).
+LIMIT = 0.84
 
 
 def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any]) -> Path:

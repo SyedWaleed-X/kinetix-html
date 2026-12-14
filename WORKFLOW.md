@@ -63,7 +63,7 @@ A plan that names shots but no moves, effects or type treatments is a slideshow 
    target events/s and motion (PLAYBOOK Card 2 floors), what is withheld, the last drop the max.
 2. **Look:** palette (2 opposed families, real blacks), type pairing and size ladder, one light.
 3. **Motif:** the signature move, its 2-4 appearances, how it grows each time.
-4. **Seconds (the intent sheet, Card 11):** a table, ONE row per second (`| 4 | ...` or `| 4-6 | ...`):
+4. **Seconds (the intent sheet, Card 11):** a table headed `| s |`, a row per second (`| 4 |` or `| 4-6 |`):
    what the viewer sees and hears, camera move (§17), type, effect, why here, feel; `hold: why` = a
    chosen stillness. The meter reads it (`--intent EDIT_PLAN.md`): an unplanned second fails.
 5. **Effects & transitions ledger:** one row per effect or transition: where (frames), why THIS

@@ -39,8 +39,10 @@ from kinetix import cache
 from kinetix.errors import KinetixError
 
 RATE = 48_000
-SFX_VERSION = 1  # part of the cache key: bump when any synthesis changes
-PEAK = 0.89  # ~-1 dBFS: headroom for the mix, which never normalises (amix normalize=0)
+SFX_VERSION = 2  # part of the cache key: bump when any synthesis changes
+# -2 dBFS: under the mix's limiter (export.LIMIT, -1.5 dBFS), so one sound alone passes it
+# untouched; the mix never normalises (amix normalize=0).
+PEAK = 0.79
 FRAME = 2048  # spectral shaping window (43 ms): band sweeps stay smooth at 75 % overlap
 HOP = FRAME // 4
 SCHEME = "sfx:"

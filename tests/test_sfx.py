@@ -113,8 +113,9 @@ def test_an_effect_is_mixed_where_the_edit_puts_it(tmp_path: Path) -> None:
     # Frame 30 at 60 fps = 0.500 s. AAC priming is trimmed by the mux; 2 ms of slack.
     assert onset == pytest.approx(0.5, abs=0.002), onset
     assert audio[: int(0.49 * 48_000)].max() < 0.01, "silence before it"
-    # Two full-scale effects on one frame sum past 1.0; the mix's limiter holds -0.4 dBFS.
-    assert 0.9 < audio.max() <= 0.97 and not (audio > 0.999).any(), audio.max()
+    # Two effects on one frame sum past the ceiling; the mix's limiter holds -1.5 dBFS (and the
+    # AAC file's peak stays under -1 dBFS: 0.891).
+    assert 0.78 < audio.max() <= 0.891, audio.max()
     # The preview plays the very same WAV through the edit's media route.
     with project.hosted(folder / "edit.html") as server:
         url = server.url(

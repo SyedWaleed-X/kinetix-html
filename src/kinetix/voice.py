@@ -25,12 +25,12 @@ import numpy as np
 from kinetix import cache
 from kinetix.errors import KinetixError
 
-VOICE_VERSION = 1  # part of the cache key: bump when synthesis or trimming changes
+VOICE_VERSION = 2  # part of the cache key: bump when synthesis or trimming changes
 RATE = 48_000
 MODEL_RATE = 24_000
 REPO = "hexgrad/Kokoro-82M"
 LEAD_S, TAIL_S = 0.05, 0.14  # kept around each line's speech: a breath in, the decay out
-PEAK = 0.89  # ~-1 dBFS, like sfx/music: the mix never normalises
+PEAK = 0.79  # -2 dBFS, like sfx/music: under the mix's limiter
 # name -> what it sounds like (Kokoro's best-graded voices; the agent picks by character)
 VOICES = {
     "af_heart": "warm American woman, intimate (the best overall)",

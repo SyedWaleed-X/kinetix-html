@@ -26,7 +26,7 @@ import numpy as np
 from kinetix import cache, sfx
 from kinetix.errors import KinetixError
 
-MUSIC_VERSION = 5  # part of the cache key: bump when any synthesis changes
+MUSIC_VERSION = 6  # part of the cache key: bump when any synthesis changes
 SCHEME = "music:"
 NAME = re.compile(r"music:([a-z]+)(?:\?(.*))?$")
 RATE = sfx.RATE

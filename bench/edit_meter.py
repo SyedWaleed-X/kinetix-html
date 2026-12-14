@@ -37,6 +37,8 @@ frozen seconds (hospital s3: 4, s6: 30) vs every second of examples/ash (>= 92):
 --intent EDIT_PLAN.md reads its per-second table (rows whose first cell is a second "4" or a
 range "4-6") and fails `unplanned_seconds` for any second no row covers; a row whose intent
 starts with "hold" excuses that second from dead/flat (a chosen stillness, named).
+repeats: a second whose picture returns to one shown >= 3 s earlier after the edit cut away
+fails `repeated_shots` unless its plan row names the return (callback / again / back ...).
 --watch sheet.png writes the export at 4 fps, 2 s per row, every row labelled with its second,
 activity and intent: look at it, second by second, against your intent sheet.
 """
@@ -68,6 +70,8 @@ PROVISIONAL = {
 }
 # a plan table row: | 4 | ... | or | 4-6 s | ... | (seconds; a range is [a, b))
 ROW = re.compile(r"\s*\|\s*(\d+(?:\.\d+)?)(?:\s*[-\u2013]\s*(\d+(?:\.\d+)?))?\s*s?\s*\|(.*)")
+HEAD = re.compile(r"\s*\|\s*([A-Za-z][^|]*)\|")  # a header row: its first cell is a word
+SECONDS_HEAD = re.compile(r"(?i)s|secs?|seconds?|time|t \(s\)|second \(s\)")
 DEAD, FLAT, HOOK = 40.0, 70.0, 90.0  # activity thresholds (see EVERY SECOND)
 
 
@@ -293,9 +297,17 @@ def read_intent(path: str) -> dict[int, str]:
         data = json.loads(text)
         items = data.items() if isinstance(data, dict) else [(r["s"], r["intent"]) for r in data]
         return {int(float(k)): str(v) for k, v in items}
+    inside = False  # only the seconds table: its header's first cell is s / sec / seconds / time
     for line in text.splitlines():
+        head = HEAD.match(line)
+        if head:
+            inside = bool(SECONDS_HEAD.fullmatch(head.group(1).strip()))
+            continue
+        if not line.strip().startswith("|"):
+            inside = False
+            continue
         m = ROW.match(line)
-        if not m:
+        if not inside or not m:
             continue
         a = float(m.group(1))
         b = float(m.group(2)) if m.group(2) else a  # one second: the max() below
@@ -303,6 +315,43 @@ def read_intent(path: str) -> dict[int, str]:
         for sec in range(int(a), max(int(a) + 1, int(np.ceil(b)))):
             out.setdefault(sec, said)
     return out
+
+
+REPEAT, AWAY = 0.4, 1.0  # thumbnail distances: "the same picture" / "somewhere else"
+CALLBACK = re.compile(r"\b(callback|again|back|return|returns|repeat|reprise|echo)\b", re.I)
+
+
+def thumbs(frames: np.ndarray, fps: float) -> list[np.ndarray]:
+    """Each whole second's middle frame as a 24x14, mean 0, std 1 thumbnail."""
+    import cv2
+
+    out = []
+    for sec in range(int(len(frames) // fps)):
+        im = cv2.resize(frames[int((sec + 0.5) * fps)], (24, 14), interpolation=cv2.INTER_AREA)
+        out.append((im - im.mean()) / (im.std() + 1e-6))
+    return out
+
+
+def repeats(thumb: list[np.ndarray], intent: dict[int, str] | None) -> list[list[int]]:
+    """[second, earlier second] where the picture returns to one already shown after cutting
+    AWAY from it (a continuing shot is not a repeat). Calibrated 2026-12-14: a travel
+    montage's re-used photos 0.31-0.39 vs different night streets >= 1.0. A plan row that says
+    so ("callback", "again", "back"...) excuses it: a return is a choice, not padding."""
+
+    def dist(a: int, b: int) -> float:
+        return float(np.mean((thumb[a] - thumb[b]) ** 2))
+
+    found = []
+    for sec in range(len(thumb)):
+        if intent and CALLBACK.search(intent.get(sec, "")):
+            continue
+        for early in range(sec - 2):
+            if dist(sec, early) < REPEAT and any(
+                dist(sec, mid) > AWAY and dist(early, mid) > AWAY for mid in range(early + 1, sec)
+            ):
+                found.append([sec, early])
+                break
+    return found
 
 
 def judge_seconds(rows: list[dict], intent: dict[int, str] | None) -> dict:
@@ -444,10 +493,12 @@ def main() -> None:
     rows = per_second(frames, fps)
     intent = read_intent(a.intent) if a.intent else None
     secs = judge_seconds(rows, intent)
+    secs["repeats"] = repeats(thumbs(frames, fps), intent)
     rep["every_second"] = secs
     rep["floors_failed"] += [k for k, bad in (("dead_seconds", secs["dead_runs"]),
                              ("flat_stretch", secs["flat_runs"]), ("no_hook", not secs["hook"]),
-                             ("unplanned_seconds", secs.get("unplanned_s"))) if bad]  # fmt: skip
+                             ("unplanned_seconds", secs.get("unplanned_s")),
+                             ("repeated_shots", secs["repeats"])) if bad]  # fmt: skip
     if a.watch:
         rep["watch"] = watch_sheet(a.video, a.watch, rows, intent)
     rep["loudness"] = loudness(a.video)

@@ -77,7 +77,8 @@ def test_a_named_hold_excuses_its_seconds_and_unplanned_ones_are_listed() -> Non
 def test_intent_reads_the_plan_table_and_json(tmp_path: Path) -> None:
     plan = tmp_path / "EDIT_PLAN.md"
     plan.write_text(
-        "# Plan\n| s | intent |\n|---|---|\n| 0 | hook: sparks |\n| 1-3 | build: three cuts |\n"
+        "# Plan\n| beat | cue |\n|---|---|\n| 8-20 | build |\n\n"  # a beats table: not seconds
+        "| s | intent |\n|---|---|\n| 0 | hook: sparks |\n| 1-3 | build: three cuts |\n"
         "| 3.5-5 | hold: title |\nnot a row | 9 |\n",
         encoding="utf-8",
     )
@@ -141,3 +142,13 @@ def test_loudness_reads_ebur128_and_judges_the_mix() -> None:
     assert meter.judge_loudness({"lufs": -14.0, "lra": 5, "true_peak_db": -1.2}) == []
     assert meter.judge_loudness({"lufs": -25.0, "lra": 5, "true_peak_db": -9}) == ["mix_too_quiet"]
     assert meter.judge_loudness({"lufs": None, "lra": None, "true_peak_db": None}) == ["no_sound"]
+
+
+def test_a_shot_that_comes_back_after_cutting_away_is_a_repeat_unless_planned() -> None:
+    rng = np.random.default_rng(3)
+    a, b, c = (rng.normal(0, 1, (14, 24)) for _ in range(3))
+    seq = [a, a, a, b, c, a]  # 5 returns to 0 after cutting away
+    assert meter.repeats(seq, None) == [[5, 0]]
+    assert meter.repeats(seq, {5: "callback: the bamboo again, at night"}) == []
+    assert meter.repeats([a, a, a, a, a, a], None) == []  # one long shot is not a repeat
+    assert meter.repeats([a, b, c, b], None) == []  # 3 s apart at least
