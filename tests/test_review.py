@@ -267,3 +267,18 @@ def test_the_state_block_is_rewritten_in_place_and_the_rest_kept(tmp_path: Path)
     assert "- score 95\n- next: none" in text
     assert "keep this line" in text and "and this one" in text and "\r" not in text
     assert project.fingerprint(tmp_path / "edit.html") == before, "notes are not inputs"
+
+
+def test_credits_for_files_the_edit_never_uses_are_named(tmp_path: Path) -> None:
+    from kinetix import review as review_pass
+
+    (tmp_path / "CREDITS.txt").write_text(
+        'assets/wikimedia/image-1.jpg: "A" by X, Wikimedia Commons, CC0 1.0, https://a\n'
+        'assets/wikimedia/image-2.jpg: "B" by Y, Wikimedia Commons, CC0 1.0, https://b\n'
+        'assets/openverse/audio-3.mp3: "C" by Z, Openverse, CC0 1.0, https://c\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "edit.html").write_text("k.video('assets/wikimedia/image-1.jpg')", encoding="utf-8")
+    (tmp_path / "timeline.json").write_text('{"music": "audio-3.mp3"}', encoding="utf-8")
+    assert review_pass.unused_credits(tmp_path) == ["assets/wikimedia/image-2.jpg"]
+    assert review_pass.unused_credits(tmp_path / "nowhere") == []

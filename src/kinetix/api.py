@@ -1628,6 +1628,9 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         notes.append("first review of this edit: `changed_s` starts with the next one")
     if stale := review_pass.plan_note(source.parent):
         notes.append(stale)
+    if unused := review_pass.unused_credits(source.parent):
+        notes.append(f"CREDITS.txt lists {len(unused)} file(s) the edit never uses "
+                     f"({', '.join(unused[:3])}): drop those lines before shipping")  # fmt: skip
     _keep_review(source, judged_state, judged.lint, moments, fps, str(sheet_path), str(map_path))
     worst = inside[0] if inside else None
     review_pass.checkpoint(source.parent, [
