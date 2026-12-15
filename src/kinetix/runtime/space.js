@@ -120,11 +120,12 @@
 
       // The default studio light: an image-based room, so MeshStandardMaterial looks right
       // with no lights placed. light: false for none.
+      let dim; // w.stage()'s ambient: the room loads later and must not undo it
       if (o.light !== false) {
         load(import('three/addons/environments/RoomEnvironment.js').then(({ RoomEnvironment }) => {
           const pmrem = new THREE.PMREMGenerator(renderer);
           scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-          scene.environmentIntensity = o.light === undefined || o.light === true ? 1 : num(o.light, 'world light', 1);
+          scene.environmentIntensity = dim ?? (o.light === undefined || o.light === true ? 1 : num(o.light, 'world light', 1));
           pmrem.dispose();
         }));
       }
@@ -728,7 +729,7 @@
       // its own mesh (group.children[i] is letter i) to fly, turn and land on its own.
       function letters(string, t = {}) {
         const group = new THREE.Group();
-        const material = t.material ?? new THREE.MeshStandardMaterial({ color: t.color ?? 0xf1ece4, metalness: t.metalness ?? 0.3, roughness: t.roughness ?? 0.35 });
+        const material = t.material ?? new THREE.MeshStandardMaterial({ color: t.color ?? 0xb9b2a6, metalness: t.metalness ?? 0.35, roughness: t.roughness ?? 0.42 });
         const chars = [...String(string)];
         for (const ch of chars) { const m = new THREE.Mesh(new THREE.BufferGeometry(), material); m.userData.char = ch; group.add(m); }
         load(Promise.all([fontOf(t.font ?? 'Anton'), import('three/addons/geometries/TextGeometry.js')]).then(([font, { TextGeometry }]) => {
@@ -769,9 +770,12 @@
         scene.traverseVisible((obj) => {
           parts.push(obj.id, obj.matrixWorld.elements.join(','));
           for (const m of [].concat(obj.material || [])) {
-            parts.push(m.id, m.visible, m.opacity, value(m.color), value(m.emissive), m.emissiveIntensity ?? '', value(m.map));
+            parts.push(m.id, m.visible, m.opacity, value(m.color), value(m.emissive), m.emissiveIntensity ?? '', value(m.map), m.metalness ?? '', m.roughness ?? '');
             if (m.uniforms) for (const n in m.uniforms) parts.push(n, value(m.uniforms[n].value));
           }
+          // A light animated over still geometry changes every pixel it touches and nothing
+          // else in the graph: without it in the key the old frame was shown (2026-12-15).
+          if (obj.isLight) parts.push(value(obj.color), obj.intensity, obj.distance ?? '', obj.decay ?? '', obj.angle ?? '', obj.penumbra ?? '', value(obj.groundColor));
           if (obj.isInstancedMesh) parts.push(obj.count, obj.instanceMatrix.array.join(','), obj.instanceColor ? obj.instanceColor.array.join(',') : '');
           if (obj.morphTargetInfluences) parts.push(obj.morphTargetInfluences.join(','));
           const g = obj.geometry;
@@ -833,6 +837,27 @@
         scene.updateMatrixWorld(true);
         // camera: false: the picture is already seen through the camera; never project it twice.
         s.draw(layer, { ...rest, camera: false, key: keyOf(key) });
+      }
+
+      // ---- stage: light that sculpts 3D type and models (ADR-126) ---------------------------
+      // The default studio room lights a flat front face evenly: 3D type came out as blown
+      // white plastic under bloom, and a cold agent lost three passes to it (2026-12-15). Three
+      // lights with falloff instead, over a dim room: a warm key from the upper left, a cool
+      // rim from behind on the right, a glow from below. Colours 0xRRGGBB; `power` scales all
+      // three, `room` the ambient. Returns { key, rim, glow }: animate .intensity (a hit, a
+      // flicker: it is in the frame's key); `.base` is each one's resting intensity.
+      function stage(o = {}) {
+        const power = num(o.power, 'stage power', 1), room = num(o.room, 'stage room', 0.1);
+        scene.environmentIntensity = dim = room; // now, and when the room finishes loading
+        const key = new THREE.SpotLight(o.key ?? 0xfff0dc, 1.9 * power, 0, 0.42, 1, 0);
+        key.position.set(-0.32 * W, 0.57 * H, 1000); key.target.position.set(-0.06 * W, 0, 0);
+        const rim = new THREE.PointLight(o.rim ?? 0x4f7dff, 4.5 * power, 0, 0);
+        rim.position.set(0.57 * W, -0.24 * H, -120);
+        const glow = new THREE.PointLight(o.glow ?? 0xff5a14, 6e5 * power, 0, 2);
+        glow.position.set(0.06 * W, -0.3 * H, 260);
+        for (const light of [key, rim, glow]) light.userData.base = light.intensity;
+        scene.add(key, key.target, rim, glow);
+        return { key, rim, glow };
       }
 
       // ---- reel: a shot list made 3D in one call (ADR-126) ---------------------------------
@@ -914,7 +939,7 @@
       }
       const layer = k.canvas(canvas, { paint });
 
-      const world = { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, footage, shatter, writeOn, letters, dust, draw, reel };
+      const world = { THREE, scene, camera, renderer, canvas, layer, at, video, text, model, pose, particles, footage, shatter, writeOn, letters, dust, draw, reel, stage };
       return world;
     }
 
