@@ -430,13 +430,10 @@ def test_cc_by_only_with_attribution_and_credited_as_owed(net: Net, tmp_path: Pa
 
 
 def _hit(name: str, short: int) -> fetch.Hit:
-    provider = name.split(":")[0]
-    url = f"https://x/{name}"
-    values = {"id": name, "title": name, "url": url, "width": short * 2, "height": short}
-    known = {f.name: f.default for f in dataclasses.fields(fetch.Hit)}
-    blank = {"seconds": 0.0, "licence": "cc0", "author": "a", "ext": "jpg", "thumb": ""}
-    filled = {k: v for k, v in blank.items() if k in known} | values
-    return fetch.Hit(**{k: filled.get(k, provider) for k in known})
+    return dataclasses.replace(
+        fetch.hits_of("openverse", "image", _fixture("openverse_image.json"))[0],
+        id=name, url=f"https://x/{name}", width=short * 2, height=short,
+    )  # fmt: skip
 
 
 def test_gather_takes_the_sharp_ones_alternates_its_sources_and_survives_a_dead_want(

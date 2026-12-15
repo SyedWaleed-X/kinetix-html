@@ -303,23 +303,3 @@ def checkpoint(folder: Path, lines: list[str]) -> Path:
         text = text.rstrip("\n") + "\n\n## State\n" + block + "\n"
     readme.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
     return readme
-
-
-def unused_credits(folder: Path) -> list[str]:
-    """CREDITS.txt lines whose file the edit never names (edit.html, timeline.json, any .json
-    beside it): downloads tried and dropped. Shipped as they are, the credits list media the
-    video does not contain (cold runs fetched 7-14 files and used 4-9, 2026-12-14)."""
-    credits = folder / "CREDITS.txt"
-    if not credits.is_file():
-        return []
-    used = " ".join(
-        p.read_text(encoding="utf-8", errors="replace")
-        for p in [folder / "edit.html", *folder.glob("*.json")]
-        if p.is_file()
-    )
-    unused = []
-    for line in credits.read_text(encoding="utf-8").splitlines():
-        rel = line.split(":", 1)[0].strip()
-        if rel and rel not in used and Path(rel).name not in used:
-            unused.append(rel)
-    return unused

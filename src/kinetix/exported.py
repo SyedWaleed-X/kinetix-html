@@ -29,7 +29,8 @@ from kinetix.export import Plan
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
 
-STATS_VERSION = 2  # bump when what a segment's stats hold or mean changes
+STATS_VERSION = 3  # bump when what a segment's stats hold or mean changes
+WATCH_W, WATCH_H = 96, 54  # `watch` judges the film at this size: a spark in a corner survives it
 EARS_VERSION = 5  # bump when ears.listen's output changes
 
 
@@ -60,6 +61,10 @@ def _frame_counts(plan: Plan) -> list[int]:
 def _stats_path(segment: str) -> Path:
     # A segment's file name is already the content key of its frames.
     return cache.entry("segment-eyes", f"{Path(segment).stem}-v{STATS_VERSION}", ".npz")
+
+
+def _film_path(segment: str) -> Path:
+    return _stats_path(segment).with_suffix(".npy")
 
 
 def _measure(frames: np.ndarray) -> dict[str, np.ndarray]:
@@ -119,9 +124,15 @@ def _segment_stats(plan: Plan) -> tuple[list[dict[str, np.ndarray]], int]:
         decoded = _decode(
             [plan.segments[i] for i in chosen], [counts[i] for i in chosen], plan.full_range
         )
-        for i, frames in zip(chosen, decoded, strict=True):
+        for i, thumbs in zip(chosen, decoded, strict=True):
+            # The stats last: their presence is what says this segment is done.
+            small = [
+                cv2.resize(t, (WATCH_W, WATCH_H), interpolation=cv2.INTER_AREA) for t in thumbs
+            ]
+            with cache.atomic_output(_film_path(plan.segments[i])) as tmp:
+                np.save(tmp, np.stack(small))
             with cache.atomic_output(_stats_path(plan.segments[i])) as tmp, tmp.open("wb") as f:
-                np.savez(f, **_measure(frames))  # ty: ignore[invalid-argument-type]
+                np.savez(f, **_measure(thumbs))  # ty: ignore[invalid-argument-type]
     return [_load(segment) for segment in plan.segments], len(missing)
 
 
@@ -171,6 +182,11 @@ def observe(plan: Plan) -> Seen:
     """Eyes and ears of an export, from its segments and mix (cached piecewise)."""
     seen, decoded = _observe(plan)
     return Seen(eyes=seen, ears=_listen(plan), decoded=decoded)
+
+
+def film(plan: Plan) -> np.ndarray:
+    """Every frame of the export as WATCH_W x WATCH_H grey (uint8), once `observe` has run."""
+    return np.concatenate([np.load(_film_path(segment)) for segment in plan.segments])
 
 
 def _tile_path(segment: str, offset: int, width: int) -> Path:
