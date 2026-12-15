@@ -13,6 +13,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -159,6 +160,59 @@ def steady_pulse(beats: npt.NDArray[np.float64]) -> bool:
     ibi = np.diff(beats)
     med = float(np.median(ibi))
     return med > 0 and float(np.median(np.abs(ibi - med))) / med <= STEADY_MAD
+
+
+# Sections: where the song changes gear. Bars of one section play at about one level; a change of
+# SECTION_STEP (share of the song's loud level) between the SECTION_BARS bars before and after a
+# downbeat starts a new one.
+SECTION_BARS = 2
+SECTION_STEP = 0.18
+
+
+@dataclass(frozen=True, slots=True)
+class Section:
+    start_s: float  # a downbeat (the first starts at 0)
+    end_s: float
+    bars: int
+    level: float  # mean energy, 0..1 of the song's loudest section: plan the edit's energy on it
+
+
+def sections(downbeats_s: list[float], energy: list[float], hz: float) -> list[Section]:
+    """The song as bars grouped into sections by level (intro, build, drop, break), from its
+    downbeats and its energy curve (`hz` values a second). Pure. One section when it never
+    changes gear; [] without two downbeats."""
+    if len(downbeats_s) < 2 or not energy:
+        return []
+    curve = np.asarray(energy, dtype=np.float64)
+    edges = [*downbeats_s, len(curve) / hz]
+    bars = [
+        float(curve[round(a * hz) : max(round(a * hz) + 1, round(b * hz))].mean())
+        for a, b in pairwise(edges)
+        if round(a * hz) < len(curve)
+    ]
+    loud = float(np.percentile(bars, 90)) or 1.0
+    level = np.asarray(bars) / loud
+    step = np.zeros(len(level))
+    for i in range(1, len(level)):
+        before = level[max(0, i - SECTION_BARS) : i].mean()
+        step[i] = abs(level[i : i + SECTION_BARS].mean() - before)
+    starts = [0]
+    for i in range(1, len(level)):
+        # a peak of the step curve: the downbeat where the change is sharpest, not its neighbours
+        near = step[max(1, i - SECTION_BARS + 1) : i + SECTION_BARS]
+        if step[i] >= SECTION_STEP and step[i] == near.max() and i - starts[-1] >= SECTION_BARS:
+            starts.append(i)
+    means = [float(level[a:b].mean()) for a, b in pairwise([*starts, len(level)])]
+    top = max(means) or 1.0
+    return [
+        Section(
+            start_s=0.0 if a == 0 else round(edges[a], 3),
+            end_s=round(edges[min(b, len(edges) - 1)], 3),
+            bars=b - a,
+            level=round(mean / top, 2),
+        )
+        for (a, b), mean in zip(pairwise([*starts, len(level)]), means, strict=True)
+    ]
 
 
 def available() -> bool:

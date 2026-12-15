@@ -96,7 +96,9 @@ class Analysis:
     impacts: list[int]
     tempo_bpm: float | None
     beat_frames: list[int]
+    downbeat_frames: list[int]  # bar starts (Beat This!; [] from librosa): cut sections here
     drop_frames: list[int]
+    sections: list[ears.Section]  # the song's gears, whole clip: [{start_s, end_s, bars, level}]
     truncated: bool  # a list hit LIST_CAP items: narrow the window for the rest
     word_count: int
     notes: list[str]  # every skipped pass or fallback, with its reason
@@ -138,6 +140,8 @@ def _summary(
     impacts = [f for f in full["impacts"] if start <= f < end]
     beat_frames = [f for f in beats if start <= f < end]
     drops = [f for f in audio.get("drop_frames", []) if start <= f < end]
+    downs: list[int] = list(audio.get("downbeat_frames", []))
+    fps = int(full["fps"][0]) / int(full["fps"][1])
     lists: list[list[Any]] = [shots, impacts, beat_frames, drops]
     return Analysis(
         path=str(path),
@@ -155,7 +159,9 @@ def _summary(
         impacts=impacts[:LIST_CAP],
         tempo_bpm=audio.get("tempo_bpm"),
         beat_frames=beat_frames[:LIST_CAP],
+        downbeat_frames=[f for f in downs if start <= f < end][:LIST_CAP],
         drop_frames=drops[:LIST_CAP],
+        sections=ears.sections([f / fps for f in downs], list(audio.get("energy", [])), fps),
         truncated=any(len(items) > LIST_CAP for items in lists),
         word_count=len(full.get("words") or []),
         notes=list(full["notes"]),
@@ -487,7 +493,7 @@ def audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
     beats with it). Cached; appends a note when the audio tier is missing."""
     info = media.probe(source)
     full: dict[str, Any] | None = None
-    key = cache.key_of("audio-analysis", ANALYZER_VERSION, info.sha256)
+    key = cache.key_of("audio-analysis", ANALYZER_VERSION, "sections", info.sha256)
     out = cache.entry("analysis", key, ".json")
     if out.is_file():
         full = json.loads(out.read_text(encoding="utf-8"))
@@ -499,6 +505,9 @@ def audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
             "grid_hz": int(AUDIO_GRID),
             "tempo_bpm": heard.tempo_bpm,
             "beats_s": [b / AUDIO_GRID.numerator for b in heard.beat_frames],
+            "downbeats_s": (downs := [b / AUDIO_GRID.numerator for b in heard.downbeat_frames]),
+            "beat_source": heard.beat_source,
+            "sections": [asdict(x) for x in ears.sections(downs, heard.energy, float(AUDIO_GRID))],
             "onsets_s": [b / AUDIO_GRID.numerator for b in heard.onset_frames],
             "drops_s": [b / AUDIO_GRID.numerator for b in heard.drop_frames],
             "energy": heard.energy,
