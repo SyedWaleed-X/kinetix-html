@@ -1,52 +1,35 @@
-"""Chars an editing agent reads before its first editing call (AGENTS.md "Bounded context").
+"""Chars an editing agent reads before its first editing call (ENGINE.md "Bounded context").
 
-    uv run python bench/preread.py            # the working tree
-    uv run python bench/preread.py main       # any git ref
+    uv run python bench/preread.py
 
-What WORKFLOW.md sends an editing agent to: AGENTS.md (via CLAUDE.md), HANDOFF.md,
-WORKFLOW.md, the EDIT_PLAYBOOK Card (the file up to the rule after "## THE CARD") and SKILL.md
-sections 2 and 3 (from "## 2. SDK" to "## 4. Craft toolkit"). Budget: 30K chars in all; HANDOFF
-alone <= 4K, since every session rewrites it. tests/test_doc_budget.py holds both.
+That is AGENTS.md (through CLAUDE.md) and `kinetix start`'s reply, nothing else: cost is context
+times turns, so these chars are paid on every turn of every film. The old path was 29,877 chars
+and sent agents on to ~60K more. tests/test_doc_budget.py holds the budget.
 """
 
-import subprocess
-import sys
-from collections.abc import Callable
+from __future__ import annotations
+
+import random
 from pathlib import Path
 
+from kinetix import start
+
 ROOT = Path(__file__).resolve().parent.parent
-BUDGET = 30_000
+BUDGET = 18_000
 HANDOFF_BUDGET = 4_000
+ROUTES = ("footage", "photos", "talk", "lyric", "nothing")
 
 
-def preread(read: Callable[[str], str]) -> dict[str, int]:
-    play = read("EDIT_PLAYBOOK.md")
-    skill = read("SKILL.md")
-    parts = {
-        "AGENTS.md": read("AGENTS.md"),
-        "HANDOFF.md": read("HANDOFF.md"),
-        "WORKFLOW.md": read("WORKFLOW.md"),
-        "PLAYBOOK card": play[: play.index("\n---", play.index("## THE CARD"))],
-        "SKILL 2+3": skill[skill.index("## 2. SDK") : skill.index("## 4. Craft toolkit")],
-    }
-    return {name: len(text) for name, text in parts.items()}
-
-
-def reader(ref: str | None) -> Callable[[str], str]:
-    def from_tree(name: str) -> str:
-        return (ROOT / name).read_bytes().decode("utf-8").replace("\r\n", "\n")
-
-    def from_git(name: str) -> str:
-        shown = subprocess.run(
-            ["git", "show", f"{ref}:{name}"], cwd=ROOT, capture_output=True, check=True
-        )
-        return shown.stdout.decode("utf-8").replace("\r\n", "\n")
-
-    return from_git if ref else from_tree
+def preread() -> dict[str, int]:
+    """Doc -> chars; the longest route stands for the brief."""
+    docs = {n: len((ROOT / n).read_text(encoding="utf-8")) for n in ("AGENTS.md", "CLAUDE.md")}
+    always = sum(len(start._part(p)) for p in ("mind", "sdk", "world", "sound", "loop"))
+    hand = max(len(start.deal(random.Random(seed))) for seed in range(20))
+    return docs | {"start": always + hand + max(len(start._part(f"route_{r}")) for r in ROUTES)}
 
 
 if __name__ == "__main__":
-    sizes = preread(reader(sys.argv[1] if len(sys.argv) > 1 else None))
+    sizes = preread()
     for name, size in sizes.items():
         print(f"{name:14} {size:6}")
     total = sum(sizes.values())

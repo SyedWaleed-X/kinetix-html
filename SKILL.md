@@ -5,6 +5,9 @@ description: Make video edits with KinetixHTML — analyze clips, then write a b
 
 # KinetixHTML skill
 
+**Making a film? Run `uv run --no-sync kinetix start "<their words>" <edit folder>` and work from its
+reply.** This file is the full SDK reference: open the one section you need.
+
 An edit is **code you write for this one video**: an `edit.html` with ordinary HTML/CSS
 for type and layout, JS for timing, and GLSL for looks. There are no presets. The runtime
 makes it deterministic, fast to render, and cheap to re-render after changes.
@@ -125,10 +128,8 @@ exists before `K.edit`, so it can size the edit).
    "[0, 0.5, 1]"`), a GSAP title. It lints 100.
    Export it (~10 s from clips to MP4), look, then rewrite what is generic: the idea, the
    title, the footage choices, the look. A draft is a floor.
-2. Write `EDIT_PLAN.md` in the edit folder first (WORKFLOW: arc, look, motif, a moments table
-   with each moment's why). Plan the contrast before the effects: where it breathes, where it
-   hits. Write the cut list as data: `[editSeconds, clip, sourceSeconds]`, cuts on drops/beats.
-   When a frame check changes a cut or shader, change its EDIT_PLAN.md row in the same step.
+2. Write `EDIT_PLAN.md` first: the idea in one sentence and a `| s | see | hear |` table that `review`
+   checks every second against. Contrast before effects: where it breathes, where it hits.
 3. Write `edit.html`. `render-frames` the frames that matter; for motion and timing,
    `export` then `inspect-frames out.mp4 "<hit-6>-<hit+20>:2"` and **look**.
 4. Re-export after every change: only the 1-second segments whose draw commands changed
@@ -602,8 +603,6 @@ is a pure function of its progress; unknown names fail loudly with the list.
 - **Camera cuts and motion blur:** motion blur includes the camera's move since the last frame:
   on the first frame after a hard camera cut set `motionBlur: false` (or it smears the jump).
 - **`w.writeOn`** is centred on its own ink; `.userData.size` = [w, h] px once fonts load.
-- **Sync of a bespoke edit:** write `{"cuts": [{"at": seconds}]}` and run
-  `bench/edit_meter.py out.mp4 --sync --cuts that.json` (Beat This! on the export).
 
 ### 6.12 Known traps (moved from WORKFLOW, 2026-12-14)
 - Swapped an image, SVG or font file, or changed the code behind a keyed `k.canvas`? The export

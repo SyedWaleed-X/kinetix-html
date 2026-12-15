@@ -3,54 +3,9 @@
 
 These are floors, not ceilings. If you know a better move, make it. Every rule has a reason, so break it when the reason points the other way, and do it on purpose. The user's instructions and assets always win.
 
-## THE CARD (read this first; open a section when your plan touches it)
-**The floor is a global phenomenon: every second breathtaking, not one or two moments.** Our
-last edits scored lint 100 and the user gave one 1.5/10. "It runs" is not "it is good".
-Never ship sloppy: fast and efficient, but look, test, re-look, and redo what is weak.
-0. **Plan before pixels; every choice has a why.** `<edit>/EDIT_PLAN.md` first, living, with its
-   effects ledger and words table (WORKFLOW "EDIT_PLAN.md"). A moment with no why is the weak spot.
-1. **Story first** (§1, §15): "the viewer should feel ___"; the song's "I" in one sentence; a
-   lyric-to-shot table before footage. A shot that contradicts its line is cut. One shot, one place.
-2. **Energy is measured, like sync** (§17). Run `bench/edit_meter.py out.mp4 --sections ...`.
-   Hype/AMV floors: >= 2.5 picture events/s, a 1 s window with motion >= 12, luma span >= 130 (a
-   real dark AND a real bright), the last section the most energetic. Quiet passages are short and
-   chosen; everything else moves.
-3. **Every shot moves on purpose** (§9, §17). Pick each shot's camera move from the family (punch
-   on a hit, whip out along its motion, decaying shake, speed ramp into the key frame, drift on a
-   hold): >= 3 different moves per 10 s. One slow push on most shots is a slideshow. The bar's pulse
-   gets one visible signature on every hit, scaled by section; the full stack only on drops.
-4. **Words: right, on time, and ALL of them** (§15). Confirm the text (stem ASR vs published; the
-   user wins), force-align, then GENERATE the on-screen word list from the aligned file by code,
-   never by hand. Every sung word in the window reads >= 0.3 s from its onset ±1 frame; no line
-   closes on a cut before its last word; skip a line only as a written choice in the words table.
-   The meter's `--words/--shown` coverage must pass.
-5. **Type is designed per moment, not a subtitle track** (§7, §17). A size ladder: hook words big on
-   drops, quiet lines small and tracked; placed in the shot's quiet area; 4-6 behaviours chosen by
-   meaning; whole short lines beat half-built ones held across cuts. Nothing clipped by the frame;
-   a matte never hides a letter of the hero word.
-6. **Sync truth comes from a trained tracker, checked on the export** (§18): Beat This! beats and
-   downbeats, never a hand-fit grid (one was half a beat out and passed every check). Drops on the
-   downbeat where the sub enters; inserts pre-lap with their sound on the beat. Ship gate:
-   `edit_meter.py out.mp4 --sync --cuts timeline.json` >= 85 % of cuts within 1 frame.
-7. **One film, one light, one peak** (§16): the last drop is the maximum of motion, brightness,
-   saturation and loudness, measured. Withhold ONE thing for it, not everything. Grade with real
-   blacks and colour separation, never a lifted grey or sepia wash over every shot.
-8. **Look to invent, not to audit (§19).** Every shot's frames get an IDEA pass before and after
-   building: what is in this frame (light, eyes, mouth, motion, empty space, texture) and what
-   could be built from it right here? Write 2+ ideas per second, build the best.
-9. **Never hand back mediocre; watch as a viewer.** Watch EVERY frame of out.mp4 as a stranger
-   scrolling (would I stop, feel it, rewind?). Any second under 9 is redone with a new idea (not a
-   stronger move), exported and watched again. "The tools can't" counts only after two other ideas
-   the tools CAN sell were tried. Meters are the minimum, never the verdict.
-10. **Space and a signature are the floor, asked or not** (§20, SKILL §6.10-11, `examples/ash`):
-   `kinetix depth` on the shots you build on, a `k.move` per shot, light in depth, and per section
-   one moment built from its own passes (`depth` blade, `hold`, `mosh`, `w.dust`, `w.footage`, `w.shatter`,
-   `w.writeOn`, type behind a matte). Stock transitions only where the story turns. "Does a
-   template pack have this?" Yes = replace it. Review: `flat_edit`, `no_signature`.
-11. **Every second is intended, then checked.** EDIT_PLAN's seconds table says what each second
-   gives the viewer. After export: `bench/edit_meter.py out.mp4 --genre hype|calm|ad|talk|story
-   --intent EDIT_PLAN.md --watch w.png` (fails `no_hook`, `dead_seconds`, `flat_stretch`,
-   `unplanned_seconds`); read w.png row by row: a second that misses or repeats is rebuilt.
+**Making a film? `kinetix start` is the brief; this book is the reference behind it.** Open one section
+when a question comes up (cutting 3, rhythm 4, type 7, transitions 8, colour 10, sound 11, edit types 12,
+lessons paid for 15-18, 3D and light 20, trustworthy words 22). Never read it whole.
 
 ---
 
@@ -511,8 +466,8 @@ over lint 100.
    edits and use none of them. Four of our five edits put a giant word behind the same titan.
    Examples in SKILL and here are examples, not the house style.
 9. **Subtract last, above the floor.** Before shipping, remove one word, one effect and one sound
-   from every section and compare; keep the quieter version only if it still clears the Card 2
-   energy floors and the Card 4 coverage. (Truth-bench: subtraction with no floor gave a dead edit.)
+   from every section and compare; keep the quieter version only if it still clears the
+   energy floors of §17 and every sung word. (Truth-bench: subtraction with no floor gave a dead edit.)
 10. **Check the layout of type as boxes**: nothing over an iris, no two words overlapping unless
     stacked on purpose, margins >= 5 %, no ghost of the subject through its own matte.
 
@@ -553,9 +508,9 @@ user picks (measure, keep the numbers, delete the media).
    every word, words accumulating one at a time, so most frames showed half a line ("THEN NO",
    "if i can't"). "THEN NO ONE CAN" ran off the right edge. The hero BURN sat behind the hood's
    matte and read "BU RN".
-6. **Withhold-everything.** Card rules (withhold until D3, subtract last, hard cuts by default,
+6. **Withhold-everything.** Rules (withhold until D3, subtract last, hard cuts by default,
    one element on ordinary beats) all push one way; no rule pushed back. Each was right alone;
-   together, with no floor, they produced timidity. The floors (Card 2) are the counterweight.
+   together, with no floor, they produced timidity. The floors (§17) are the counterweight.
 7. **Effects at invisible strength.** Shimmer displaced 0.007 UV, the embers were a few pixels:
    at sheet size neither exists. An effect a viewer cannot see at phone size is not an effect.
 
@@ -677,7 +632,6 @@ The plan's ledger says, per construction, what makes it new and what it replaced
 that writes "whip" or "zoom" there has not finished planning.
 
 **6. Think on the page, then build, then look, then change.**
-- The plan argues options for every moment (WORKFLOW).
 - After each export, look at the frames that matter at full rate, write what is weak in the
   living plan, and fix the biggest weakness before polishing anything else.
 
@@ -782,45 +736,6 @@ behind the subject turns over first; the drop of ASH: "his world catches fire, t
 One signature per edit section. Grade in one `s.post` for every shot (lens transitions forbid a
 per-draw shader); keep each shot's own colour (ACES shoulder + split tone), never one orange
 wash over a fire section (ASH's first grade did that: every shot looked the same).
-
----
-
-## 21. ANY GENRE FROM A VAGUE PROMPT (the floor holds; the signature changes, 2026-12-14)
-**Turn the vague ask into a brief first** (in EDIT_PLAN, 5 lines): who watches, on what screen,
-the one feeling they leave with, the one sentence they repeat to a friend, the length the
-platform rewards. Then build to that, not to the words of the request.
-**Psychology every genre uses:** a pattern interrupt in the first second (motion + sound + a
-question the viewer wants answered); open loops (show the payoff's edge, close it later);
-contrast before every peak (quiet -> loud, dark -> light, slow -> fast); the peak-end rule (the
-strongest moment last, a clean ending: people remember those two); faces and eyes hold
-attention, and a gaze leads the next cut; rhythm the body can predict, then one surprise.
-**Podcast / interview / talking head.** The words are the music: cut on breaths and stressed
-syllables (`captions` word times), never mid-word; `talk` cuts the air and fillers in one call
-(cuts snapped into silence) and hands back captions in edit time. Signature: the guest's strongest line as big
-3D type BEHIND them (roto matte, `k.world` letters or HTML at a z), landing on the stressed
-syllable; a `w.footage` push or a depth punch-in on the hook word; B-roll (`fetch`) the instant a
-thing is named. Hooks: open on the best 3 s line, not on "hi". Sound: `sfx:whoosh` low under
-punch-ins, a `music:chill` bed ducked under speech (k.audio gain stops), silence before the line
-that matters.
-**Photos (client, brand, property, hospital, product).** A still is a shot you have not moved
-through yet: `kinetix depth` each photo, `w.footage` it, a `k.move` per photo (arc, dolly,
-vertigo on the hero), light in depth (dust in a sunbeam, bokeh at night), `depth` blade or `hold`
-between rooms. Order is a story (arrive -> people -> the craft -> the result -> the brand);
-type is designed (a size ladder, the brand's own font if supplied); real blacks even when the
-brand is white. Sound: `music:bright` or `music:epic` at the brand's pace, `sfx:` on reveals.
-Never Ken Burns on a flat card: the floor is 2.5D. Source quality: `fetch` returns a contact
-sheet: pick the sharpest, >= 1080 px on the short side for a hero (provider=wikimedia 1920 px).
-**From nothing (stickman, explainer, logo, kinetic type).** Everything is code, so make it
-alive: characters on a skeleton (`K.rig`, SKILL 6.13: poses keyed per beat, bent limbs, smears),
-anticipation-action-follow through on every move, squash and stretch, impact frames (one white frame, a shake, `sfx:impact`),
-camera moves in `k.world` even on 2D art (layers at z), particles on hits, a motif that returns.
-Write the beat sheet against a `music:` cue's exact beats (beat i = i * 60 / bpm). Sound design
-is half of it: a hit for every contact, whooshes on fast moves, a riser into the climax.
-The energy floor holds for animation too: picture events are cuts, impact frames, camera snaps
-and flashes, so a fight shot as one long take needs 2-3 of those a second (a cold agent's ink
-duel measured 0.87/s: beautiful and slow). The quietest stretch is short and chosen.
-**Judge every genre the same way:** watch out.mp4 as a stranger, second by second (Card 9); ask
-of each signature "does a template pack have this?" (Card 10); a weak second gets a new idea.
 
 ---
 

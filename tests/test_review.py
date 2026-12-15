@@ -86,6 +86,7 @@ def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> N
     flagged = [m for m in first.moments if m.flagged]
     assert flagged and flagged[0].why == "finding: low_contrast" and flagged[0].frame < 30
     assert len(json.dumps(to_jsonable(first))) < 4000
+    assert first.watched.sheets and Path(first.watched.sheets[0]).is_file()
     grid = cv2.imread(first.sheet)
     drawn = cv2.imread(first.map)
     assert grid is not None and drawn is not None
@@ -98,7 +99,7 @@ def test_review_looks_where_it_matters_and_reports_what_changed(edit: Path) -> N
     assert kept is not None and kept["score"] == first.score and not kept["stale"]
     low = [f for f in kept["findings"] if f["rule"] == "low_contrast"]
     assert flagged[0].frame in [f["frame"] for f in low] and low[0]["fix"]
-    # In time order; the whole edit's own findings (no frame: flat_edit, system_font) last.
+    # In time order; the whole edit's own findings (no frame: system_font) last.
     frames = [f["frame"] for f in kept["findings"]]
     timed = [f for f in frames if f is not None]
     assert timed == sorted(timed) and frames == timed + [None] * (len(frames) - len(timed))
@@ -224,17 +225,9 @@ def test_notes_come_first_and_notes_on_one_frame_share_a_tile() -> None:
     assert all(m.frame != 401 for m in picked), "a finding a frame from a note adds no tile"
 
 
-def test_the_living_plan_is_checked_against_the_code_it_explains(tmp_path: Path) -> None:
-    import os
-
-    (tmp_path / "edit.html").write_text("<p>", encoding="utf-8")
+def test_an_edit_without_a_plan_is_told_so(tmp_path: Path) -> None:
     assert review.plan_note(tmp_path).startswith("no EDIT_PLAN.md")
-    plan = tmp_path / review.PLAN_FILE
-    plan.write_text("# arc", encoding="utf-8")
-    old = plan.stat().st_mtime - 60
-    os.utime(plan, (old, old))
-    assert "older than edit.html" in review.plan_note(tmp_path)
-    plan.write_text("# arc, updated with the fix", encoding="utf-8")
+    (tmp_path / review.PLAN_FILE).write_text("# arc", encoding="utf-8")
     assert review.plan_note(tmp_path) == ""
 
 

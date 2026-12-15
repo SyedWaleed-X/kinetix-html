@@ -23,10 +23,6 @@ WEIGHTS: dict[str, tuple[int, int]] = {
     "system_font": (10, 10),
     "one_ease": (5, 5),
     "opacity_only": (3, 12),
-    # The floor (PLAYBOOK Card 10): a music edit with no space at all, or with nothing built
-    # from its own passes, is a template edit however clean its cuts.
-    "flat_edit": (12, 12),
-    "no_signature": (10, 10),
     # Safety, not taste: one strobe costs as much as the worst taste rule.
     "strobe": (30, 30),
     "low_contrast": (6, 18),
@@ -450,52 +446,6 @@ def code(source: str, library: frozenset[str]) -> list[Finding]:
 
 
 # Space: a camera that moves through the shot, a layer in depth, a world.
-_SPACE = re.compile(
-    r"\bs\.camera\(|\bk\.(?:move|world|transition|cube|flip|orbit|ring)\(|\bw\.reel\(|[{,]\s*(?:z|rx|ry)\s*:"
-)
-# Signatures built from the edit's own passes (depth, mattes) or its own pixels.
-_SIGNATURE = re.compile(
-    r"\bw\.(?:footage|reel|dust|shatter|writeOn|letters)\(|k\.transition\([^)]*['\"](?:depth|hold|mosh)['\"]"
-    r"|['\"](?:depth|hold|mosh)['\"]\s*,\s*\{\s*(?:depth|matte|flow)|\bmatte\s*:|\bkx_depth\w*\("
-)
-_FOOTAGE = re.compile(r"\bk\.video\(|\bw\.(?:video|footage|reel|dust|shatter)\(")
-_COMMENT = re.compile(r"/\*.*?\*/|(?<![:'\"])//[^\n]*", re.S)
-
-
-def dimension(source: str) -> list[Finding]:
-    """The floor every music edit meets unasked (EDIT_PLAYBOOK Card 10): space, and at least one
-    signature moment built from its own depth/matte passes. Comments do not count."""
-    code = _COMMENT.sub("", source)
-    found: list[Finding] = []
-    # Made from nothing, the camera may live in the edit's own canvas or SVG code (a cold ink
-    # fight moved its camera in a 2D canvas and was flagged, then added moves just to pass,
-    # 2026-12-14): there the meter's measured motion per second judges it, not this regex.
-    if _FOOTAGE.search(code) and not _SPACE.search(code):
-        found.append(
-            Finding(
-                "flat_edit",
-                None,
-                "no space anywhere: no camera move, no layer in depth, no world (a flat slideshow)",
-                "k.move(name, p) per shot into s.camera; kinetix depth on your best shots and "
-                "w.footage for real 3D; light in depth (PLAYBOOK Card 10, SKILL §6.10-11)",
-            )
-        )
-    # Made from nothing (no footage at all): every picture is built in code, so there is no
-    # stock move to fall back on and no pass to build from; space alone is the floor there
-    # (a cold agent's ink stickman short was flagged, 2026-12-14).
-    if _FOOTAGE.search(code) and not _SIGNATURE.search(code):
-        found.append(
-            Finding(
-                "no_signature",
-                None,
-                "no moment built from this edit's own passes: only stock moves a template has",
-                "one per section from depth/mattes: the 'depth' blade transition, w.dust, "
-                "w.footage, w.shatter, w.writeOn, type behind a roto matte (example: examples/ash)",
-            )
-        )
-    return found
-
-
 def score(findings: list[Finding]) -> int:
     """100 minus capped penalties per rule."""
     cost: dict[str, int] = {}

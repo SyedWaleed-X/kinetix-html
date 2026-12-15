@@ -57,6 +57,7 @@ from kinetix import (
 from kinetix import style as style_pass
 from kinetix import talk as talk_pass
 from kinetix import voice as voice_pass
+from kinetix import watch as watch_pass
 from kinetix.depth import Depth
 from kinetix.errors import KinetixError
 from kinetix.export import Export
@@ -1383,7 +1384,7 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
             if heard is not None and heard.steady is not None
             else f"the audio has no steady pulse ({clarity:.2f} of onsets on the beat grid; music "
             f"is >= {taste.PULSE_MIN}): speech or free time, so beat and drop rules skipped; "
-            "music? check sync with bench/edit_meter.py out.mp4 --sync --cuts (Beat This!)"
+            "music? check its beats: `kinetix analyze` on the song"
         )
         beats, drops, firm, soft = [], [], [], []
     library = frozenset(f.family for f in vendor.load_manifest().fonts)
@@ -1391,7 +1392,6 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
     findings = (
         taste.rhythm(picture.cuts, beats, firm, picture.motion, fps, soft)
         + taste.code(source.read_text(encoding="utf-8"), library)
-        + (taste.dimension(source.read_text(encoding="utf-8")) if beats else [])  # music only
         + taste.strobe([list(row) for row in picture.luma], fps)
         + taste.contrast(samples, fps)
         + taste.type_over_face(samples, fps)
@@ -1430,6 +1430,7 @@ class Review:
     findings: list[taste.Finding]  # in the window, worst first, at most 8
     moments: list[review_pass.Moment]  # the sheet's tiles, in time order: frame + why
     sheet: str  # PNG: the moments as a labelled grid, findings framed in red
+    watched: watch_pass.Watched  # every second of the file as a viewer meets it, and its level
     map: str  # PNG: the whole edit on one axis: shots, beats, drops, energy, motion, type,
     # findings, changed segments; ticks mark the sheet's moments
     changed_s: list[tuple[float, float]]  # [start, end) seconds re-rendered since last review
@@ -1541,10 +1542,12 @@ def _timeline_starts(source: Path, fps: float) -> list[tuple[int, int]]:
 
 
 def review(edit: str, start: int = 0, end: int = 0) -> Review:
-    """Judge and look in ONE call: exports (only changed 1 s segments render), lints
-    the MP4 (off-beat cuts, dead drops, unreadable type, type over faces, strobing; a fix
-    per finding) and returns `sheet` (up to 24 frames that matter, findings framed red) and
-    `map` (the whole edit on one axis): read both. "cut #i" and each moment's `cut` are
+    """Export, watch and judge in ONE call (only changed 1 s segments render; out.mp4 is the
+    deliverable). Look at every picture in `watched.sheets`: the whole film, each second under
+    what EDIT_PLAN.md promised there; `watched` also names dead, flat, repeated and unplanned
+    seconds and the loudness fix. `findings`: off-beat cuts, dead drops, unreadable type, type
+    over faces, strobing, each with a fix; `sheet` shows them framed red. `map`: the edit on
+    one axis. "cut #i" and each moment's `cut` are
     /cuts/i in timeline.json. `directives`: what a person asked for in the Studio (their
     frame first on the sheet, their box outlined): do it, then patch file="directives.json"
     /notes/<i>/done = true and /notes/<i>/reply. `changed_s`: what re-rendered. start/
@@ -1656,12 +1659,16 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     if not type_path.is_file():
         with cache.atomic_output(type_path) as tmp:
             tmp.write_text(json.dumps(boxes, separators=(",", ":")), encoding="utf-8")
+    plan_file = source.parent / review_pass.PLAN_FILE
+    intent = plan_file.read_text(encoding="utf-8") if plan_file.is_file() else ""
+    identity = cache.key_of("film", plan.segments, plan.audio)
     return Review(
         score=judged.lint.score,
         counts=judged.lint.counts,
         findings=inside[:REVIEW_FINDINGS],
         moments=moments,
         sheet=str(sheet_path),
+        watched=watch_pass.watch(Path(judged.lint.export), intent, identity),
         map=str(map_path),
         changed_s=[(round(a / fps, 2), round(b / fps, 2)) for a, b in changed[:20]],
         directives=asked,
@@ -2296,4 +2303,44 @@ def fetch(
         notes=result.notes,
         seconds=round(time.perf_counter() - started, 3),
         sheet=str(previews) if previews else "",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Gathered:
+    files: list[str]  # "#n path (size)", n as on the sheet; paths relative to the edit
+    sheet: str  # PNG of every file that has a picture: look, keep what earns its place
+    notes: list[str]
+    seconds: float
+
+
+def gather(
+    edit: str, wants: str, kind: str = "image", take: int = 2, attribution: bool = True
+) -> Gathered:
+    """Everything a film needs from the world, in ONE call: wants = things separated by ";"
+    ("tin robot; alarm clock; crumpled paper texture"), kind image|video|audio. Finds and
+    downloads the best `take` of each (Wikimedia, Openverse, Archive; CC0, PD and CC BY, all
+    credited in CREDITS.txt) into <edit>/assets/ and returns one picture of them all. Plain two
+    word wants find most. attribution=false: only what needs no credit. `fetch` searches one
+    thing at a time, with a choice of hits. ~1-3 s a want, then cached.
+    """
+    started = time.perf_counter()
+    asked = [want.strip() for want in wants.split(";") if want.strip()]
+    if not 0 < len(asked) <= fetch_pass.WANTS:
+        raise KinetixError(
+            f"{len(asked)} wants", fix=f'1 to {fetch_pass.WANTS}, e.g. "tin robot; alarm clock"'
+        )
+    folder = Path(edit).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    got, notes = fetch_pass.gather(asked, kind, folder, max(1, min(take, 4)), attribution)
+    pictures = fetch_pass.contact_sheet([file.hit for file in got])
+    return Gathered(
+        files=[
+            f"#{n} {file.path.relative_to(folder).as_posix()}"
+            + (f" ({file.width}x{file.height})" if file.width else "")
+            for n, file in enumerate(got, 1)
+        ],
+        sheet=str(pictures) if pictures else "",
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
     )
