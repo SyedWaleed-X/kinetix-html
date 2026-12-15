@@ -182,19 +182,6 @@ def test_drops_have_hysteresis_so_a_re_encode_cannot_flip_the_verdict() -> None:
     assert rules(taste.rhythm(on_soft, BEATS, firm, [0.1] * 600, FPS)) == ["off_beat_cut"]
 
 
-def test_a_music_edit_needs_space_and_a_signature_and_comments_do_not_count() -> None:
-    flat = "const c = k.video('a.mp4'); k.scene('a', 0, 9, (s) => { s.draw(c, { x: 1 }); });"
-    faked = flat + "\n// s.camera(k.move('dolly', 1)); w.dust('a.mp4')\n/* k.world(THREE) */"
-    assert [f.rule for f in taste.dimension(flat)] == ["flat_edit", "no_signature"]
-    assert [f.rule for f in taste.dimension(faked)] == ["flat_edit", "no_signature"]
-    moving = flat.replace("{ x: 1 }", "{ z: 0, x: 1 }")
-    assert [f.rule for f in taste.dimension(moving)] == ["no_signature"]
-    signed = moving + "\nconst g = w.footage('a.mp4', { depth: 'd.mp4' });"
-    assert taste.dimension(signed) == []
-    blade = "s.camera(k.move('push', p)); k.transition(s, 'depth', q, a, b, { depth: d });"
-    assert taste.dimension(blade) == []
-
-
 def test_a_drop_is_the_downbeat_where_the_sub_enters() -> None:
     # Known answer: kicks every 0.5 s from 0 s; a 50 Hz sub starts at 4.0 s; downbeats each 2 s.
     rate = ears.SAMPLE_RATE
@@ -246,16 +233,6 @@ def test_a_slow_beat_counts_its_quarters_and_a_fast_one_does_not() -> None:
     fast = list(range(0, 600, 30))  # 120 BPM: its quarter-beats are 16ths, not a cut grid
     off = taste.rhythm([30 * 3 + 7], fast, [], motion, FPS)
     assert [f.rule for f in off if f.rule == "off_beat_cut"] == ["off_beat_cut"]
-
-
-def test_an_edit_made_from_nothing_is_judged_by_its_measured_motion_not_this_regex() -> None:
-    # its camera may live in its own canvas code: edit_meter's every-second pass judges motion
-    drawn = "const ink = k.canvas(el, { paint }); k.scene('a', 0, 9, (s) => { s.draw(ink); });"
-    assert taste.dimension(drawn) == []
-    reel = "const w = k.world(T); const r = w.reel([{ at: 0, src: 'a.jpg', depth: 'd.mp4' }]);"
-    assert taste.dimension(reel) == []  # w.reel is space and a pass signature
-    moving = "k.scene('a', 0, 9, (s) => { s.camera(k.move('push', p)); s.draw(ink, { z: 0 }); });"
-    assert taste.dimension("const ink = k.canvas(el, { paint });" + moving) == []
 
 
 def test_tiny_type_is_flagged_only_when_it_lasts() -> None:

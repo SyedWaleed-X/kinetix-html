@@ -1,0 +1,28 @@
+# Forms: what the film is made OF. `start` deals three, because left alone every agent builds
+# glowing type in a black void. Take one, cross two, or beat them.
+- cut paper on a table: layers with real shadows, 12 fps hands-on motion, torn edges
+- ink and brush on fibre paper: lines draw themselves, wet edges bleed, mistakes stay
+- one room, one locked camera: only the light and the objects change
+- a real photograph that comes alive: depth, relit lamps, things drawn onto it
+- archive film and engravings, cut like a thriller
+- a tiny diorama: tilt-shift focus, toy light, a visible table edge
+- risograph print: two inks, misregistration, halftone, flat shapes
+- a night drive: one light source that moves and shows only what it passes
+- chalk on a blackboard: smears, erasing, the dust falls
+- a screen as a stage: windows, cursors, typing, notifications with opinions
+- a technical drawing: blueprint lines, dimensions that argue back, then it stands up in 3D
+- clay or felt: soft lumpy 3D, fingerprints, stepped motion, warm key light
+- macro only: nothing wider than a thumb; texture fills the frame
+- straight down from above: a table, a city, a plate; things enter from the edges
+- one unbroken shot: no cuts at all; the world rearranges around the camera
+- silhouettes against one huge changing sky
+- stained glass or mosaic: leads, coloured light on the floor, it can shatter
+- a specimen drawer: pinned things, labels, glass reflections, one empty pin
+- thermal, x-ray or night-vision camera: the picture shows what eyes cannot
+- a flip-book or a margin doodle in a real notebook
+- a theatre: painted flats, visible ropes, a spotlight that is late
+- bright noon colour: white ground, hard sun shadows, no glow anywhere
+- type as architecture: words are buildings, the camera walks between them
+- a single continuous line that draws everything in the film
+- split screen that behaves like one space: things cross the border
+- security-camera or dashcam deadpan: timecode, wide, bad lens, perfect timing

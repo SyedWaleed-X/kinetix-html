@@ -278,18 +278,11 @@ def cut_at(frame: int, starts: list[tuple[int, int]]) -> int:
 
 
 def plan_note(folder: Path) -> str:
-    """A review note when the edit's living plan is missing or older than the code and data
-    it explains (EDIT_PLAYBOOK Card 0): intent and pixels must not drift apart. "" = in step."""
-    plan = folder / PLAN_FILE
-    if not plan.is_file():
-        return (f"no {PLAN_FILE}: write the arc, look, motif and each moment's why before "
-                "building (WORKFLOW stage 4)")  # fmt: skip
-    built = [folder / n for n in ("edit.html", "timeline.json") if (folder / n).is_file()]
-    newer = [f.name for f in built if f.stat().st_mtime > plan.stat().st_mtime + 1.0]
-    if newer:
-        return (f"{PLAN_FILE} is older than {' and '.join(newer)}: update the moments you "
-                "changed and why (living plan)")  # fmt: skip
-    return ""
+    """A note when the edit has no plan to be judged against, else "". (It once nagged about a
+    plan older than the code: agents silenced it with `touch`, so it proved nothing.)"""
+    if (folder / PLAN_FILE).is_file():
+        return ""
+    return f"no {PLAN_FILE}: without its `| s |` table no second can be checked against intent"
 
 
 STATE_BEGIN = "<!-- kinetix:state (written by review; edit outside these markers) -->"
@@ -299,7 +292,7 @@ STATE_END = "<!-- /kinetix:state -->"
 def checkpoint(folder: Path, lines: list[str]) -> Path:
     """Write the edit's state into its README.md between the STATE markers, keeping every
     other line as the person or agent wrote it. A fresh agent resumes from this file under
-    ~200K context instead of replaying a long session (WORKFLOW rule 5)."""
+    ~200K context instead of replaying a long session."""
     readme = folder / "README.md"
     block = "\n".join([STATE_BEGIN, *lines, STATE_END])
     text = readme.read_text(encoding="utf-8") if readme.is_file() else f"# {folder.name}\n"

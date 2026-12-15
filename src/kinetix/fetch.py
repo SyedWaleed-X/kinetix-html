@@ -19,12 +19,14 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
+from itertools import zip_longest
 from pathlib import Path
 
 import numpy as np
@@ -871,8 +873,12 @@ def credit_line(rel: str, hit: Hit) -> str:
     return f'{rel}: "{hit.title}"{by}, {provider}, {licence}, {hit.page}'
 
 
-def download(hit_id: str, folder: Path) -> Download:
-    """The file for a search hit, in `folder/assets/<provider>/`, credited in CREDITS.txt."""
+_CREDITS_LOCK = threading.Lock()  # `gather` downloads in parallel into one CREDITS.txt
+
+
+def download(hit_id: str, folder: Path, name: str = "") -> Download:
+    """The file for a search hit, as `folder/assets/<name>` (default: by provider and id),
+    credited in CREDITS.txt."""
     match = ID_RE.match(hit_id.strip())
     if not match:
         raise KinetixError(
@@ -909,19 +915,20 @@ def download(hit_id: str, folder: Path) -> Download:
         cached = False
     with content.open("rb") as head:
         ext = sniffed_ext(head.read(16), hit.ext)
-    rel = f"assets/{provider}/{kind}-{native}.{ext}"
+    rel = f"assets/{name or f'{provider}/{kind}-{native}'}.{ext}"
     target = folder / rel
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.is_file() or target.stat().st_size != content.stat().st_size:
         shutil.copyfile(content, target)
     line = credit_line(rel, hit)
     credits = folder / CREDITS
-    existing = credits.read_text(encoding="utf-8") if credits.is_file() else ""
-    if f"{rel}:" not in existing:
-        # Appended even where no attribution is owed: Pexels asks for credit when possible,
-        # and a person shipping the edit needs to know where every file came from.
-        with credits.open("a", encoding="utf-8", newline="\n") as out:
-            out.write(line + "\n")
+    with _CREDITS_LOCK:
+        existing = credits.read_text(encoding="utf-8") if credits.is_file() else ""
+        if f"{rel}:" not in existing:
+            # Appended even where no attribution is owed: Pexels asks for credit when possible,
+            # and a person shipping the edit needs to know where every file came from.
+            with credits.open("a", encoding="utf-8", newline="\n") as out:
+                out.write(line + "\n")
     width, height = image_size(target) if kind == "image" else (0, 0)
     return Download(target, hit, cached, line, width, height)
 
@@ -977,3 +984,43 @@ def contact_sheet(hits: list[Hit]) -> Path | None:
         tiles,
         columns=4,
     )
+
+
+WANTS = 12  # things asked for in one `gather`
+SHARP = 680  # px on the short side: softer than this reads as blurred in a 1080p frame
+
+
+def _best(want: str, kind: str, take: int, attribution: bool) -> list[Hit]:
+    """Sharp hits first, in relevance order (unknown sizes pass). Pictures alternate between
+    Commons (1920 px, but its search reads descriptions: "black cat" found a portrait on black)
+    and Openverse (1024 px, closer matches), so one look shows both kinds of wrong."""
+    asked = ("openverse", "wikimedia") if kind == "image" else ("",)
+    found = [search(want, kind, provider, attribution=attribution).hits for provider in asked]
+    mixed = [hit for pair in zip_longest(*found) for hit in pair if hit]
+    return sorted(mixed, key=lambda h: 0 < min(h.width, h.height) < SHARP)[:take]
+
+
+def gather(
+    wants: list[str], kind: str, folder: Path, take: int, attribution: bool
+) -> tuple[list[Download], list[str]]:
+    """The best ``take`` files for every want, downloaded as `<want>-1..`, and what went missing.
+    One want failing never costs the others."""
+
+    def one(want: str) -> tuple[list[Download], list[str]]:
+        got: list[Download] = []
+        missing: list[str] = []
+        try:
+            hits = _best(want, kind, take, attribution)
+        except KinetixError as exc:
+            return [], [f"{want}: {exc}"]
+        slug = re.sub(r"[^a-z0-9]+", "-", want.lower()).strip("-")[:40] or kind
+        for n, hit in enumerate(hits, 1):
+            try:
+                got.append(download(hit.id, folder, f"{slug}-{n}"))
+            except KinetixError as exc:
+                missing.append(f"{want}: {exc}")
+        return got, missing if got else [*missing, f"{want}: nothing found, try plainer words"]
+
+    with ThreadPoolExecutor(max_workers=WANTS, thread_name_prefix="kinetix-gather") as pool:
+        rows = list(pool.map(one, wants))
+    return [file for got, _ in rows for file in got], [m for _, missing in rows for m in missing]

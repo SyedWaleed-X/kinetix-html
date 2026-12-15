@@ -25,28 +25,14 @@ from kinetix.errors import EXPLAINED, KinetixError, explained
 from kinetix.mcp_auth import TOKEN_FILE, http_token, token_file
 
 INSTRUCTIONS = (
-    "KinetixHTML video editor: an edit is web code (HTML/CSS/JS/GLSL) rendered frame-exact "
-    "on the GPU; everything is cached by content. First plan only the stages THIS request "
-    "needs (WORKFLOW.md): inventory -> understand (captions song=true for lyrics) -> edit -> "
-    "review -> export; never move or rewrite the user's originals. The fast loop: `draft` "
-    "a folder of clips "
-    "(ingests it, cuts to the music, writes timeline.json + edit.html), then `review` (ONE "
-    "call: exports only changed 1 s segments, lints, returns a sheet of the frames that "
-    "matter and a map of the whole edit: read both), fix the worst thing with `patch` (JSON "
-    "Patch on timeline.json, ~10 ms; review's 'cut #i' and draft's cut_list '#i' are "
-    "/cuts/i; '/cuts/[drops]/whip' changes many at once; /cuts/i/fx is a shot's effect "
-    "stack, eases may be CSS cubic-bezier(), /sfx lists synthesised sound effects "
-    "(sfx:impact|sub|riser|whoosh|glitch?seconds=&seed=); a person's Studio notes come "
-    "first as review's `directives`: do them, then patch file=directives.json done+reply), "
-    "`draft` takes=3: three paces; settle a choice with `variants` (2-4 values side by "
-    "side), review again, `export` when done. Writing by hand instead: "
-    "`ingest` to see the footage, `new_edit`, SKILL.md (SDK + craft rules), `render_frames` "
-    "while writing. Passes for bigger looks: `rotoscope` (type behind a subject), `depth` "
-    "(fog, focus pulls), `flow` (slow motion that warps instead of ghosting), `captions` "
-    "(speech as timed phrases), `faces` (keep type off them), `match_cuts` (moves that carry "
-    "across a cut), `fetch` (stock footage, photos, sounds: search, then download by id into "
-    "assets/, credited; no key needed). Nothing built in is a ceiling: any shader, font or "
-    "JS library in the edit folder works."
+    "KinetixHTML video editor: a film is web code (HTML, canvas, GLSL, three.js) rendered "
+    "frame-exact on the GPU. Someone wants a film: call `start` first with their own words; its "
+    "reply is the whole brief (idea, SDK, loop), so read no other docs. Then `gather` pictures, "
+    "film and sounds, `depth` / `rotoscope` / `voice` / `captions` as the plan needs, write "
+    "edit.html, look with `render_frames`, and `review` (exports, watches and judges the file in "
+    "one call). `patch` changes timeline.json data; a person's Studio notes come back as review's "
+    "`directives`: do them first, then patch directives.json done + reply. Smaller jobs: "
+    "`ingest` (what is in a folder), `captions`, `rotoscope`. Originals are never written to."
 )
 
 
