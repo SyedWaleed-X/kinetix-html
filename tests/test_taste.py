@@ -266,3 +266,16 @@ def test_tiny_type_is_flagged_only_when_it_lasts() -> None:
     assert taste.tiny_type(tiny[:2], fps) == []  # a blink is not a label
     assert taste.tiny_type([{"frame": f, "glyph": 40 / 1080} for f in range(0, 30, 5)], fps) == []
     assert taste.tiny_type([{"frame": f, "glyph": 0} for f in range(0, 30, 5)], fps) == []
+
+
+def test_a_cut_where_no_beat_is_heard_is_not_off_it() -> None:
+    motion = [0.05] * 900
+    # 120 BPM at 60 fps, then 5 s of free singing, then the beat again
+    beats = [*range(0, 301, 30), *range(600, 900, 30)]
+    inside, outside = 437, 217  # 437: in the free stretch; 217: 7 frames off a steady beat
+    found = taste.rhythm([outside, inside], beats, [], motion, FPS)
+    assert [f.time_s for f in found if f.rule == "off_beat_cut"] == [round(outside / FPS, 3)]
+    # one missed beat is not free time: the cut is still judged
+    missed = [b for b in range(0, 900, 30) if b != 450]
+    late = taste.rhythm([457], missed, [], motion, FPS)
+    assert [f.rule for f in late if f.rule == "off_beat_cut"] == ["off_beat_cut"]

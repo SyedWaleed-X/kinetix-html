@@ -110,6 +110,9 @@ def visual_hit(motion: list[float], frame: int, tolerance: int, fps: float) -> b
     return max(near) >= max(3 * around, 0.005)  # floor: encoder noise is ~0.001-0.002
 
 
+FREE_GAP = 2.5  # a gap this many usual beats long is free time, not one or two missed beats
+
+
 def rhythm(
     cuts: list[int],
     beats: list[int],
@@ -142,7 +145,13 @@ def rhythm(
             else []
         )
         grid = sorted({*beats, *halves, *quarters, *drops, *(soft_drops or [])})
+        # Free time (a held chorus, a spoken bridge): the tracker hears no beat for longer than
+        # a missed one, so nothing there is off it (a 1905 quartet's rubato choruses, 2026-12-15).
+        usual = sorted(b - a for a, b in pairwise(beats))[(len(beats) - 1) // 2]
+        free = [(a + tol, b - tol) for a, b in pairwise(beats) if b - a > FREE_GAP * usual]
         for cut in cuts:
+            if any(a < cut < b for a, b in free):
+                continue
             if beats[0] - tol <= cut <= beats[-1] + tol and not _near(grid, cut, tol):
                 nearest = min(grid, key=lambda g: abs(g - cut))
                 found.append(
