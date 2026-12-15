@@ -26,6 +26,7 @@ from threading import Event
 from typing import TYPE_CHECKING, Any
 
 from kinetix import artefact, cache, mp4, paths, project, session, sfx
+from kinetix import proxy as proxy_pass
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import feed, require, run, run_bytes
@@ -63,14 +64,25 @@ _READY = """async () => {
     (error) => { window.__kxReady = String(error && error.message || error); });
 }"""
 READY_S = 180.0  # a 20-minute clip's first proxy build is ~51 s of it: generous, not endless
+PROXY_WAIT_S = 1200.0  # more, only while a proxy is visibly being built
 
 
 def _ready(page: Page) -> dict[str, Any]:
     """Wait for the edit to be ready, at most READY_S; its info, or a KinetixError."""
     _page_call(page, _READY)
-    deadline = time.monotonic() + READY_S
+    started = time.monotonic()
     while (state := page.evaluate("() => window.__kxReady")) is None:
-        if time.monotonic() > deadline:
+        waited = time.monotonic() - started
+        building = list(proxy_pass.BUILDING.values())
+        # A proxy build is progress, not a stall: wait for it, up to PROXY_WAIT_S more.
+        if waited > READY_S and (not building or waited > READY_S + PROXY_WAIT_S):
+            if building:
+                raise KinetixError(
+                    f"edit.html was not ready after {waited:.0f} s: still building "
+                    f"{', '.join(building)}",
+                    fix="cut the range the edit uses into its own file first "
+                    "(ffmpeg -ss <start> -to <end> -i long.mp4 -c copy clips/part.mp4)",
+                )
             raise KinetixError(
                 f"edit.html was not ready after {READY_S:.0f} s: a k.data, k.video or font "
                 "request never answered",

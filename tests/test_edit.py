@@ -285,3 +285,57 @@ def test_a_page_that_never_gets_ready_is_cut_off_and_the_session_lives_on(
         assert time.perf_counter() - started < 6
         shot = api.render_frames(str(fine), "0,10")
         assert Path(shot.path).is_file() and shot.frames == [0, 10]
+
+
+def test_a_proxy_being_built_is_waited_for_and_named_if_it_outlasts_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 17-minute source's first proxy outran the 180 s ready deadline and was killed (cold
+    podcast agent, 2026-12-15). Known answer: while a proxy is building the page is waited
+    for past the deadline; past the cap the error names the proxy, not a lost request."""
+    import time
+
+    from kinetix import proxy, serve, session
+
+    real_inside = serve.inside
+
+    def slow(root: Path, parts: list[str]) -> Path | None:
+        if parts[-1] == "slow.json":
+            time.sleep(4)  # past the 1 s deadline: a page waiting on a proxy
+        return real_inside(root, parts)
+
+    monkeypatch.setattr(serve, "inside", slow)
+    monkeypatch.setattr(export, "READY_S", 1.0)
+    monkeypatch.setitem(proxy.BUILDING, "k", "a 1080p proxy of long.mp4 (17.0 min)")
+    edit = make_edit(tmp_path / "slow", "const d = k.data('slow.json');\n" + basic())
+    (edit / "slow.json").write_text("{}", encoding="utf-8")
+    with session.activated():
+        assert api.render_frames(str(edit), "0").frames == [0]
+        monkeypatch.setattr(export, "PROXY_WAIT_S", 1.0)
+        later = make_edit(tmp_path / "later", "const d = k.data('slow.json');\n" + basic())
+        (later / "slow.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(KinetixError, match=r"still building a 1080p proxy of long\.mp4"):
+            api.render_frames(str(later), "0")
+
+
+def test_a_new_proxy_build_clears_the_temps_of_a_killed_one(tmp_path: Path) -> None:
+    from kinetix import cache, media, proxy
+
+    clip = tmp_path / "c.mp4"
+    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=1",
+           "-pix_fmt", "yuv420p", "-y", str(clip)]  # fmt: skip
+    import subprocess
+
+    subprocess.run(cmd, check=True)
+    info = media.probe(clip)
+    key = proxy._key(info, 180, "")
+    orphan = cache.folder("proxy") / f".{key}.abcdef012345.tmp.h264"
+    orphan.write_bytes(b"half a proxy")
+    other = cache.folder("proxy") / ".zzz.abcdef012345.tmp.h264"
+    other.write_bytes(b"another key's temp: not ours to delete")
+    try:
+        proxy.build_proxy(info, height=180)
+        assert not orphan.exists() and other.exists()
+        assert proxy.BUILDING.get(key) is None  # done: nothing left to wait for
+    finally:
+        other.unlink(missing_ok=True)

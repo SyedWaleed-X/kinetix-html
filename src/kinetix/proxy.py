@@ -20,7 +20,8 @@ import json
 import mmap
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -223,6 +224,21 @@ def cached_proxy(info: MediaInfo, *, height: int = 720) -> Proxy | None:
     return None
 
 
+# Proxies being built right now, by name: a page waiting on one is making progress, not
+# stalled (a 17-minute 1080p60 source took > 3 min; the 180 s ready deadline killed it and
+# left a 2 GB temp behind: cold podcast agent, 2026-12-15).
+BUILDING: dict[str, str] = {}
+
+
+@contextmanager
+def _building(key: str, what: str) -> Generator[None]:
+    BUILDING[key] = what
+    try:
+        yield
+    finally:
+        BUILDING.pop(key, None)
+
+
 def build_proxy(
     info: MediaInfo, *, height: int = 720, encoder: hardware.EncoderSpec | None = None
 ) -> Proxy:
@@ -250,11 +266,18 @@ def build_proxy(
                     Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True
                 )
 
+        # A build killed mid-way (its process ended) leaves temps no one will rename: we hold
+        # this key's lock, so every temp of it is an orphan.
+        for orphan in cache.folder("proxy").glob(f".{key}.*.tmp*"):
+            orphan.unlink(missing_ok=True)
+        minutes = info.duration_s / 60
+        what = f"a {target_h}p proxy of {Path(info.path).name} ({minutes:.1f} min)"
         ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
         spec = encoder or _detected_encoder(ffmpeg)
         note, decode = "", "software"
         started = time.perf_counter()
         with (
+            _building(key, what),
             cache.atomic_output(stream) as tmp_stream,
             cache.atomic_output(thumb) as tmp_thumb,
             cache.atomic_output(audio) as tmp_audio,
