@@ -10,7 +10,7 @@ adds what a file alone cannot say: each sound is rebuilt by the export's rules, 
 the voice against everything else" is a measurement, not a guess. The rebuilt mix is checked
 against the file first; where the file holds something else, nothing is claimed from it.
 
-Every threshold was set on sounds broken on purpose (bench/ear_breaks.py: 13 films, 18 defects,
+Every threshold was set on sounds broken on purpose (bench/ear_breaks.py: 13 films, 23 defects,
 2-3 severities). What the numbers cannot hear (is the music any good?) is not claimed.
 """
 
@@ -20,17 +20,17 @@ import re
 import wave
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.ndimage import uniform_filter1d
 from scipy.sparse import csr_array
 
-from kinetix import sfx, watch
+from kinetix import cache, media, sfx, watch
 from kinetix.errors import KinetixError
-from kinetix.export import EDGE_FADE_S, LIMIT
+from kinetix.export import EDGE_FADE_S
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
 
@@ -67,9 +67,7 @@ class Stem:
     wav: np.ndarray  # (2, samples) float32
 
 
-def placed_from_tracks(
-    tracks: Sequence[dict[str, Any]], folder: Path, fps: float
-) -> list[Placed]:
+def placed_from_tracks(tracks: Sequence[dict[str, Any]], folder: Path, fps: float) -> list[Placed]:
     """The edit's audio tracks (`plan.audio`: src, at, gain, from, length in frames)."""
     out = []
     for track in tracks:
@@ -186,7 +184,6 @@ class Film:
     stems: list[Stem] = field(default_factory=list)
     words: Sequence[Word] = ()
     plan: str = ""
-    beats: Sequence[float] = ()  # s; () = not tracked
     power: np.ndarray = field(init=False)  # band_power of the film
     parts: list[np.ndarray] = field(init=False)  # ... of each stem
 
@@ -213,10 +210,6 @@ class Finding:
     weight: float  # 0..1: how much a listener would mind
     what: str
     fix: str
-
-
-def _span(a: float, b: float) -> str:
-    return f"{a:.1f}-{b:.1f} s"
 
 
 # ---- the checks: each reads a Film and returns findings ----------------------------------
@@ -259,12 +252,14 @@ def voices(film: Film) -> list[int]:
         if len(words) < 0.3 * max(1, on.sum()):
             continue
         # A tight cut leaves no gap to compare with: words over nearly all of it are enough.
-        if len(words) > 0.9 * on.sum() or db(words.mean()) - db(np.median(gaps)) > 10:
+        if len(words) > 0.9 * on.sum() or db(np.median(words)) - db(np.median(gaps)) > 10:
             out += group
     return out
 
 
-CLEAR = 0.45  # share of the speech bands' 30 dB window that stands over everything else
+# Clean speech in three mixes: >= 0.58. Music raised to 3 dB over the voice: ~0.51, 8 dB: ~0.35.
+CLEAR = 0.53
+FREED = 0.7  # what the fix aims at: every word in the stretch clears the bar, not their average
 
 
 def clarity(voice: np.ndarray, rest: np.ndarray) -> float:
@@ -285,54 +280,52 @@ def buried_words(film: Film) -> list[Finding]:
     voice = np.sum([film.parts[i] for i in spoken], axis=0)
     rest = np.sum([film.parts[i] for i in others], axis=0)
     count = film.power.shape[1]
+    words = [w for w in film.words if w[0] < film.seconds]
     bad = []
-    for a, b, text in film.words:
+    for i, (a, b, _) in enumerate(words):
+        # With its neighbours: a short "of" alone is quiet in anyone's mouth.
+        if i and a - words[i - 1][1] < 0.3:
+            a = words[i - 1][0]
+        if i + 1 < len(words) and words[i + 1][0] - b < 0.3:
+            b = words[i + 1][1]
         span = _frames(a, b, count)
-        bad.append(clarity(voice[:, span], rest[:, span]) < CLEAR if a < film.seconds else False)
+        bad.append(clarity(voice[:, span], rest[:, span]) < CLEAR)
     out = []
     for first, last in _runs(np.array(bad)):
-        group = film.words[first:last]
+        group = words[first:last]
         a, b = group[0][0], group[-1][1]
-        if b - a < 0.25:  # one swallowed "the" is how people talk
+        if len(group) < 2 or b - a < 0.3:  # one swallowed "the" is how people talk
             continue
         span = _frames(a, b, count)
-        loud = max(others, key=lambda i: float((film.parts[i][:, span].mean(1) * SPEECH).sum()))
-        part, covering = film.parts[loud][:, span], rest[:, span]
-        share, gain = 1.0, _gain(film.stems[loud], (a + b) / 2)
-        while share > 0.05 and clarity(voice[:, span], covering - part * (1 - share**2)) < 0.55:
+        covering, score = rest[:, span], clarity(voice[:, span], rest[:, span])
+        share = 1.0
+        while share > 0.1 and clarity(voice[:, span], covering * share**2) < FREED:
             share *= 0.9
+        heavy = {i: float((film.parts[i][:, span].mean(axis=1) * SPEECH).sum()) for i in others}
+        names = [film.stems[i].placed.name for i in sorted(heavy, key=heavy.__getitem__)[::-1]
+                 if heavy[i] > 0.2 * sum(heavy.values())]  # fmt: skip
         said = " ".join(w[2] for w in group)
         said = said if len(said) < 50 else f"{said[:30]} ... {said[-15:]}"
-        score = clarity(voice[:, span], covering)
-        name = film.stems[loud].placed.name
         out.append(
             Finding("voice_buried", a, b, min(1.0, 0.6 + (CLEAR - score) + 0.05 * len(group)),
-                    f'"{said}" is covered by {name}',
-                    f"lower {name} gain to {gain * share:.2f} (now {gain:.2f}) from "
+                    f'"{said}" is covered by {" + ".join(names)}',
+                    f"multiply {'its' if len(names) == 1 else 'their'} gain by {share:.2f} from "
                     f"{max(a - 0.2, 0):.1f} to {b + 0.2:.1f} s")
         )  # fmt: skip
     return out
 
 
-# How a placed sound meets the picture: the moment of it a viewer ties to what they see.
-HITS = ("impact", "sub", "braam", "shing", "glitch")  # their attack
-LANDS = ("riser", "reverse")  # their end
-PASSES = ("whoosh",)  # their loudest moment
+# Sounds that strike, so a viewer ties them to one moment of the picture.
+# A shing or a glitch is a texture: one drew a title on for half a second and was "late".
+HITS = ("impact", "sub", "braam")
 
 
 def moment(stem: Stem) -> float:
-    """The second of a placed sound that belongs on its picture."""
-    if stem.placed.kind in LANDS:
-        return (stem.start + stem.wav.shape[1]) / RATE
-    power = (stem.wav**2).sum(axis=0)
+    """The second a hit strikes: where its first half second reaches half its peak."""
+    power = (stem.wav[:, : RATE // 2] ** 2).sum(axis=0)
     step = RATE // 200  # 5 ms
-    n = len(power) // step
-    level = np.sqrt(power[: n * step].reshape(n, step).mean(axis=1))
-    if stem.placed.kind in PASSES:
-        smooth = np.convolve(level, np.ones(20) / 20, "same")
-        return stem.start / RATE + float(np.argmax(smooth)) * 0.005
-    early = level[:100]  # a hit hits in its first half second, whatever its tail does
-    return stem.start / RATE + float(np.argmax(early >= 0.5 * early.max())) * 0.005
+    level = np.sqrt(np.add.reduceat(power, np.arange(0, len(power), step)))
+    return stem.start / RATE + float(np.argmax(level >= 0.5 * level.max())) * 0.005
 
 
 def events(change: np.ndarray, fps: float) -> list[tuple[float, float]]:
@@ -403,23 +396,32 @@ def grid(onsets: np.ndarray) -> tuple[float, float]:
     if not len(lags) or auto[0] <= 0:
         return 0.0, 0.0
     best = int(lags[np.argmax(auto[lags])])
-    return best * FRAME_S, float(auto[best] / auto[0])
+    share = float(auto[best] / auto[0])
+    # The same peak four beats on pins the period to 2.5 ms: rounded to 10, the grid had
+    # drifted 60 ms after 8 s and an unbroken song read as broken.
+    far = np.arange(4 * best - 4, min(4 * best + 5, len(auto)))
+    period = float(far[np.argmax(auto[far])]) / 4 if len(far) == 9 else float(best)
+    return period * FRAME_S, share
 
 
 def slip(before: np.ndarray, after: np.ndarray, period: float) -> float:
     """How far (s) the pulse of `after` sits off the pulse of `before` (0 = it runs on): the
-    shift at which the two bars of onsets, folded on the beat, look most alike."""
+    shift at which their onsets, folded on the beat, look most alike."""
     beat = round(period / FRAME_S)
-    n = len(before) // beat * beat
-    m = len(after) // beat * beat
-    if n < 2 * beat or m < 2 * beat:
+    if min(len(before), len(after)) < 4 * beat:
         return 0.0
-    old = before[-n:].reshape(-1, beat).mean(axis=0)
-    new = after[:m].reshape(-1, beat).mean(axis=0)
-    old, new = old - old.mean(), new - new.mean()
+
+    def folded(onsets: np.ndarray, first: float) -> np.ndarray:
+        phase = (first + np.arange(len(onsets)) * FRAME_S) / period % 1.0
+        at = np.minimum((phase * beat).astype(int), beat - 1)
+        shape = np.bincount(at, onsets, beat) / np.maximum(np.bincount(at, minlength=beat), 1)
+        return shape - shape.mean()
+
+    old, new = folded(before, -len(before) * FRAME_S), folded(after, 0.0)
     fits = [float(old @ np.roll(new, k)) for k in range(beat)]
     k = int(np.argmax(fits))
-    if fits[k] < 1.5 * max(fits[-1], fits[0], fits[1]):  # about as good where it is: no claim
+    # Half a beat off, the off-beat hats still line up: the true place wins by as little as 6 %.
+    if fits[k] < 1.03 * max(fits[-1], fits[0], fits[1]):
         return 0.0
     return (k if k <= beat // 2 else k - beat) * FRAME_S
 
@@ -442,7 +444,7 @@ def bad_joins(film: Film) -> list[Finding]:
                             f"the beat breaks at the song join: the new part comes "
                             f"{abs(late) * 1000:.0f} ms {'late' if late < 0 else 'early'} on the "
                             "old pulse",
-                            f"move that track's `from` by {late:+.2f} s")
+                            f"move that track's `from` by {-late:+.2f} s")
                 )  # fmt: skip
     return out
 
@@ -464,6 +466,7 @@ def off_picture(film: Film) -> list[Finding]:
             groups.append([i])
     # A picture that has its own hit accuses nobody else of missing it.
     taken = {at for at, _ in seen if any(-EARLY_S <= t - at <= LATE_S for t in times.values())}
+    usual = float(np.median(loudness(film.power)))
     out = []
     for group in groups:
         t = times[group[0]]
@@ -484,9 +487,14 @@ def off_picture(film: Film) -> list[Finding]:
                         f"{'before' if gap > 0 else 'after'} its picture ({t + gap:.2f} s)",
                         f"move its `at` by {frames:+d} frames")
             )  # fmt: skip
-        elif film.change[slice(*_at(film, t, 0.25))].max(initial=0.0) < STILL:
+        elif (
+            film.change[slice(*_at(film, t, 0.25))].max(initial=0.0) < STILL
+            # a faint tick under the music needs no picture; a blow as loud as the film does
+            and max(loudness(film.parts[i])[_frames(t, t + 0.2, film.power.shape[1])].max()
+                    for i in group) > usual - 8
+        ):  # fmt: skip
             out.append(
-                Finding("sound_nothing", t, t, 0.5, f"a {names} with nothing on screen",
+                Finding("sound_nothing", t, t, 0.5, f"{names} with nothing on screen",
                         "put a cut, a push or a flash on it, or remove the sound")
             )  # fmt: skip
     return out
@@ -526,7 +534,7 @@ def holes(film: Film) -> list[Finding]:
                                    "with it"))  # fmt: skip
             continue
         playing = [s for s in film.stems
-                   if s.start / RATE < start and (s.start + s.wav.shape[1]) / RATE > end]  # fmt: skip
+                   if s.start < start * RATE and s.start + s.wav.shape[1] > end * RATE]  # fmt: skip
         written = playing and all(_gain(s, (start + end) / 2) < 0.01 for s in playing)
         faded = before[-10:].mean() < before.max() - 15  # it rang out; nothing was cut
         drop = loud[b : b + 30].max() > loud[max(0, a - 100) : a].max() + 4
@@ -605,9 +613,7 @@ def unheard(film: Film) -> list[Finding]:
             continue
         rest = np.maximum(film.power - film.parts[i], 1e-8)  # -80 dB: a quiet room
         # a 100 ms stretch in which three bands stand within reach of what masks them
-        kernel = np.ones(10) / 10
-        over = np.stack([np.convolve(p / r, kernel, "same")
-                         for p, r in zip(film.parts[i][3:26], rest[3:26], strict=True)])  # fmt: skip
+        over = uniform_filter1d(film.parts[i][3:26] / rest[3:26], 10, axis=1)
         best = float(db(np.sort(over, axis=0)[-3]).max())
         if best < MASKED_DB:
             at = moment(stem)
@@ -699,10 +705,11 @@ def tone(film: Film) -> list[Finding]:
     mud = band(200, 420) - (band(60, 160) + band(600, 2000)) / 2
     harsh = band(2400, 5200) - (band(700, 1700) + band(6500, 10500)) / 2
     air = band(9000, 14000) - band(400, 2000)
+    lows = band(60, 160) > band(600, 2000) - 12  # a 1905 record has none: its age, not mud
     found = [
-        ("mud", mud > 6, "muddy: 200-400 Hz stands {:.0f} dB over the rest", mud,
+        ("mud", mud > 6 and lows, "muddy: 200-400 Hz stands {:.0f} dB over the rest", mud,
          "equalizer=f=300:t=q:w=1:g=-{:.0f}"),
-        ("harsh", harsh > 5, "harsh: 2.5-5 kHz stands {:.0f} dB over the rest", harsh,
+        ("harsh", harsh > 5 and air >= -32, "harsh: 2.5-5 kHz stands {:.0f} dB over the rest", harsh,
          "equalizer=f=3600:t=q:w=1:g=-{:.0f}"),
         ("dull", air < -32, "dull, like through a wall: nothing above 6-8 kHz ({:.0f} dB)", air,
          ""),
@@ -725,3 +732,139 @@ def judge(film: Film) -> list[Finding]:
     """Every finding, worst first. Pure: arrays in, findings out."""
     found = [f for check in CHECKS for f in check(film)]
     return sorted(found, key=lambda f: (-f.weight, f.at))
+
+
+# ---- the picture: the same sound for an agent's eyes -------------------------------------
+
+WIDE, LEFT = 1500, 70
+INK, DIM, RED = (235, 235, 235), (120, 120, 120), (80, 80, 255)  # BGR
+
+
+def _write(image: np.ndarray, text: str, x: int, y: int, color: tuple[int, int, int]) -> None:
+    ascii_only = text.encode("ascii", "replace").decode()
+    cv2.putText(image, ascii_only, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1, cv2.LINE_AA)
+
+
+def _lanes(spans: list[tuple[int, int, str]], lanes: int) -> list[tuple[int, int, int, str]]:
+    """(lane, x0, x1, label): each label on the first line where it has room, else left out."""
+    ends, out = [0] * lanes, []
+    for x0, x1, label in sorted(spans):
+        lane = next((i for i, end in enumerate(ends) if x0 >= end), None)
+        if lane is not None:
+            ends[lane] = max(x1, x0 + 7 * len(label)) + 4
+            out.append((lane, x0, x1, label))
+    return out
+
+
+def draw(film: Film, findings: Sequence[Finding]) -> np.ndarray:
+    """Spectrogram, picture motion with its jumps, placed sounds, words and findings (red,
+    numbered as listed) on one time axis."""
+    inner = WIDE - LEFT - 10
+    scale = inner / max(film.seconds, 0.1)
+
+    def x(t: float) -> int:
+        return LEFT + round(min(max(t, 0.0), film.seconds) * scale)
+
+    sound, motion, lane = 280, 70, 15
+    tops = {"hear": 34, "see": 34 + sound + 8}
+    tops["placed"] = tops["see"] + motion + 8
+    tops["words"] = tops["placed"] + 6 * lane + 8
+    image = np.full((tops["words"] + 4 * lane + 24, WIDE, 3), 18, np.uint8)
+    level = np.clip((db(film.power) + 75) / 65, 0, 1)
+    tall = cv2.resize((level[::-1] * 255).astype(np.uint8), (inner, sound))
+    image[tops["hear"] : tops["hear"] + sound, LEFT : LEFT + inner] = cv2.applyColorMap(
+        tall, cv2.COLORMAP_INFERNO
+    )
+    for hz in (60, 250, 1000, 4000, 12000):
+        y = tops["hear"] + round(sound * (1 - (np.log2(hz / BANDS[0]) * 3 + 0.5) / len(BANDS)))
+        _write(image, f"{hz} Hz", 4, y + 4, DIM)
+    base = tops["see"] + motion
+    if len(film.change):
+        top = max(float(np.percentile(film.change, 99.5)), 8.0)
+        for i, value in enumerate(film.change):
+            high = round(min(value / top, 1.0) * motion)
+            cv2.line(image, (x(i / film.fps), base), (x(i / film.fps), base - high), DIM, 1)
+        for t, strength in events(film.change, film.fps):
+            if strength > STRONG:
+                cv2.line(image, (x(t), tops["see"]), (x(t), base), (90, 220, 90), 1)
+    spans = [(x(s.start / RATE), x((s.start + s.wav.shape[1]) / RATE),
+              s.placed.kind if s.placed.kind != "file" else s.placed.path.stem)
+             for s in film.stems]  # fmt: skip
+    for row, x0, x1, label in _lanes(spans, 6):
+        y = tops["placed"] + row * lane
+        cv2.rectangle(image, (x0, y), (max(x1, x0 + 2), y + lane - 3), (110, 80, 40), -1)
+        _write(image, label, x0 + 2, y + 10, INK)
+    for row, x0, _, label in _lanes([(x(a), x(b), w) for a, b, w in film.words], 4):
+        _write(image, label, x0, tops["words"] + row * lane + 10, INK)
+    for name, y in tops.items():
+        _write(image, name, 4, y + 12, INK)
+    step = next(s for s in (1, 2, 5, 10, 30, 60) if film.seconds / s <= 30)
+    for t in range(0, int(film.seconds) + 1, step):
+        cv2.line(image, (x(t), 28), (x(t), 34), DIM, 1)
+        _write(image, f"{t}s", x(t) + 2, image.shape[0] - 6, DIM)
+    for n, f in enumerate(findings, 1):
+        cv2.line(image, (x(f.at), 18), (x(f.at), image.shape[0] - 20), RED, 1)
+        cv2.line(image, (x(f.at), 24), (x(f.until), 24), RED, 3)
+        _write(image, f"{n} {f.rule}", min(x(f.at) + 2, WIDE - 110), 12, RED)
+    return image
+
+
+# ---- the one call --------------------------------------------------------------------------
+
+HEAR_VERSION = 1  # part of the picture's cache key: bump when a verdict or the drawing changes
+LISTED = 6
+
+
+@dataclass(frozen=True, slots=True)
+class Heard:
+    findings: list[Finding]  # worst first, at most LISTED
+    more: int  # findings not listed
+    picture: str  # PNG: look at it when a finding surprises you
+    note: str = ""  # what could not be judged, and why
+
+
+def _proven(wav: np.ndarray, made: list[Stem]) -> float:
+    """The gain the file has over the rebuilt mix; 0 when the file holds something else.
+    (A podcast was normalised after its export: the same sound, 1.63 times as loud.)"""
+    mix = np.zeros(wav.shape[1])
+    for stem in made:
+        mix[stem.start : stem.start + stem.wav.shape[1]] += stem.wav.mean(axis=0)
+    real = wav.mean(axis=0)
+    both, own = float(mix @ real), float(mix @ mix)
+    alike = both / (np.sqrt(own * float(real @ real)) + FLOOR)
+    return both / own if alike > 0.8 else 0.0
+
+
+def hear(
+    video: Path,
+    placed: Sequence[Placed] = (),
+    words: Sequence[Word] = (),
+    plan: str = "",
+    frames: tuple[np.ndarray, float] | None = None,
+) -> Heard:
+    """Judge the sound of an exported film. `placed`: `placed_from_tracks` of the edit's audio;
+    `words`: the voice's (start s, end s, text); `plan`: EDIT_PLAN.md's text; `frames`:
+    `watch.decode(video)` when the caller already has it. ~2 s for a 30 s film, no model."""
+    info = media.probe(video)
+    if info.audio is None:
+        raise KinetixError(f"{video.name} has no sound", fix="add a k.audio(...) track")
+    pictures, fps = frames or watch.decode(video)
+    wav = decode(video)[:, : round(len(pictures) / fps * RATE)]
+    made, note = stems(placed, wav.shape[1]), ""
+    if not made:
+        note = "no placed sounds given: voice, hits, joins and repeats were not checked"
+    elif gain := _proven(wav, made):
+        made = [Stem(s.placed, s.start, s.wav * np.float32(gain)) for s in made]
+    else:
+        made, note = [], "the file does not hold the mix this edit describes: export it again"
+    film = Film(wav, fps, picture_change(pictures), made, words, plan)
+    found = judge(film)
+    key = cache.key_of("hear", HEAR_VERSION, info.sha256, [str(f) for f in found], list(words))
+    out = cache.entry("hear", key, ".png")
+    if not out.is_file():
+        ok, png = cv2.imencode(".png", draw(film, found[:LISTED]))
+        if not ok:
+            raise KinetixError("could not encode the sound picture")
+        with cache.atomic_output(out) as tmp:
+            tmp.write_bytes(png.tobytes())
+    return Heard(found[:LISTED], max(0, len(found) - LISTED), str(out), note)

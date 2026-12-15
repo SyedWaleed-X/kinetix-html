@@ -21,6 +21,7 @@ from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, sosfilt
 
 from kinetix import hear
+from kinetix.export import LIMIT
 from kinetix.proc import feed, require
 
 RATE = hear.RATE
@@ -32,7 +33,7 @@ HITS = ("impact", "sub", "braam", "shing", "glitch")
 
 
 # One edit is mixed ~60 times: its files (a 4 min talk) are decoded once.
-hear.decode = functools.lru_cache(maxsize=64)(hear.decode)
+hear.decode = functools.lru_cache(maxsize=64)(hear.decode)  # ty: ignore[invalid-assignment]
 
 
 def kind(track: dict) -> str:
@@ -86,7 +87,7 @@ class Film:
 
 def limited(wav: np.ndarray) -> np.ndarray:
     """The export's ceiling. A static tanh knee near it, not ffmpeg's look-ahead limiter."""
-    ceiling = hear.LIMIT
+    ceiling = LIMIT
     over = np.abs(wav) > 0.8 * ceiling
     out = wav.copy()
     x = (np.abs(wav[over]) - 0.8 * ceiling) / (0.2 * ceiling)
@@ -102,9 +103,12 @@ def breaks(film: Film) -> list[dict]:
     music = [t for t in tracks if is_music(film.name, t)]
     others = [t for t in tracks if not is_music(film.name, t)]
 
-    def add(name: str, severity: int, at: float, until: float, wav: np.ndarray, **extra) -> None:
+    def add(
+        name: str, severity: int, at: float, until: float, wav: np.ndarray, **extra: object
+    ) -> None:
         out.append({"kind": name, "severity": severity, "at": at, "until": until,
-                    "wav": limited(wav), "tracks": tracks, "words": film.words, **extra})  # fmt: skip
+                    "wav": limited(wav), "tracks": tracks,
+                    "words": film.words, **extra})  # fmt: skip
 
     # --- untouched and harmless: nothing may fire that the plain film does not also fire
     add("control", 0, 0, 0, base)
@@ -177,8 +181,8 @@ def breaks(film: Film) -> list[dict]:
         for severity, ms in enumerate((100, 170, 260), 1):
             for sign in (-1, 1):
                 by = round(sign * ms / 1000 * fps)
-                new = [{**t, "at": t["at"] + by} if t in hits and abs(t["at"] - loud["at"]) <= 3
-                       else t for t in tracks]  # fmt: skip
+                moved = [t for t in hits if abs(t["at"] - loud["at"]) <= 3]
+                new = [{**t, "at": t["at"] + by} if t in moved else t for t in tracks]
                 at = (loud["at"] + by) / fps
                 add("hit_off", severity, at, at, film.mix(new), tracks=new, ms=sign * ms)
     for severity, ms in enumerate((90, 150, 250), 1):
@@ -308,7 +312,8 @@ def main() -> None:
             encode(out / f"{ident}.m4a", item.pop("wav"), item.pop("bitrate", "192k"),
                    item.pop("rate", RATE))  # fmt: skip
             item |= {"id": ident, "film": name, "fps": film.fps, "folder": film.truth["folder"],
-                     "video": film.truth["video"], "set": "tune" if name in TUNE else "held"}  # fmt: skip
+                     "video": film.truth["video"],
+                     "set": "tune" if name in TUNE else "held"}  # fmt: skip
             item.setdefault("seconds", film.seconds)
             (out / f"{ident}.json").write_text(json.dumps(item), encoding="utf-8")
             count += 1
