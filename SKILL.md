@@ -388,6 +388,10 @@ The full example with a `s.post` grade pass is in `docs/archive/2026-11-30_pre-d
   as is; a camera panning right moves content left, 180), `kx_zoomthrough(uv, p, center, depth)`,
   `kx_lumawipe(uv, p, soft, invert)`, `kx_from(uv)` to read the outgoing shot yourself.
   Any extra texture `name` gets its own cover fit as `uniform vec2 nameFit;` if declared.
+- **Types:** a grade takes and returns `vec3` (`vec4 c = tex(uv); c.rgb = kx_contrast(c.rgb, 0.3); return c;`):
+  `kx_anamorph`, `kx_depthfog`, `kx_grade`, `kx_contrast`, `kx_grain`, `kx_halation`, `kx_invert`, `kx_ink`, `kx_halftone`, `kx_rays`, `kx_vignette`.
+  A sampler reads the picture itself and returns `vec4`: `kx_chroma`, `kx_focusfog`, `kx_focus`, `kx_dirblur`, `kx_dirblur_deg`, `kx_from`, `kx_whip`, `kx_zoomthrough`, `kx_lumawipe`, `kx_side`, `kx_glitch`, `kx_lens`, `kx_shockwave`, `kx_flash`, `kx_burn`, `kx_zoomblur`.
+  `float`: `kx_depth`, `kx_coc`, `kx_grainNoise`, `kx_hash`, `kx_ign`, `kx_luma`, `kx_speedlines`, `kx_peak`.
 - **GLSL toolkit** — call any `kx_*` function in a shader; it is included automatically
   (`runtime/glsl/*.glsl`, all measured at ~200 fps 1080p, i.e. free next to decode):
   `kx_dirblur(uv, dirUv)`, `kx_dirblur_deg(uv, deg, px)` (motion blur; use analyze's

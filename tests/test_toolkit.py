@@ -189,3 +189,20 @@ def test_contrast_never_turns_a_bloomed_highlight_dark(tmp_path: Path) -> None:
     ).stdout  # fmt: skip
     assert raw[90 * 320 + 40] > 250  # the highlight stays white
     assert abs(raw[90 * 320 + 280] - round(0.15625 * 255)) <= 4  # 3c^2 - 2c^3 at 0.25
+
+
+def test_skill_gives_every_toolkit_function_its_type() -> None:
+    """Four cold agents called a kx_ function with the wrong vector type: SKILL listed names and
+    arguments, no types. The list is the code's own."""
+    import re
+
+    root = Path(__file__).parent.parent
+    sources = sorted((root / "src/kinetix/runtime/glsl").glob("*.glsl"))
+    code = "\n".join(p.read_text(encoding="utf-8") for p in sources)
+    skill = (root / "SKILL.md").read_text(encoding="utf-8")
+    types = skill[skill.index("- **Types:**") : skill.index("- **GLSL toolkit**")]
+    grades, rest = types.split("A sampler reads")
+    samplers, numbers = rest.split("`float`:")
+    said = {"vec3": grades, "vec4": samplers, "float": numbers}
+    for kind, name in re.findall(r"^(vec4|vec3|float) (kx_\w+)\(", code, re.M):
+        assert f"`{name}`" in said[kind], f"{name} returns {kind}"

@@ -189,3 +189,11 @@ def test_letterbox_bars_do_not_make_two_shots_look_alike() -> None:
     seconds = [shot(a, True), shot(b, False), shot(b, False), shot(b, False), shot(c, True)]
     frames = np.repeat(np.stack(seconds), int(FPS), axis=0)
     assert meter.repeats(meter.thumbs(frames, FPS), None) == []
+
+
+def test_a_range_covers_its_last_second_unless_another_row_starts_there(tmp_path: Path) -> None:
+    plan = tmp_path / "p.md"
+    plan.write_text(
+        "| s | x |\n|---|---|\n| 0-1 | a |\n| 2-4 | b |\n| 4-6 | c |\n", encoding="utf-8"
+    )
+    assert meter.read_intent(str(plan)) == {0: "a", 1: "a", 2: "b", 3: "b", 4: "c", 5: "c", 6: "c"}

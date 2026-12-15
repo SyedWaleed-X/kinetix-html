@@ -308,6 +308,7 @@ def read_intent(path: str) -> dict[int, str]:
         data = json.loads(text)
         items = data.items() if isinstance(data, dict) else [(r["s"], r["intent"]) for r in data]
         return {int(float(k)): str(v) for k, v in items}
+    ends: dict[int, str] = {}
     inside = False  # only the seconds table: its header's first cell is s / sec / seconds / time
     for line in text.splitlines():
         head = HEAD.match(line)
@@ -325,6 +326,12 @@ def read_intent(path: str) -> dict[int, str]:
         said = " ".join(c.strip() for c in m.group(3).split("|") if c.strip())
         for sec in range(int(a), max(int(a) + 1, int(np.ceil(b)))):
             out.setdefault(sec, said)
+        if m.group(2) and "." not in m.group(1) + m.group(2):  # 3.5-5 is a time, not seconds
+            ends[int(b)] = said
+    # "4-5" then "6-7" means 4, 5, 6, 7 to the person who wrote it: a range's last second
+    # belongs to it when no other row starts there (a cold agent's plan failed on 5 and 7)
+    for sec, said in ends.items():
+        out.setdefault(sec, said)
     return out
 
 
