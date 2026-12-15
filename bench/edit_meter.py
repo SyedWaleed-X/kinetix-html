@@ -338,7 +338,13 @@ def thumbs(frames: np.ndarray, fps: float) -> list[np.ndarray]:
 
     out = []
     for sec in range(int(len(frames) // fps)):
-        im = cv2.resize(frames[int((sec + 0.5) * fps)], (24, 14), interpolation=cv2.INTER_AREA)
+        im = frames[int((sec + 0.5) * fps)]
+        # without its letterbox: the bars are most of a dark frame's contrast, so two
+        # different shots read as one (an AMV's 0:07, 0:40 and 0:47, 2026-12-15)
+        rows = np.flatnonzero(im.max(axis=1) > 24)
+        if rows.size and rows[-1] - rows[0] > H // 3:
+            im = im[rows[0] : rows[-1] + 1]
+        im = cv2.resize(im, (24, 14), interpolation=cv2.INTER_AREA)
         out.append((im - im.mean()) / (im.std() + 1e-6))
     return out
 

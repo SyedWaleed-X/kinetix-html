@@ -163,3 +163,29 @@ def test_grain_keeps_its_strength_and_survives_the_export(tmp_path: Path) -> Non
     # range; decoded with the right tag it keeps 0.487 of the grain (the old limited tag
     # stretched every level by 255/219 and read 0.569 from the same bytes, V11-00).
     assert kept > 0.45 * target, kept / target
+
+
+@pytest.mark.slow
+def test_contrast_never_turns_a_bloomed_highlight_dark(tmp_path: Path) -> None:
+    """Light over 1 (bloom) through kx_contrast at an amount given as a gain (1.2): the cubic
+    fell below zero there and a whole export came out solarised. Known answer: white."""
+    import subprocess
+
+    from kinetix import api
+
+    (tmp_path / "edit.html").write_text(
+        """<!doctype html><script src="/kinetix.js"></script><script>
+  const k = Kinetix.edit({ size: [320, 180], fps: 30, frames: 30 });
+  const hot = k.shader(`vec4 pixel(vec2 uv) {
+    return vec4(kx_contrast(vec3(uv.x < 0.5 ? 1.6 : 0.25), 1.2), 1.0); }`);
+  k.scene('a', 0, 30, (s) => s.fill(hot, {}));
+</script>""",
+        encoding="utf-8",
+    )
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", api.export(str(tmp_path)).path, "-frames:v", "1", "-f",
+         "rawvideo", "-pix_fmt", "gray", "-"],
+        capture_output=True, check=True,
+    ).stdout  # fmt: skip
+    assert raw[90 * 320 + 40] > 250  # the highlight stays white
+    assert abs(raw[90 * 320 + 280] - round(0.15625 * 255)) <= 4  # 3c^2 - 2c^3 at 0.25

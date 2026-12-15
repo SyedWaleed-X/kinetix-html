@@ -175,3 +175,17 @@ def test_a_music_cue_is_judged_on_its_own_exact_grid() -> None:
     got = meter.sync("no-file-is-read.mp4", frames, 60.0, planned, bpm=128.0)
     assert (got["bpm"], got["cuts_judged"], got["on_beat_within_1f"]) == (128.0, 3, 2)
     assert got["off_cuts_s"] == [4.3]
+
+
+def test_letterbox_bars_do_not_make_two_shots_look_alike() -> None:
+    rng = np.random.default_rng(4)
+
+    def shot(seed_row: np.ndarray, boxed: bool) -> np.ndarray:
+        f = np.zeros((H, W), np.float32)
+        f[(8 if boxed else 0) : (H - 8 if boxed else H)] = 120 + 12 * seed_row[:, None].T
+        return f
+
+    a, b, c = (rng.normal(0, 1, W).astype(np.float32) for _ in range(3))
+    seconds = [shot(a, True), shot(b, False), shot(b, False), shot(b, False), shot(c, True)]
+    frames = np.repeat(np.stack(seconds), int(FPS), axis=0)
+    assert meter.repeats(meter.thumbs(frames, FPS), None) == []

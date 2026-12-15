@@ -393,7 +393,7 @@ The full example with a `s.post` grade pass is in `docs/archive/2026-11-30_pre-d
   `kx_dirblur(uv, dirUv)`, `kx_dirblur_deg(uv, deg, px)` (motion blur; use analyze's
   `flow_dir_deg`, or a layer's own velocity), `kx_zoomblur(uv, center, 0..1)`,
   `kx_chroma(uv, center, amt)`, `kx_halation(uv, threshold, radiusPx, tint)` (returns light
-  to add), `kx_grade(c, lift, gamma, gain, sat)`, `kx_contrast(c, amt)`,
+  to add), `kx_grade(c, lift, gamma, gain, sat)`, `kx_contrast(c, amt)` (amt 0..1: 0.2-0.4 is a grade),
   `kx_vignette(c, uv, amt, softness)`, `kx_grain(c, amt)`, `kx_invert(c, amt)`,
   `kx_ink(c, threshold, softness, amt)` (manga impact), `kx_halftone(c, cellPx, amt)`,
   `kx_speedlines(uv, center, density, amt)` (returns coverage), `kx_hash`, `kx_ign`, `kx_luma`.
