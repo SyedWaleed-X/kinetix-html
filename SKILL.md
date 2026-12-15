@@ -226,6 +226,8 @@ Colour, type, layout
   pill badges, progress bars, emoji. Type sits on the image or *in* it (behind the subject).
 - BAN centre-everything. Use thirds, edges, deliberate negative space; leave 30%+ of the
   frame quiet in calm shots.
+- BAN the AI house look: a small italic serif line low on the left with a tracked mono label
+  (8 of 10 cold edits shipped it). Pick the face from the SUBJECT (§6.8), set it big.
 - BAN more than 2 typefaces or 3 weights; BAN system fonts (Arial, Segoe, Inter, Roboto)
   for display type: the type library is always there; BAN word-by-word yellow karaoke captions.
 - BAN effects stacked to hide a weak cut (shake + glow + RGB split + flash together).
@@ -440,12 +442,16 @@ axes you can animate. All load before frame 0, so late or JS-set text is never a
 | Character display | `"Bricolage Grotesque"` (200-800, 75-100%), `"Unbounded"`, `"Syne"`, `"Space Grotesk"` |
 | Condensed impact | `"Big Shoulders"` (100-900; its N has a deliberate ink-trap notch that can read as a glitch at 900: check it at size), `"Anton"`, `"Bebas Neue"` (caps) |
 | Serif | `"Instrument Serif"` (+italic, editorial), `"Fraunces"` (100-900, SOFT/WONK, +italic), `"Playfair Display"` |
-| Mono (credits, data) | `"JetBrains Mono"` (100-800, +italic) |
-- Pairings that work (a menu, not a house style: pick by the edit's tone): tall condensed
-  caps + a lowercase serif italic (Big Shoulders 900 + Instrument Serif italic); wide black
-  grotesk + tracked mono credit
-  (Archivo 900 at `font-stretch: 118%` + JetBrains Mono 500 at 0.4em); serif display +
-  grotesk labels. Two families, three weights, maximum.
+| Mono (data, code) | `"JetBrains Mono"` (100-800, +italic), `"Courier Prime"` (typewriter) |
+| Hand / rounded | `"Caveat"` (400-700), `"Nunito"` (200-1000) |
+| Era and scene | `"UnifrakturCook"` (blackletter), `"Limelight"` (deco), `"Monoton"` (neon), `"Pixelify Sans"` (pixel), `"Bungee"` (street sign) |
+| Luxury / poster | `"Cormorant Garamond"` (300-700), `"Abril Fatface"` |
+- **Pick by subject, then check it is not your last pick.** Say in EDIT_PLAN why this face
+  belongs to THIS subject: coffee or food (Abril Fatface + Nunito), luxury or wedding (Cormorant
+  Garamond, Caveat for vows), street or city (Bungee), games (Pixelify Sans), 80s night (Monoton),
+  1920s or cinema (Limelight), metal or medieval (UnifrakturCook), archive or crime (Courier Prime),
+  science (Space Grotesk, Unbounded), sport or fight (Anton, Big Shoulders), fashion (Playfair,
+  Syne). One voice + one quiet partner. A label earns its place or goes: most do not.
 - Animate the axes — the motion a title designer keys: `gsap.from(el, { fontStretch: '62%' })`,
   `fontWeight`, or `fontVariationSettings: '"SOFT" 100, "WONK" 1'` (Fraunces). Width/weight
   moves read as the type breathing, not as a fade.
@@ -629,4 +635,57 @@ k.scene('fight', 0, N, (s) => {
   `smear` (4) fading ghosts when a hand or foot jumps > 1.5 limb widths; `bend` 0.6 curves each
   limb through its elbow/knee (0 = straight sticks). `solve(pose, {x, y})` gives the joints
   (hands, feet, head) to hang particles, sparks or a `w.writeOn` off them.
+
+### 6.14 Starter: something from nothing (3D title, music, sparks; ADR-126)
+Rendered as is, then made yours: change the word, the idea, the light, the cue. Not a template.
+```html
+<!doctype html><meta charset="utf-8">
+<style>#line { width: 1920px; text-align: center; font: 400 92px/1 "Abril Fatface", "Playfair Display"; color: #f4efe6; }</style>
+<div id="line">the quiet line</div>
+<script src="/kinetix.js"></script>
+<script type="module">
+  import * as THREE from 'three';
+  const K = Kinetix, FPS = 60, BPM = 120, B = (i) => Math.round(i * 60 / BPM * FPS), N = B(24);
+  const k = K.edit({ size: [1920, 1080], fps: FPS, frames: N });
+  k.audio(`music:dark?bpm=${BPM}&bars=6&drop=3`, { at: 0, gain: 0.9 });          // the drop: B(12)
+  k.audio('sfx:impact', { at: B(12), gain: 0.8 });
+  const w = k.world(THREE), line = k.html('#line');
+  const word = w.letters('IGNITE', { font: 'Anton', size: 420, depth: 90 });       // hidden until its beat
+  const light = w.stage();                                                        // sculpts the type
+  const embers = w.particles('embers', { count: 400, seed: 2 });
+  const burst = w.particles('sparks', { at: [960, 540, -200], count: 1400, seed: 5 });
+  const hits = [12, 14, 16, 18, 20].map(B);
+  k.scene('all', 0, N, (s) => {
+    const f = s.frame, drop = f >= B(12);
+    s.clear(0.015, 0.012, 0.02);
+    embers.time = f / FPS;
+    light.glow.intensity = light.glow.userData.base * (0.6 + 2.5 * K.pulse(f, hits, 14, 3));  // the sparks light it
+    burst.visible = drop; burst.time = (f - B(12)) / FPS;
+    word.visible = drop;
+    word.children.forEach((m, i) => {                                            // a letter per 2 frames
+      if (!m.userData.home) return;
+      const p = K.key(f, [[B(12) + i * 2, 0], [B(12) + i * 2 + 14, 1, 'outExpo']]);
+      m.position.set(m.userData.home.x, 0, (1 - p) * 900);
+      m.rotation.y = (1 - p) * 1.4;
+    });
+    const cam = k.move(drop ? 'orbit' : 'push', drop ? (f - B(12)) / B(12) : f / B(12), { amount: 1 });
+    cam.zoom = (cam.zoom ?? k.camera().zoom) * (1 + 0.05 * K.pulse(f, hits, 10, 3));
+    s.camera(cam);
+    w.draw(s, { motionBlur: f !== B(12) });
+    s.bloom({ threshold: 0.7, intensity: 0.6, radius: 0.7 });
+    if (!drop) s.draw(line, { y: 540, camera: false, opacity: K.key(f, [[B(4), 0], [B(5), 1, 'outCubic']]) });
+  });
+</script>
+```
+- **`w.stage({key, rim, glow, power, room})`** lights type and models: warm key, cool rim, a glow
+  from below. Without it a front-on face under the default room is flat white. Colours 0xRRGGBB
+  from the subject (ice: key `0xdfeeff`, glow `0x2a6bff`). It returns the three lights: animate
+  `.intensity` around `.userData.base` on the hits.
+- **Sizes:** `size` is the font's em: Anton caps draw ~1.2x `size` tall. `letters` children keep
+  their place in `userData.home`; their UVs are in px and local to each letter (offset a texture
+  by `home.x` to run it across the word). `w.shatter` takes any THREE texture, a CanvasTexture too.
+- **White type goes AFTER `s.bloom`** (it would glow out), with `camera: false`; `s.fill` is always
+  locked to the frame and takes no `camera`. `w.writeOn` needs `width` >= 5 to read on a phone.
+- A title that only sits there after it lands is the weak stretch (4 s held in a cold run): give
+  the second half its own event, or end.
 

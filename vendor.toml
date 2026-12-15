@@ -378,3 +378,113 @@ url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b5
 sha256 = "85ae2a5cd3f56baf1ce1c21a851322c58e3d8fbe8e8ad4a4d090a820dd7fe558"
 size = 191556
 role = ""
+
+[fonts.caveat]
+family = "Caveat"
+style = "normal"
+weight = "400 700"
+stretch = "100%"
+file = "Caveat_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/caveat/Caveat%5Bwght%5D.ttf"
+sha256 = "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988"
+size = 403648
+role = "handwriting: notes, memories, vlogs, weddings"
+
+[fonts.unifraktur]
+family = "UnifrakturCook"
+style = "normal"
+weight = "700"
+stretch = "100%"
+file = "UnifrakturCook-Bold.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/unifrakturcook/UnifrakturCook-Bold.ttf"
+sha256 = "ea002fa9c65f1a612af100e00d87ab65f16381f450020ec3d021f3dbf79a6dcd"
+size = 42688
+role = "blackletter: metal, horror, medieval, street"
+
+[fonts.pixelify]
+family = "Pixelify Sans"
+style = "normal"
+weight = "400 700"
+stretch = "100%"
+file = "PixelifySans_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/pixelifysans/PixelifySans%5Bwght%5D.ttf"
+sha256 = "9ba86cd010a4de309d263ceff8e8044092c9db7efda869620cb9ff1c4389e8a5"
+size = 79160
+role = "pixel: games, retro tech"
+
+[fonts.monoton]
+family = "Monoton"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "Monoton-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/monoton/Monoton-Regular.ttf"
+sha256 = "951c4cea65ffede784a7c9672feec5d329a7e1e12216c42d53ecf36c90d04dea"
+size = 51604
+role = "neon tube lines: night, disco, 80s (big sizes only)"
+
+[fonts.limelight]
+family = "Limelight"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "Limelight-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/limelight/Limelight-Regular.ttf"
+sha256 = "f5bf8a9159adfc5b9c756c85d812a4fd1299b8916fefdf39ad4b24ade6d8d0cf"
+size = 132292
+role = "art deco: cinema, jazz, 1920s"
+
+[fonts.abril]
+family = "Abril Fatface"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "AbrilFatface-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/abrilfatface/AbrilFatface-Regular.ttf"
+sha256 = "5971d4a3758a922a9fedc7f6fb825a96341a2e718c45a4b2c9a6b417c8c4dbe9"
+size = 67364
+role = "fat didone: posters, magazines, food"
+
+[fonts.cormorant]
+family = "Cormorant Garamond"
+style = "normal"
+weight = "300 700"
+stretch = "100%"
+file = "CormorantGaramond_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/cormorantgaramond/CormorantGaramond%5Bwght%5D.ttf"
+sha256 = "b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0"
+size = 1195560
+role = "couture serif: luxury, weddings, perfume, history"
+
+[fonts.nunito]
+family = "Nunito"
+style = "normal"
+weight = "200 1000"
+stretch = "100%"
+file = "Nunito_wght.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/nunito/Nunito%5Bwght%5D.ttf"
+sha256 = "bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207"
+size = 276932
+role = "rounded: kids, food, friendly explainers"
+
+[fonts.bungee]
+family = "Bungee"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "Bungee-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/bungee/Bungee-Regular.ttf"
+sha256 = "c4f5361ce120af3e6b9156d0bf379fa19cda2ea0cd18ac01fd99596c6bf66e3f"
+size = 118996
+role = "street signage: city, food trucks, energy"
+
+[fonts.courier_prime]
+family = "Courier Prime"
+style = "normal"
+weight = "400"
+stretch = "100%"
+file = "CourierPrime-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/7af0d90b4d532ffa4b041937b560c6df4e7b1e95/ofl/courierprime/CourierPrime-Regular.ttf"
+sha256 = "72f793376f8e2841656bf21d77a5de010f2929bd6956a22ee848ad0c7eb978af"
+size = 71188
+role = "typewriter: true crime, archives, scripts"
