@@ -167,3 +167,11 @@ def test_a_quiet_or_loud_mix_comes_with_the_gain_that_fixes_it() -> None:
     assert "1.70" in fix and "+4.6 dB" in fix
     assert meter.loudness_fix({"lufs": -10.0, "lra": 5, "true_peak_db": -1}).find("-4.0 dB") > 0
     assert meter.loudness_fix({"lufs": -14.0, "lra": 5, "true_peak_db": -1}) == ""
+
+
+def test_a_music_cue_is_judged_on_its_own_exact_grid() -> None:
+    frames = np.zeros((300, H, W), np.float32)
+    planned = [1.875, 3.75, 4.3]  # 128 BPM: beats 4 and 8; 4.3 s is off it
+    got = meter.sync("no-file-is-read.mp4", frames, 60.0, planned, bpm=128.0)
+    assert (got["bpm"], got["cuts_judged"], got["on_beat_within_1f"]) == (128.0, 3, 2)
+    assert got["off_cuts_s"] == [4.3]

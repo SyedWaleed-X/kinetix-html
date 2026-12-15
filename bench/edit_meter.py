@@ -219,13 +219,17 @@ def coverage(
     }
 
 
-def sync(video: str, frames: np.ndarray, fps: float, planned: list[float] | None = None) -> dict:
+def sync(
+    video: str, frames: np.ndarray, fps: float, planned: list[float] | None = None, bpm: float = 0.0
+) -> dict:
     """Cuts of the decoded file vs Beat This! run on the file's OWN audio (an independent tracker,
     not the edit's grid: a hand-fit grid half a beat out of phase once passed every check).
     A cut = a picture jump; it counts as on the beat within 1 frame of a beat or a half-beat.
     Pairs of jumps 2-5 frames apart are one insert (pre-lap): only the later jump is judged."""
     import tempfile
 
+    if bpm:  # a music: cue: beat i is at i * 60 / bpm by construction (a tracker heard 128 as 130)
+        return on_grid(np.arange(0, len(frames) / fps, 60 / bpm), frames, fps, planned, "known bpm")
     from beat_this.inference import File2Beats
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -236,7 +240,14 @@ def sync(video: str, frames: np.ndarray, fps: float, planned: list[float] | None
         )
         dev = "cuda" if __import__("torch").cuda.is_available() else "cpu"
         beats, _downs = File2Beats(checkpoint_path="final0", device=dev, dbn=False)(wav)
-    b = np.asarray(beats)
+    tracker = "beat_this final0 on the export's audio"
+    return on_grid(np.asarray(beats), frames, fps, planned, tracker)
+
+
+def on_grid(
+    b: np.ndarray, frames: np.ndarray, fps: float, planned: list[float] | None, tracker: str
+) -> dict:
+    """Cuts (planned, else the file's picture jumps) against beats `b` and their halves."""
     grid = np.sort(np.r_[b, (b[1:] + b[:-1]) / 2])
     d = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
     raw = list(np.where(d > np.median(d) * 6 + 8)[0] + 1)
@@ -263,7 +274,7 @@ def sync(video: str, frames: np.ndarray, fps: float, planned: list[float] | None
     )
     on = int((np.abs(off) <= 1000 / fps + 1).sum())
     return {
-        "tracker": "beat_this final0 on the export's audio",
+        "tracker": tracker,
         "bpm": round(float(60 / np.median(np.diff(b))), 2) if len(b) > 2 else 0.0,
         "cuts_judged": len(judged),
         "on_beat_within_1f": on,
@@ -497,6 +508,7 @@ def main() -> None:
     ap.add_argument(
         "--sync", action="store_true", help="cuts vs Beat This! on the export (GPU, ~3 s)"
     )
+    ap.add_argument("--bpm", type=float, default=0.0, help="--sync on a music: cue: its exact bpm")
     ap.add_argument(
         "--cuts",
         help='timeline.json, or for a bespoke edit {"cuts": [{"at": seconds}]}: judge these cuts',
@@ -537,7 +549,7 @@ def main() -> None:
             planned = [
                 float(c["at"]) for c in json.loads(Path(a.cuts).read_text(encoding="utf-8"))["cuts"]
             ][1:]
-        rep["sync"] = sync(a.video, frames, fps, planned)
+        rep["sync"] = sync(a.video, frames, fps, planned, a.bpm)
         if rep["sync"]["on_beat_share"] < 0.85:
             rep["floors_failed"].append("cuts_on_beat")
     if a.json:

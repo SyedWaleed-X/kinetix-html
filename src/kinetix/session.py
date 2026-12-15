@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from kinetix import paths, project
 from kinetix.browser import launched
-from kinetix.errors import page_start_error
+from kinetix.errors import KinetixError, page_start_error
 
 if TYPE_CHECKING:
     from playwright.sync_api import BrowserContext, Page, Playwright
@@ -40,6 +40,7 @@ MAX_TABS = 4
 
 # The session long-running entry points install. Capability functions dispatch to it when
 # present and otherwise fall back to a one-shot browser, so the same code serves both.
+LOAD_MS = 120_000  # a page load while two other renders hold the GPU passed 30 s (2026-12-15)
 ACTIVE: Session | None = None
 
 
@@ -139,6 +140,7 @@ class Session:
         if not self.on_thread():
             raise RuntimeError("Session.page() must run on the session thread: use run()")
         from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
         tab = self._tab(edit)
         tab.errors.clear()
@@ -146,7 +148,14 @@ class Session:
         try:
             # A full navigation, not a cached tab state: the edit's files may have changed
             # and a scene callback may have mutated the DOM during the previous use.
-            tab.page.goto(tab.url)
+            tab.page.goto(tab.url, timeout=LOAD_MS)
+        except PlaywrightTimeout as exc:
+            self._drop(edit)
+            raise KinetixError(
+                f"the edit's page did not load in {LOAD_MS // 1000} s",
+                fix="another render is holding the GPU, or a script in edit.html never ends: "
+                "run again alone, then look for an endless loop",
+            ) from exc
         except PlaywrightError:
             self._drop(edit)
             raise

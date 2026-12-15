@@ -239,7 +239,7 @@ class Rendered:
     started: float  # perf_counter at the start of the export
 
 
-def render(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Rendered:
+def render(edit: Path, out: Path, *, bitrate: int = 0) -> Rendered:
     """Render the edit's dirty segments (and its audio mix) without splicing the MP4.
     Readers of the picture (review, lint) start on the segments while `finish` muxes."""
     active = session.ACTIVE
@@ -364,6 +364,17 @@ def _late(edit: Path) -> Path:
     return cache.entry("exports", cache.key_of("late", str(edit)), ".json")
 
 
+# Bits per pixel per frame when no bitrate is asked for: 1080p60 = 25 Mbps, 1080p30 = 12. A
+# fixed 12 Mbps showed macroblocks on a dark 1080p60 ad for 5 frames after a cut; on that film
+# the worst frame's SSIM error was 0.021 at 12 Mbps, 0.009 at 25, 0.007 at 32 (2026-12-15).
+AUTO_BPP = 0.2
+
+
+def auto_bitrate(width: int, height: int, fps: float) -> int:
+    """The default H.264 bitrate for a picture size and frame rate (bits/s)."""
+    return round(width * height * fps * AUTO_BPP)
+
+
 def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
     cache.folder("segments")  # the page uploads into it by name
     late_memo = _late(edit)
@@ -372,6 +383,8 @@ def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
         described = _page_call(page, "n => window.__kinetix.plan(n)", _segment_frames(info))
         closure = project.closure(edit, server, described, late, out)
         planned = set(server.record.files)
+        rate = info["fps"][0] / info["fps"][1]
+        bitrate = bitrate or auto_bitrate(info["width"], info["height"], rate)
         config = _page_call(page, "b => window.__kinetix.encoderConfig(b)", bitrate)
         # Segments are keyed by the encoder that made them (browser build + its resolved
         # config): Chrome 158's output differs in SPS and colour range, and a warm re-export
@@ -722,7 +735,7 @@ def finish(done: Rendered) -> Export:
     )
 
 
-def export(edit: Path, out: Path, *, bitrate: int = 12_000_000) -> Export:
+def export(edit: Path, out: Path, *, bitrate: int = 0) -> Export:
     """Export the edit at ``edit`` to ``out`` (.mp4), re-rendering only dirty segments."""
     with session.ensured():
         return finish(render(edit, out, bitrate=bitrate))

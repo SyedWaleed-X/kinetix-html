@@ -166,3 +166,26 @@ def test_the_canary_exports_two_seconds_and_leaves_nothing(tmp_path: Path) -> No
     assert set((paths.cache_dir() / "segments").glob("*.h264")) == before
     assert set((paths.cache_dir() / "segment-looks").glob("*")) == looks
     assert cache.folder("segments").is_dir()
+
+
+def test_the_default_bitrate_follows_size_and_rate() -> None:
+    from kinetix import export
+
+    assert export.auto_bitrate(1920, 1080, 60.0) == 24_883_200  # ~25 Mbps
+    assert export.auto_bitrate(1920, 1080, 30.0) == 12_441_600
+    assert export.auto_bitrate(1080, 1920, 60.0) == export.auto_bitrate(1920, 1080, 60.0)
+
+
+@pytest.mark.slow
+def test_a_page_that_will_not_load_is_a_kinetix_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kinetix import api, session
+    from kinetix.errors import KinetixError
+
+    (tmp_path / "edit.html").write_text(
+        '<!doctype html><script src="/kinetix.js"></script>'
+        "<script>while (true) {}</script>", encoding="utf-8")  # fmt: skip
+    monkeypatch.setattr(session, "LOAD_MS", 1500)
+    with session.ensured(), pytest.raises(KinetixError, match="did not load in 1 s"):
+        api.render_frames(str(tmp_path), "0")

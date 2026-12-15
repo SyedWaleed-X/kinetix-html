@@ -393,11 +393,12 @@ def new_edit(folder: str) -> NewEdit:
     )
 
 
-def export(edit: str, out: str = "", bitrate_mbps: float = 12.0) -> Export:
+def export(edit: str, out: str = "", bitrate_mbps: float = 0.0) -> Export:
     """Render the final MP4 (H.264 on the GPU, with its audio) to `out` (default
     out.mp4 next to edit.html). Only 1 s segments whose draw commands changed re-render;
     `review` already exports, so after a review this is ~0.1 s. Cost cold: ~150-290
-    frames/s at 1080p. When: the deliverable, or a different bitrate/path.
+    frames/s at 1080p. When: the deliverable, or a different bitrate/path (0 = by size and
+    rate: 25 Mbps at 1080p60, 12 at 1080p30).
     """
     source = project.locate(Path(edit))
     target = Path(out) if out else source.parent / "out.mp4"

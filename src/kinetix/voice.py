@@ -144,6 +144,13 @@ def _synthesize(
     rows: list[str | None], voice: str, speed: float
 ) -> list[tuple[np.ndarray, Timed] | None]:
     """Each spoken row through Kokoro: (24 kHz audio, its words in row seconds) or None."""
+    import logging
+    import os
+    import warnings
+
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    warnings.filterwarnings("ignore", module=r"torch|huggingface_hub|kokoro")
+    logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
     import torch
     from kokoro import KPipeline
 
