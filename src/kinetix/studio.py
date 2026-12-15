@@ -464,7 +464,7 @@ def effect_row(edit: Path, i: int, entry: Json) -> dict[str, Json]:
     gain = float(entry.get("gain", 1)) if isinstance(entry, dict) else 1.0
     try:
         if sfx.is_sfx(src):
-            spec = sfx.parse(src)
+            spec = sfx.parse(src, edit.parent)
             seconds, label = spec.seconds, spec.kind
         else:
             seconds, label = media.probe((edit.parent / src).resolve()).duration_s, Path(src).stem

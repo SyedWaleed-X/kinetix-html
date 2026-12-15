@@ -521,7 +521,7 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     rate = info["fps"][0] / info["fps"][1]
     # `sfx:` names are synthesised effects (C2), cached WAVs by name; the rest are files.
     sources = [
-        sfx.path(track["src"])
+        sfx.path(track["src"], edit.parent)
         if sfx.is_sfx(track["src"])
         else (edit.parent / track["src"]).resolve()
         for track in tracks
