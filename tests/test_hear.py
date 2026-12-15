@@ -44,9 +44,9 @@ def stem(
     return hear.Stem(hear.Placed(name, path, at, gain), round(at * RATE), stereo(wav))
 
 
-def band(offset: float = 0.0) -> np.ndarray:
+def band(offset: float = 0.0, beat: float = BEAT) -> np.ndarray:
     """Music with a steady beat: pink-ish noise, a hit on every beat, a fade over the last 2 s."""
-    since = (T + offset) % BEAT
+    since = (T + offset) % beat
     return pink(1) * (0.12 + 0.5 * np.exp(-since / 0.05)) * np.clip((SECONDS - T) / 2, 0, 1)
 
 
@@ -125,6 +125,13 @@ def test_a_join_that_breaks_the_beat_and_its_fix(skip: float):
     assert hear.bad_joins(joined(0.0)) == []
 
 
+def test_an_unbroken_song_stays_whole_at_a_tempo_between_the_clock_ticks():
+    """0.6149 s a beat on a 10 ms clock: a rounded period drifts off the beat within 8 s."""
+    song, half = band(beat=0.6149), N // 2
+    joined = film(stem("a.mp3", song[:half]), stem("a.mp3", song[half:], at=half / RATE))
+    assert hear.bad_joins(joined) == []
+
+
 @pytest.mark.parametrize("late", [-0.2, 0.2])
 def test_a_hit_off_its_picture_says_by_how_much(late: float):
     (found,) = hear.off_picture(film(hit(5.0 + late), change=picture(5.0)))
@@ -135,7 +142,7 @@ def test_a_hit_off_its_picture_says_by_how_much(late: float):
 def test_a_hit_on_its_picture_or_next_to_anothers_is_fine():
     assert hear.off_picture(film(hit(5.05), change=picture(5.0))) == []
     moving = picture(5.0)
-    moving[300:] = 4.0  # the picture is alive; the cut at 5.0 has its own hit
+    moving[301:] = 4.0  # the picture is alive; the cut at 5.0 has its own hit
     assert hear.off_picture(film(hit(5.0), hit(5.25), change=moving)) == []
 
 

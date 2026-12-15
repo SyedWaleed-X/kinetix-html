@@ -709,8 +709,8 @@ def tone(film: Film) -> list[Finding]:
     found = [
         ("mud", mud > 6 and lows, "muddy: 200-400 Hz stands {:.0f} dB over the rest", mud,
          "equalizer=f=300:t=q:w=1:g=-{:.0f}"),
-        ("harsh", harsh > 5 and air >= -32, "harsh: 2.5-5 kHz stands {:.0f} dB over the rest", harsh,
-         "equalizer=f=3600:t=q:w=1:g=-{:.0f}"),
+        ("harsh", harsh > 5 and air >= -32, "harsh: 2.5-5 kHz stands {:.0f} dB over the rest",
+         harsh, "equalizer=f=3600:t=q:w=1:g=-{:.0f}"),
         ("dull", air < -32, "dull, like through a wall: nothing above 6-8 kHz ({:.0f} dB)", air,
          ""),
     ]  # fmt: skip
@@ -844,12 +844,16 @@ def hear(
 ) -> Heard:
     """Judge the sound of an exported film. `placed`: `placed_from_tracks` of the edit's audio;
     `words`: the voice's (start s, end s, text); `plan`: EDIT_PLAN.md's text; `frames`:
-    `watch.decode(video)` when the caller already has it. ~2 s for a 30 s film, no model."""
+    `watch.decode(video)` when the caller already has it (then ~1 s for 30 s of film; the
+    picture decode is the rest of the time). No model."""
     info = media.probe(video)
     if info.audio is None:
         raise KinetixError(f"{video.name} has no sound", fix="add a k.audio(...) track")
     pictures, fps = frames or watch.decode(video)
-    wav = decode(video)[:, : round(len(pictures) / fps * RATE)]
+    samples = round(len(pictures) / fps * RATE)
+    wav = decode(video)[:, :samples]
+    # Sound that ends before the picture is silence to a viewer (a travel film: 5 s of it).
+    wav = np.pad(wav, ((0, 0), (0, samples - wav.shape[1])))
     made, note = stems(placed, wav.shape[1]), ""
     if not made:
         note = "no placed sounds given: voice, hits, joins and repeats were not checked"
