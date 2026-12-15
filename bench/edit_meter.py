@@ -336,7 +336,8 @@ def read_intent(path: str) -> dict[int, str]:
 
 
 REPEAT, AWAY = 0.4, 1.0  # thumbnail distances: "the same picture" / "somewhere else"
-CALLBACK = re.compile(r"\b(callback|again|back|return|returns|repeat|reprise|echo)\b", re.I)
+# "same": a film in one room (a clock, a stage) says so in its plan and is not padding
+CALLBACK = re.compile(r"\b(callback|again|back|return|returns|repeat|reprise|echo|same)\b", re.I)
 
 
 def thumbs(frames: np.ndarray, fps: float) -> list[np.ndarray]:

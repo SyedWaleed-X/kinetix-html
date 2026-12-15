@@ -21,6 +21,7 @@ import importlib.util
 import json
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -452,6 +453,115 @@ def place(
     return [(round(float(t), 3), round(float(t), 3), w) for t, w in zip(at, confirmed, strict=True)]
 
 
+CTC = ("lyrics/wav2vec2-large-960h-lv60-self", "facebook/wav2vec2-large-960h-lv60-self")
+CTC_HOP_S = 0.02  # the model's frame: 320 samples at 16 kHz
+CTC_CHUNK_S, CTC_PAD_S = 20, 2
+
+
+def _letters(word: str) -> str:
+    """A word as the CTC model spells it: A-Z and the apostrophe, accents dropped."""
+    plain = unicodedata.normalize("NFKD", word.replace("\u2019", "'")).upper()
+    return re.sub(r"[^A-Z']", "", plain)
+
+
+def ctc_align(
+    logp: np.ndarray, lines: list[list[str]], vocab: dict[str, int]
+) -> list[tuple[int, int] | None]:
+    """The whole lyric on the whole song at once: the single best path (Viterbi) of the lines'
+    letters through `logp` (frames x symbols, log probabilities). Returns each word's first and
+    last frame, None for a word with no letters. Pure.
+
+    A wildcard before, between and after lines absorbs what the lyric does not say (a spoken
+    announcement, an ad-lib, a held note); blanks absorb silence. Sharing the text out to
+    segments first put 67 of 107 words of a 1905 record nowhere: one wrong split moved all the
+    rest (2026-12-15). Against hand-checked times: 39 -> 96 words within 0.15 s, median 1.0 ->
+    0.04 s."""
+    blank, gap = vocab["<pad>"], vocab["|"]
+    wild = -1
+    symbols, spans = [wild], []
+    for line in lines:
+        for word in line:
+            letters = [vocab[c] for c in _letters(word)]
+            spans.append((len(symbols), len(symbols) + len(letters) - 1) if letters else None)
+            symbols += [*letters, gap] if letters else []
+        symbols.append(wild)
+    want = np.array(symbols)
+    voiced = logp[:, [i for c, i in vocab.items() if len(c) == 1]].max(axis=1)
+    emit = np.where(
+        want[None] == wild,
+        np.maximum(voiced, logp[:, blank])[:, None],
+        logp[:, np.maximum(want, 0)],
+    )
+    # States: 2i = the blank before symbol i, 2i + 1 = symbol i. From a state: stay, the next,
+    # over a blank (unless the letter repeats), or over an optional symbol (a gap, a wildcard).
+    frames, states = len(logp), 2 * len(want) + 1
+    is_symbol = np.arange(states) % 2 == 1
+    over_blank, over_optional = np.zeros(states, bool), np.zeros(states, bool)
+    over_blank[3::2] = want[1:] != want[:-1]
+    over_optional[5::2] = ((want == wild) | (want == gap))[1:-1]
+    low = -1e9
+    best = np.full(states, low)
+    best[0], best[1] = logp[0, blank], emit[0, 0]
+    if len(want) > 1:
+        best[3] = emit[0, 1]  # the song may start on the first word
+    back = np.zeros((frames, states), np.int8)
+    steps = (0, 1, 2, 4)
+    for t in range(1, frames):
+        came = np.stack([np.r_[np.full(k, low), best[: states - k]] for k in steps])
+        came[2][~(is_symbol & over_blank)] = low
+        came[3][~over_optional] = low
+        back[t] = came.argmax(axis=0)
+        here = np.empty(states)
+        here[0::2], here[1::2] = logp[t, blank], emit[t]
+        best = came[back[t], np.arange(states)] + here
+    # it may end on the last letter or anything after it (all optional)
+    end = 2 * max((x[1] for x in spans if x), default=0) + 1
+    at = int(end + np.argmax(best[end:]))
+    first, last = np.full(len(want), -1), np.full(len(want), -1)
+    for t in range(frames - 1, -1, -1):
+        if at % 2:
+            symbol = at // 2
+            first[symbol] = t
+            last[symbol] = max(last[symbol], t)
+        at -= steps[back[t, at]]
+    return [None if x is None else (int(first[x[0]]), int(last[x[1]])) for x in spans]
+
+
+def _ctc_words(vocals: Path, lines: list[list[str]]) -> list[tuple[float, float, str] | None]:
+    """Every word of the lines timed on the vocal stem (wav2vec2 CTC, Apache-2.0, ~5 s for two
+    minutes, 1.3 GB fetched once), in song seconds."""
+    import torch
+    import transformers
+
+    name = _weights(*CTC)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    vocab = transformers.Wav2Vec2CTCTokenizer.from_pretrained(name).get_vocab()
+    model = transformers.Wav2Vec2ForCTC.from_pretrained(name).eval().to(device)
+    voice = _decode(vocals, SR_ASR, 1)[0]
+    chunk, pad, hop = CTC_CHUNK_S * SR_ASR, CTC_PAD_S * SR_ASR, round(CTC_HOP_S * SR_ASR)
+    parts = []
+    try:
+        with torch.inference_mode():
+            for start in range(0, len(voice), chunk):
+                a = max(0, start - pad)
+                piece = voice[a : start + chunk + pad]
+                if len(piece) < 400:  # under one frame of the model
+                    break
+                piece = (piece - piece.mean()) / (piece.std() + 1e-6)
+                logits = model(torch.from_numpy(piece)[None].to(device)).logits[0]
+                skip, keep = (start - a) // hop, min(chunk, len(voice) - start) // hop
+                parts.append(logits.log_softmax(-1).float().cpu().numpy()[skip : skip + keep])
+    finally:
+        del model
+        _free()
+    found = ctc_align(np.concatenate(parts), lines, vocab)
+    words = [w for line in lines for w in line]
+    return [
+        None if f is None else (round(f[0] * CTC_HOP_S, 3), round((f[1] + 1) * CTC_HOP_S, 3), w)
+        for f, w in zip(found, words, strict=True)
+    ]
+
+
 def transcribe_confirmed(src: Path, lyrics: str) -> tuple[Heard, list[str]]:
     """The user's confirmed lyrics, timed on `src`'s vocal stem: placed on the heard words
     (`place`), shared out to the sung segments, forced-aligned per segment (Qwen3-ForcedAligner).
@@ -468,6 +578,24 @@ def transcribe_confirmed(src: Path, lyrics: str) -> tuple[Heard, list[str]]:
         raise KinetixError(
             "lyrics is empty", fix="lyrics='first line\\nsecond line' or a .txt path"
         )
+    lines = [line.split() for line in lyrics.splitlines() if line.strip()]
+    if sum(bool(_letters(w)) for w in confirmed) >= 0.9 * len(confirmed):  # Latin script
+        info = media.probe(src)
+        digest = hashlib.sha256(json.dumps(lines).encode("utf-8")).hexdigest()[:16]
+        key = cache.key_of("lyrics-ctc", 1, info.sha256, digest)
+        memo = cache.entry("analysis", key, ".lyrics.json")
+        started = time.perf_counter()
+        vocals, sep_s = separate(src)
+        if memo.is_file():
+            timed = [None if w is None else tuple(w) for w in json.loads(memo.read_text("utf-8"))]
+        else:
+            timed = _ctc_words(vocals, lines)
+            with cache.atomic_output(memo) as tmp:
+                tmp.write_text(json.dumps(timed), encoding="utf-8")
+        took = {"separate": sep_s, "align": time.perf_counter() - started - sep_s}
+        words = [(float(w[0]), float(w[1]), str(w[2])) for w in timed if w is not None]
+        missing = [w for w, t in zip(confirmed, timed, strict=True) if t is None]
+        return Heard(words, "auto", str(vocals), took, "confirmed lyrics + wav2vec2 CTC"), missing
     heard = transcribe(src)
     info = media.probe(src)
     digest = hashlib.sha256(" ".join(confirmed).encode("utf-8")).hexdigest()[:16]

@@ -830,9 +830,9 @@ of each signature "does a template pack have this?" (Card 10); a weak second get
 - Get the published lyrics with ONE web search (title and artist from the file name or tags).
   Where the user has said what is sung, they win.
 - Time the CONFIRMED text: `captions(src, song=true, lyrics="<text or lyrics.txt>")` force-aligns
-  those words on the vocal stem (Qwen3-ForcedAligner; tested within 100 ms median on known speech)
-  and names any word it could not place. Then spot-check the hook words on the stem (fast runs can
-  squash) and write `[{text, onset_s}]` for the meter. A web search may refuse to quote lyrics: a
+  those words on the vocal stem, the whole lyric on the whole song at once, so announcements, ad-libs
+  and long silences do not shift it (a 1905 quartet: 96 of 107 words within 0.15 s of hand-checked
+  times, median 0.04 s, none lost). Spot-check the hook words and the held notes, then write `[{text, onset_s}]` for the meter. A web search may refuse to quote lyrics: a
   public-domain song's text can come from the user or a PD source; never paint ASR unchecked.
 - Generate the on-screen words (`words_on_screen.json`: `[{w, t, out}]`, edit seconds) from
   the aligned file BY CODE; the edit reads it. A hand-typed word list dropped 10 of 62 sung words

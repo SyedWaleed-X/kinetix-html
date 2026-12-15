@@ -107,3 +107,34 @@ def test_confirmed_lyrics_are_aligned_on_the_stem_to_known_times(tmp_path: Path)
     assert [norm(w["text"]) for w in words] == [norm(w["text"]) for w in truth]  # all of it
     errors = sorted(abs(a["start_s"] - b["start_s"]) for a, b in zip(words, truth, strict=True))
     assert errors[len(errors) // 2] < 0.1, errors  # median start within 100 ms of synthesis
+
+
+VOCAB = {c: i for i, c in enumerate(["<pad>", "|", "'", *"ABCDEFGHIJKLMNOPQRSTUVWXYZ"])}
+
+
+def _spoken(script: str) -> np.ndarray:
+    """Log probabilities of a song that says `script`, one symbol a frame ('.' = silence)."""
+    logp = np.full((len(script), len(VOCAB)), np.log(0.001))
+    for t, c in enumerate(script):
+        logp[t, VOCAB["<pad>" if c == "." else c]] = np.log(0.97)
+    return logp
+
+
+def test_the_whole_lyric_lands_on_the_whole_song_past_what_it_does_not_say() -> None:
+    #         0         1         2         3
+    #         0123456789012345678901234567890123456
+    script = "EDISON|RECORD....MY|CLOCK......TICK.."
+    got = lyrics.ctc_align(_spoken(script), [["My", "clock"], ["tick!"]], VOCAB)
+    assert got == [(17, 18), (20, 24), (31, 34)]  # the announcement and both silences skipped
+    # a doubled letter needs its blank; a word with no letters is not guessed
+    assert lyrics.ctc_align(_spoken("..AL.L.."), [["all", "90"]], VOCAB) == [(2, 5), None]
+    # two Ls sung as one sound: CTC needs a break between them, so the second waits a frame
+    assert lyrics.ctc_align(_spoken("..ALL|B.."), [["all", "b"]], VOCAB) == [(2, 5), (6, 6)]
+    # singing that goes on after the lyric is not the lyric
+    assert lyrics.ctc_align(_spoken("MY|CLOCK|SUNG|BY|ALL"), [["my", "clock"]], VOCAB) == [
+        (0, 1), (3, 7)]  # fmt: skip
+    # words run together
+    assert lyrics.ctc_align(_spoken("..MYCLOCK.."), [["my", "clock"]], VOCAB) == [(2, 3), (4, 8)]
+    # a song that starts on its first word
+    assert lyrics.ctc_align(_spoken("GO|ON"), [["Go", "on"]], VOCAB) == [(0, 1), (3, 4)]
+    assert lyrics._letters("d\u00e9j\u00e0") == "DEJA" and lyrics._letters("It\u2019s,") == "IT'S"
