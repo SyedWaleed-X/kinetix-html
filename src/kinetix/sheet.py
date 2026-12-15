@@ -25,17 +25,18 @@ from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
 from kinetix.proxy import Proxy, decodable
 
-SHEET_VERSION = 2  # 2: labels on a dimmed strip
+SHEET_VERSION = 3  # 2: labels on a dimmed strip
 NOTE_BGR = (40, 210, 255)  # a person's note region: amber, apart from the red findings
 Region = tuple[float, float, float, float]  # x, y, w, h in 0..1 of the frame
-TILE_WIDTH = 320  # the widest a tile gets; `fit` narrows it to keep the sheet in MAX_WIDTH
+TILE_WIDTH = 520  # the widest a tile gets; `fit` narrows it to keep the sheet in MAX_WIDTH
 MAX_TILES = 48
-# Pictures are sized for tokens (V11-08b): an image costs ~width x height / 750 tokens, and
-# a 6-column sheet was 1940 px wide (48 tiles: ~3.8K tokens). The model looks at most sheets
-# once; 1,000 px keeps a label readable and the cost bounded.
-MAX_WIDTH = 1000
+# Sized for the reader: a longer side than this is shrunk before a model sees it. At 1,000 px the
+# tiles were 247 px, too small to judge a face or a hand, and every cold agent paid a second turn
+# to look again (a sheet of 16 at 1,560 px is ~2K tokens, a turn ~150K of context).
+MAX_WIDTH = 1560
 GAP = 4
-COLUMNS = 4  # default: 4 landscape tiles of 247 px fill 1,000 px
+LABEL_H = 20  # px above each tile
+COLUMNS = 4  # default: 4 landscape tiles of 386 px
 _SPEC = re.compile(r"^(\d+)(?:-(\d+)(?::(\d+))?)?$")
 
 
@@ -149,15 +150,13 @@ def seek_tiles(
     return np.frombuffer(b"".join(raws), dtype=np.uint8).reshape(len(frames), height, width, 3)
 
 
-def _label(tile: np.ndarray, text: str) -> None:
-    # Light text on a dimmed strip: readable on both snow and night footage. (A thick dark
-    # outline drifted off the text: Hershey glyphs advance wider at thickness 3 than at 1.)
-    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.5
-    (width, height), _ = cv2.getTextSize(text, font, scale, 1)
-    top, bottom = tile.shape[0] - height - 18, tile.shape[0] - 4
-    strip = tile[top:bottom, 4 : min(tile.shape[1], width + 12)]
-    strip[:] = (strip * 0.35).astype(np.uint8)
-    cv2.putText(tile, text, (8, tile.shape[0] - 10), font, scale, (235, 235, 235), 1, cv2.LINE_AA)
+def _label(width: int, text: str) -> np.ndarray:
+    """``text`` as the strip above a tile: on the picture it hid the captions under review."""
+    strip = np.full((LABEL_H, width, 3), 18, np.uint8)
+    font, scale = cv2.FONT_HERSHEY_SIMPLEX, 0.45
+    room = max(4, (width - 8) // 8)
+    cv2.putText(strip, text[:room], (4, 14), font, scale, (235, 235, 235), 1, cv2.LINE_AA)
+    return strip
 
 
 def fit(columns: int, widest: int = TILE_WIDTH) -> int:
@@ -192,8 +191,7 @@ def build(
     grid_tiles = tiles(width).copy()  # copy: frombuffer is read-only
     if grid_tiles.shape[2] != width:
         raise ValueError(f"tiles are {grid_tiles.shape[2]} px wide, the sheet asked {width}")
-    for i, (tile, text) in enumerate(zip(grid_tiles, labels, strict=True)):
-        _label(tile, text)
+    for i, tile in enumerate(grid_tiles):
         if i in marked:
             cv2.rectangle(tile, (1, 1), (tile.shape[1] - 2, tile.shape[0] - 2), (40, 40, 230), 3)
         th, tw = tile.shape[:2]
@@ -201,7 +199,7 @@ def build(
             corner = (round(x * tw), round(y * th))
             cv2.rectangle(tile, corner, (round((x + w) * tw), round((y + h) * th)), NOTE_BGR, 2)
     rows = -(-len(frames) // columns)
-    height, gap = grid_tiles.shape[1], GAP
+    height, gap = LABEL_H + grid_tiles.shape[1], GAP
     grid = np.full(
         (rows * height + (rows - 1) * gap, columns * width + (columns - 1) * gap, 3), 18, np.uint8
     )
@@ -210,7 +208,7 @@ def build(
         grid[
             r * (height + gap) : r * (height + gap) + height,
             c * (width + gap) : c * (width + gap) + width,
-        ] = tile
+        ] = np.vstack([_label(width, labels[i]), tile])
     ok, encoded = cv2.imencode(".png", grid)
     if not ok:
         raise KinetixError("could not encode the contact sheet")

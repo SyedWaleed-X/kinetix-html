@@ -342,7 +342,7 @@ The full example with a `s.post` grade pass is in `docs/archive/2026-11-30_pre-d
   Use `texc(p)` (clamped) when sampling around the pixel, or the frame edge goes dark.
 - Helpers: `K.key(f, [[frame, value, ease?], ...])` (ease = how the move ARRIVES at that
   stop), `K.ease.*` (linear, in/out Quad/Cubic/Quint/Expo, inOutCubic, outBack, outElastic)
-  or `'cubic-bezier(0.16, 1, 0.3, 1)'` (CSS; x1, x2 in 0..1; anything else is linear),
+  or `'cubic-bezier(0.16, 1, 0.3, 1)'` (CSS; x1, x2 in 0..1; an unknown name throws),
   `K.lerp`, `K.clamp`, `K.remap(x, a, b, c, d)`, `K.random(...seed)` (deterministic 0..1),
   `K.pulse(f, hits, tail=12, power=3)` (1 on a hit, decays to 0), `K.shake(f, px, seed,
   speed=0.18)` -> [dx, dy] smooth ~11 Hz shake, `K.toFrame(clipFrame, clipFps, editFps)`,
@@ -614,30 +614,30 @@ is a pure function of its progress; unknown names fail loudly with the list.
 - Do not patch one edit from two processes at the same time (F-10).
 
 ### 6.13 Figures: `K.rig` (ADR-126; a stickman, an explainer's character)
-A figure is a skeleton of joint angles, so an animator thinks in poses and the runtime draws
-the in-betweens, bent limbs and smears. Angles in degrees: `spine` 0 = up, + leans forward;
-every other joint 0 = straight down from its parent, + towards the front (the figure faces +x;
-`facing: -1` mirrors). Joints: `spine, neck, armF/armB: [shoulder, elbow], legF/legB: [hip,
-knee], y` (hips lift, px).
+A figure is a skeleton of joint angles: write poses on beats and the runtime draws the in-betweens,
+the bent limbs and the smears. Degrees: `spine` 0 = up, + leans forward; every other joint 0 = straight
+down from its parent, + towards the front (it faces +x; `facing: -1` mirrors): **elbows bend with +,
+knees with -**. Joints `spine, neck, armF/armB: [shoulder, elbow], legF/legB: [hip, knee]`; whole body
+`rot` (a flip), `x` (px forward), `up` (px off the floor). Missing ones read as `stand`.
 ```js
 const red = K.rig({ color: '#c8281e', width: 10, scale: 1.4 });   // ~265 px tall
 const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080;
 const ink = k.canvas(cv);
-const keys = [[0, 'guard'], [B(4) - 3, 'windup'], [B(4), 'punch', 'outExpo'], [B(4) + 12, 'guard']];
+const keys = [[0, 'guard'], [B(4) - 5, 'windup'], [B(4), { ...K.rig.poses.punch, x: 60 }, 'outExpo'], [B(4) + 12, 'guard']];
 k.scene('fight', 0, N, (s) => {
   const c = cv.getContext('2d'); c.clearRect(0, 0, 1920, 1080);   // cleared: a function of f
-  red.draw(c, K.rig.key(s.frame, keys), { x: 760, y: 820, prev: K.rig.key(s.frame - 1, keys) });
+  red.draw(c, K.rig.key(s.frame, keys), { x: 760, floor: 900, prev: K.rig.key(s.frame - 1, keys) });
   s.draw(ink, { key: [s.frame] });
 });
 ```
-- Poses (`K.rig.poses`): `stand guard windup punch uppercut kick run1 run2 jump hit fall ko`;
-  any object of joints works, and `K.rig.blend(a, b, t)` mixes two.
-- `K.rig.key(f, [[frame, pose, ease], ...])`: the ease is how a pose ARRIVES (hits: `outExpo`
-  after a 2-4 frame `windup`: anticipation is in the keys, not free).
-- `draw(ctx, pose, {x, y, facing, prev, smear, bend})`: `prev` (the pose a frame earlier) adds
-  `smear` (4) fading ghosts when a hand or foot jumps > 1.5 limb widths; `bend` 0.6 curves each
-  limb through its elbow/knee (0 = straight sticks). `solve(pose, {x, y})` gives the joints
-  (hands, feet, head) to hang particles, sparks or a `w.writeOn` off them.
+- `K.rig.poses`: `stand walk1 walk2 run1 run2 jump crouch kneel sit cheer sad point wave guard windup punch
+  cross uppercut chamber kick flykick sweep block dodge slash hit fall ko`; any object of joints works;
+  `K.rig.blend(a, b, t)` mixes two.
+- `K.rig.key(f, [[frame, pose, ease], ...])`: the ease is how a pose ARRIVES (hits: `outExpo` after a 3-6
+  frame `windup` or `chamber`).
+- `draw(ctx, pose, {x, floor, facing, prev, smear, bend})`: `floor` stands it on that line in every pose (`y`
+  places the hips instead); `prev` adds `smear` (4) ghosts to fast limbs: pass it only while `facing` stays the
+  same. `bend` 0.6 curves limbs (0 = sticks). `solve(pose, at)` returns the joints, to hang a sword or sparks on.
 
 ### 6.14 Starter: something from nothing (3D title, music, sparks; ADR-126)
 Rendered as is, then made yours: change the word, the idea, the light, the cue. Not a template.

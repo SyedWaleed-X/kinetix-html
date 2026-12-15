@@ -1417,7 +1417,7 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
 # --- review: one call to judge and look ----------------------------------------------------
 
 REVIEW_FINDINGS = 8  # findings listed in a review; `counts` covers all of them
-REVIEW_TILE = 400  # px at most; `sheet.fit` keeps the sheet within 1,000 px (V11-08b)
+REVIEW_TILE = 400  # px at most per tile of the review sheet
 # The last review of an edit, kept next to it for the Studio (B5): every finding with its
 # frame, message and fix, the sheet's moments, and the project's state when it was judged.
 LAST_REVIEW = f"{timeline.HIDDEN}/review.json"

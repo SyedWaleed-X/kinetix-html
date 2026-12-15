@@ -92,13 +92,16 @@ EASES: dict[str, Callable[[float], float]] = {
     "linear": lambda t: t,
     "inQuad": lambda t: t * t,
     "outQuad": lambda t: 1 - (1 - t) ** 2,
+    "inOutQuad": lambda t: 2 * t * t if t < 0.5 else 1 - 2 * (1 - t) ** 2,
     "inCubic": lambda t: t**3,
     "outCubic": lambda t: 1 - (1 - t) ** 3,
     "inOutCubic": lambda t: 4 * t**3 if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2,
     "inQuint": lambda t: t**5,
     "outQuint": lambda t: 1 - (1 - t) ** 5,
+    "inOutQuint": lambda t: 16 * t**5 if t < 0.5 else 1 - 16 * (1 - t) ** 5,
     "inExpo": lambda t: 0.0 if t <= 0 else 2 ** (10 * t - 10),
     "outExpo": lambda t: 1.0 if t >= 1 else 1 - 2 ** (-10 * t),
+    "inBack": lambda t: 2.70158 * t**3 - 1.70158 * t**2,
     "outBack": lambda t: 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2,
     "outElastic": lambda t: (
         0.0
@@ -153,7 +156,8 @@ def bezier(x1: float, y1: float, x2: float, y2: float, u: float) -> float:
 @functools.cache
 def ease_of(name: str) -> Callable[[float], float]:
     """K.key's ease for a stop: a name in EASES or "cubic-bezier(x1, y1, x2, y2)" with x1
-    and x2 in 0..1 (CSS); anything else is linear, as in the runtime."""
+    and x2 in 0..1 (CSS); anything else is linear here (the Studio refuses to
+    write one, and the page throws on it)."""
     if name in EASES:
         return EASES[name]
     found = BEZIER.fullmatch(name)

@@ -45,7 +45,20 @@ def got(tmp_path_factory: pytest.TempPathFactory) -> dict:
               };
               let bad = '';
               try { K.rig.key(0, [[0, 'moonwalk']]); } catch (e) { bad = e.message; }
-              return { j, m, lean, half: half.armF, keyed: keyed.armF, held: held.armF,
+              const bent = (f) => { try { return K.key(5, [[0, 0], [10, 1, f]]); } catch (e) { return e.message; } };
+              // Every library pose on a floor at 500: its lowest drawn point, and its guard's fist.
+              const library = Object.entries(K.rig.poses);
+              const low = Object.fromEntries(library.map(([name, pose]) => {
+                const q = r.solve(name, { x: 0, floor: 500 });
+                const limbs = ['armF', 'armB', 'legF', 'legB'].flatMap((n) => q[n]);
+                const ends = [q.hips, q.chest, ...limbs].map((p) => p[1] + 5);
+                return [name, [Math.max(q.head[1] + 15, ...ends), pose.up ?? 0]];
+              }));
+              const flat = r.solve({ ...straight, rot: 90 }, { x: 100, y: 200 });
+              const ahead = r.solve({ ...straight, x: 30, up: 10 }, { x: 100, y: 200, facing: -1 });
+              return { low, fists: r.solve('guard', { floor: 500 }), flat, ahead,
+                       mine: bent((u) => u * u), named: bent('inOutQuad'), unknown: bent('bounce'),
+                       j, m, lean, half: half.armF, keyed: keyed.armF, held: held.armF,
                        still: counted('punch'), fast: counted('windup'), bad,
                        guard: K.rig.poses.guard.armF };
             }"""
@@ -86,3 +99,29 @@ def test_smear_ghosts_only_when_a_limb_travels(got: dict) -> None:
     # one figure: back leg, back arm, spine, front leg, front arm = 5 strokes
     assert got["still"] == 5
     assert got["fast"] == 5 * 5  # 4 ghosts + the figure
+
+
+def test_every_pose_stands_on_the_floor_or_flies_exactly_its_height(got: dict) -> None:
+    assert len(got["low"]) >= 25
+    for name, (lowest, up) in got["low"].items():
+        assert lowest == pytest.approx(500 - up), name
+
+
+def test_a_guard_holds_its_fists_up_in_front(got: dict) -> None:
+    """The first library bent every elbow backwards: a guard's forearm pointed down."""
+    fists = got["fists"]
+    for arm in ("armF", "armB"):
+        shoulder, elbow, hand = fists[arm]
+        assert hand[0] > elbow[0] > shoulder[0] - 1, arm  # in front
+        assert hand[1] < elbow[1], arm  # raised
+
+
+def test_the_whole_body_turns_travels_and_flies(got: dict) -> None:
+    assert got["flat"]["chest"] == pytest.approx([148, 200])  # rot 90: head first, forward
+    assert got["flat"]["legF"][2] == pytest.approx([100 - 76, 200])
+    assert got["ahead"]["hips"] == pytest.approx([70, 190])  # facing left, 30 forward is -x
+
+
+def test_an_ease_is_a_name_a_function_or_a_loud_error(got: dict) -> None:
+    assert got["mine"] == pytest.approx(0.25) and got["named"] == pytest.approx(0.5)
+    assert "bounce" in got["unknown"] and "outExpo" in got["unknown"]

@@ -122,10 +122,16 @@ claude mcp add kinetix -- uv run kinetix mcp       # stdio
 uv run kinetix mcp --http --port 8765              # or one warm server for many sessions
 ```
 
-Every capability is an MCP tool. Errors always come back as `{message, fix}`, pictures come
-back inline, and `batch` runs several calls in one turn. The loop is
-`draft` → `review` (read the sheet) → `patch` → `review` → `export`.
-[SKILL.md](SKILL.md) is the editing skill: the SDK and the craft rules the linter enforces.
+**Making a video? Start here and read nothing else:**
+
+```bash
+uv run kinetix start "what they asked for, in their words" my-edit --media-folder their-clips
+```
+
+The reply is the whole brief: how to find an idea worth watching, the SDK by example, and the loop
+(`gather` what it needs, write `edit.html`, `render-frames`, `review`). `review` exports the film,
+watches every second of the file and says what is dead, repeated, off the beat or unreadable.
+Every capability is an MCP tool too; errors come back as `{message, fix}` and pictures inline.
 
 ## 🧰 CLI cheat sheet
 

@@ -109,6 +109,9 @@ def visual_hit(motion: list[float], frame: int, tolerance: int, fps: float) -> b
 FREE_GAP = 2.5  # a gap this many usual beats long is free time, not one or two missed beats
 
 
+FLASH_S = 0.1  # two picture jumps this close are one event: a white frame in and out
+
+
 def rhythm(
     cuts: list[int],
     beats: list[int],
@@ -145,8 +148,13 @@ def rhythm(
         # a missed one, so nothing there is off it (a 1905 quartet's rubato choruses, 2026-12-15).
         usual = sorted(b - a for a, b in pairwise(beats))[(len(beats) - 1) // 2]
         free = [(a + tol, b - tol) for a, b in pairwise(beats) if b - a > FREE_GAP * usual]
+        blink = round(FLASH_S * fps)
+        hits = [c for c in cuts if _near(grid, c, tol)]
         for cut in cuts:
             if any(a < cut < b for a, b in free):
+                continue
+            # The far side of a flash, not a cut: an impact frame on the beat ends off it.
+            if any(0 < abs(cut - hit) <= blink for hit in hits):
                 continue
             if beats[0] - tol <= cut <= beats[-1] + tol and not _near(grid, cut, tol):
                 nearest = min(grid, key=lambda g: abs(g - cut))
