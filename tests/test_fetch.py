@@ -3,7 +3,9 @@ environment, a 24 h search cache, downloads cached by content and credited once.
 recorded fixtures (tests/fixtures/fetch; Openverse ones are live recordings): `request` and
 `save` are replaced, so no test touches the network."""
 
+import dataclasses
 import json
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -425,3 +427,50 @@ def test_cc_by_only_with_attribution_and_credited_as_owed(net: Net, tmp_path: Pa
     assert fetch._wiki_licence(meta) == ""
     wiki = fetch.search_url(fetch.PROVIDERS["wikimedia"], "image", "x", 0, "", attribution=True)[0]
     assert "P275%3DQ20007257" in wiki and "P275%3DQ6938433" in wiki
+
+
+def _hit(name: str, short: int) -> fetch.Hit:
+    provider = name.split(":")[0]
+    url = f"https://x/{name}"
+    values = {"id": name, "title": name, "url": url, "width": short * 2, "height": short}
+    known = {f.name: f.default for f in dataclasses.fields(fetch.Hit)}
+    blank = {"seconds": 0.0, "licence": "cc0", "author": "a", "ext": "jpg", "thumb": ""}
+    filled = {k: v for k, v in blank.items() if k in known} | values
+    return fetch.Hit(**{k: filled.get(k, provider) for k in known})
+
+
+def test_gather_takes_the_sharp_ones_alternates_its_sources_and_survives_a_dead_want(
+    net: Net, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = {
+        "openverse": [_hit("openverse:image/o1", 300), _hit("openverse:image/o2", 1000)],
+        "wikimedia": [_hit("wikimedia:image/1", 1000), _hit("wikimedia:image/2", 1200)],
+    }
+
+    def search(want: str, _kind: str, provider: str, **_: object) -> fetch.Search:
+        if want == "nothing":
+            return fetch.Search(provider, [], False, [])
+        if want == "down":
+            raise KinetixError("the network is down")
+        return fetch.Search(provider, found[provider], False, [])
+
+    monkeypatch.setattr(fetch, "search", search)
+    monkeypatch.setattr(fetch, "image_size", lambda _: (2000, 1000))
+    for hit in (*found["openverse"], *found["wikimedia"]):
+        entry = fetch._hit_entry(hit.id)
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text(
+            json.dumps({"at": time.time(), "hit": dataclasses.asdict(hit)}), encoding="utf-8"
+        )
+    edit = tmp_path / "edit"
+    got = api.gather(str(edit), " Tin robot!; nothing ;down", take=2)
+    # o1 is soft (300 px), so the two sharp ones that come first are Commons' 1 and Openverse's 2
+    assert net.saved == ["https://x/wikimedia:image/1", "https://x/openverse:image/o2"]
+    assert [f.split(" (")[0] for f in got.files] == [
+        "#1 assets/tin-robot-1.jpg", "#2 assets/tin-robot-2.jpg",
+    ]  # fmt: skip
+    assert (edit / "assets" / "tin-robot-1.jpg").is_file()
+    assert len((edit / "CREDITS.txt").read_text(encoding="utf-8").splitlines()) == 2
+    assert any("nothing found" in n for n in got.notes) and any("down" in n for n in got.notes)
+    with pytest.raises(KinetixError, match="0 wants"):
+        api.gather(str(edit), " ; ")
