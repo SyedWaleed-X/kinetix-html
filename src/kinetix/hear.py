@@ -25,9 +25,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.signal import butter, resample_poly, sosfilt, sosfiltfilt
+from scipy.signal import resample_poly
+from scipy.sparse import csr_array
 
-from kinetix import artefact, sfx
+from kinetix import sfx, watch
 from kinetix.errors import KinetixError
 from kinetix.export import EDGE_FADE_S, LIMIT
 from kinetix.media import FFMPEG_FIX
@@ -150,7 +151,9 @@ def _bank() -> np.ndarray:
     return np.maximum(0.0, 1 - np.abs(np.arange(len(BANDS))[:, None] - at[None, :]))
 
 
-_BANK = _bank()
+# Sparse: 28 x 1025 with two entries a bin. As a dense product, 80 stems took a minute of BLAS
+# threads fighting each other.
+_BANK = csr_array(_bank().astype(np.float32))
 
 
 def band_power(mono: np.ndarray, frames: int, start: int = 0) -> np.ndarray:
@@ -197,14 +200,9 @@ class Film:
         return self.wav.shape[1] / RATE
 
 
-def picture_change(thumbs: np.ndarray) -> np.ndarray:
-    """How much each frame differs from the one before (mean gray levels; frame 0 = 0)."""
-    last, out = None, np.zeros(len(thumbs))
-    for i, thumb in enumerate(thumbs):
-        now = thumb.astype(np.int16)
-        out[i] = 0.0 if last is None else np.abs(now - last).mean()
-        last = now
-    return out
+def picture_change(frames: np.ndarray) -> np.ndarray:
+    """How far each of `watch.decode`'s frames is from the one before (gray levels)."""
+    return np.concatenate([[0.0], np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))])
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,25 +238,29 @@ def _gain(stem: Stem, at: float) -> float:
 
 
 def voices(film: Film) -> list[int]:
-    """The stems that speak the words: a file whose sound follows them (10 dB over its gaps).
+    """The stems that speak the words: files whose sound follows them (10 dB over its gaps).
     A song with lyrics does not: its band plays on between the words."""
-    out = []
-    if not film.words:
-        return out
     count = film.power.shape[1]
     said = np.zeros(count, bool)
     for a, b, _ in film.words:
         said[_frames(a, b, count)] = True
+    files: dict[Path, list[int]] = {}  # a talk cut into ten pieces is one voice
     for i, stem in enumerate(film.stems):
-        if stem.placed.kind != "file":
-            continue
-        span = _frames(stem.start / RATE, (stem.start + stem.wav.shape[1]) / RATE, count)
-        level, inside = film.parts[i][8:22, span].sum(axis=0), said[span]
-        if inside.mean() < 0.3:
+        if stem.placed.kind == "file":
+            files.setdefault(stem.placed.path, []).append(i)
+    out: list[int] = []
+    for group in files.values():
+        level = np.sum([film.parts[i][8:22] for i in group], axis=0).sum(axis=0)
+        on = np.zeros(count, bool)
+        for i in group:
+            stem = film.stems[i]
+            on[_frames(stem.start / RATE, (stem.start + stem.wav.shape[1]) / RATE, count)] = True
+        words, gaps = level[on & said], level[on & ~said]
+        if len(words) < 0.3 * max(1, on.sum()):
             continue
         # A tight cut leaves no gap to compare with: words over nearly all of it are enough.
-        if inside.mean() > 0.9 or db(level[inside].mean()) - db(np.median(level[~inside])) > 10:
-            out.append(i)
+        if len(words) > 0.9 * on.sum() or db(words.mean()) - db(np.median(gaps)) > 10:
+            out += group
     return out
 
 
@@ -310,28 +312,6 @@ def buried_words(film: Film) -> list[Finding]:
                     f"{max(a - 0.2, 0):.1f} to {b + 0.2:.1f} s")
         )  # fmt: skip
     return out
-
-
-def clicks(film: Film) -> np.ndarray:
-    """Times (s) of single-sample faults: a spike in the wave's bend that stands far over the
-    sound on BOTH sides of it. A drum's attack is as sharp, but the drum goes on after it."""
-    bend = np.abs(np.diff(film.wav, n=3, axis=1)).max(axis=0)
-    step = 48  # 1 ms
-    n = len(bend) // step
-    peak = bend[: n * step].reshape(n, step).max(axis=1)
-    out = np.full(n, 0.0)
-    for side in (-1, 1):
-        near = np.stack([np.roll(peak, -side * k) for k in range(2, 12)])
-        level = near.max(axis=0)
-        out = np.maximum(out, level)
-    ratio = peak / (out + 1e-4)
-    hit = (ratio > CLICK_RATIO) & (peak > CLICK_MIN)
-    hit[:12] = hit[-12:] = False
-    times = [a * 0.001 for a, _ in _runs(hit)]
-    return np.array(times)
-
-
-CLICK_RATIO, CLICK_MIN = 3.0, 0.01
 
 
 # How a placed sound meets the picture: the moment of it a viewer ties to what they see.
@@ -439,27 +419,17 @@ def slip(before: np.ndarray, after: np.ndarray, period: float) -> float:
     old, new = old - old.mean(), new - new.mean()
     fits = [float(old @ np.roll(new, k)) for k in range(beat)]
     k = int(np.argmax(fits))
+    if fits[k] < 1.5 * max(fits[-1], fits[0], fits[1]):  # about as good where it is: no claim
+        return 0.0
     return (k if k <= beat // 2 else k - beat) * FRAME_S
 
 
 def bad_joins(film: Film) -> list[Finding]:
-    """Where one piece of music is cut to another: a level step, a lost beat, a clashing key."""
+    """Where one piece of music is cut to another: does the beat run on?"""
     out = []
     count = film.power.shape[1]
     for t, i, j in joins(film, voices(film)):
-        old, new = film.stems[i].placed, film.stems[j].placed
         a, b = film.parts[i], film.parts[j]
-        before, after = _frames(t - 1.5, t - 0.05, count), _frames(t + 0.05, t + 1.5, count)
-        step = float(loudness(b)[after].mean() - loudness(a)[before].mean())
-        if abs(step) > JUMP_DB:
-            gain = _gain(film.stems[j], t + 0.1)
-            out.append(
-                Finding("join_level", t, t, min(1.0, 0.4 + abs(step) / 20),
-                        f"the music {'jumps up' if step > 0 else 'drops'} {abs(step):.0f} dB where "
-                        f"{old.name} is cut to {new.name}",
-                        f"set the second track's gain to {gain * 10 ** (-step / 20):.2f} (now "
-                        f"{gain:.2f}) at {t:.1f} s, or ramp it over a bar")
-            )  # fmt: skip
         left, right = _frames(t - 8, t, count), _frames(t, t + 8, count)
         pulse, following = onset_strength(a)[left], onset_strength(b)[right]
         period, steady = grid(pulse)
@@ -477,7 +447,7 @@ def bad_joins(film: Film) -> list[Finding]:
     return out
 
 
-JUMP_DB, STEADY, SLIP_S = 6.0, 0.3, 0.05
+STEADY, SLIP_S = 0.3, 0.05
 
 
 def off_picture(film: Film) -> list[Finding]:
@@ -492,15 +462,18 @@ def off_picture(film: Film) -> list[Finding]:
             groups[-1].append(i)
         else:
             groups.append([i])
+    # A picture that has its own hit accuses nobody else of missing it.
+    taken = {at for at, _ in seen if any(-EARLY_S <= t - at <= LATE_S for t in times.values())}
     out = []
     for group in groups:
         t = times[group[0]]
         if not 0.2 < t < film.seconds - 0.2:
             continue
         names = " + ".join(dict.fromkeys(film.stems[i].placed.kind for i in group))
-        near = [(at - t, s) for at, s in seen if abs(at - t) < 0.4]
-        if any(-EARLY_S <= -gap <= LATE_S for gap, _ in near):
+        near = [(at, s) for at, s in seen if abs(at - t) < 0.4]
+        if any(-EARLY_S <= t - at <= LATE_S for at, _ in near):
             continue
+        near = [(at - t, s) for at, s in near if at not in taken]
         strong = max(near, key=lambda g: g[1], default=None)
         if strong and strong[1] > STRONG:
             gap = strong[0]
@@ -552,8 +525,9 @@ def holes(film: Film) -> list[Finding]:
                                    "let the music ring to the last frame or end the picture "
                                    "with it"))  # fmt: skip
             continue
-        written = film.stems and all(_gain(s, (start + end) / 2) < 0.01 for s in film.stems
-                                     if s.start / RATE < start)  # fmt: skip
+        playing = [s for s in film.stems
+                   if s.start / RATE < start and (s.start + s.wav.shape[1]) / RATE > end]  # fmt: skip
+        written = playing and all(_gain(s, (start + end) / 2) < 0.01 for s in playing)
         faded = before[-10:].mean() < before.max() - 15  # it rang out; nothing was cut
         drop = loud[b : b + 30].max() > loud[max(0, a - 100) : a].max() + 4
         if written or faded or drop or _planned(film.plan, start, end):
@@ -569,18 +543,12 @@ def holes(film: Film) -> list[Finding]:
 
 SILENT_DB = -70.0
 QUIET = re.compile(r"(?i)silen|quiet|breath|hush|mute|sound (?:cuts|drops) out|no sound")
-PLAN_ROW = re.compile(r"\s*\|\s*(\d+(?:\.\d+)?)(?:\s*[-\u2013]\s*(\d+(?:\.\d+)?))?\s*s?\s*\|(.*)")
 
 
 def _planned(plan: str, start: float, end: float) -> bool:
     """Does the plan's table ask for silence in these seconds?"""
-    for line in plan.splitlines():
-        row = PLAN_ROW.match(line)
-        if row and QUIET.search(row.group(3)):
-            first = float(row.group(1))
-            if start < float(row.group(2) or first + 1) and end > first:
-                return True
-    return False
+    said = watch.read_plan(plan)
+    return any(QUIET.search(said.get(s, "")) for s in range(int(start), int(end) + 1))
 
 
 def cut_ending(film: Film) -> list[Finding]:
@@ -679,48 +647,77 @@ def same_sample(film: Film) -> list[Finding]:
 SAME = 4
 
 
-def looping(film: Film) -> list[Finding]:
-    """The same few seconds of music repeated unchanged, over and over."""
-    spoken = voices(film)
-    beds = [s for i, s in enumerate(film.stems)
-            if s.placed.kind in ("file", "music") and i not in spoken]  # fmt: skip
-    low = resample_poly(film.wav.mean(axis=0), 1, 12)  # 4 kHz is enough to know a sample again
-    rate = RATE // 12
-    del beds
-    second = rate
-    n = len(low) // second
-    if n < 10:
+def faults(film: Film) -> list[Finding]:
+    """Damage inside the sound itself: gaps of a few ms, and flat-topped (clipped) waves."""
+    level = np.abs(film.wav).max(axis=0)
+    out = []
+    step = RATE // 500  # 2 ms
+    n = len(level) // step
+    peaks = level[: n * step].reshape(n, step).max(axis=1)
+    gaps = [
+        a * step / RATE
+        for a, b in _runs(peaks < 0.004)
+        if 2 <= b - a <= 40  # 4-80 ms: a rest in the music fades into it, this does not
+        and a > 6
+        and b < n - 6
+        and min(peaks[a - 4 : a].max(), peaks[b : b + 4].max()) > 0.06
+    ]
+    if len(gaps) >= 2:
+        out.append(
+            Finding("dropouts", gaps[0], gaps[-1], 0.9,
+                    f"the sound drops out {len(gaps)} times for a few ms (first at "
+                    f"{gaps[0]:.2f} s)", "a damaged source file: decode it again or replace it")
+        )  # fmt: skip
+    block = RATE // 50
+    n = len(level) // block
+    blocks = level[: n * block].reshape(n, block)
+    top = blocks.max(axis=1)
+    loud = (top > 0.5 * np.percentile(top, 95)) & (top > 0.05) if n else np.zeros(0, bool)
+    if loud.any():
+        flat = float(np.median((blocks[loud] > 0.9 * top[loud, None]).mean(axis=1)))
+        if flat > FLAT_TOP:
+            out.append(
+                Finding("distorted", 0, film.seconds, 0.8,
+                        "the loud parts are clipped flat: it sounds crushed and fuzzy",
+                        "use a cleaner source, or lower the gains that were raised before it")
+            )  # fmt: skip
+    return out
+
+
+FLAT_TOP = 0.06  # 13 clean mixes <= 0.047, 6 published edits <= 0.026, +18 dB into a clip 0.13+
+
+
+def tone(film: Film) -> list[Finding]:
+    """The film's balance against the range 13 mixes and 8 published tracks keep to."""
+    if not film.power.any():
         return []
-    found: tuple[int, int, float] | None = None
-    size = 1 << int(np.ceil(np.log2(2 * len(low))))
-    auto = np.fft.irfft(np.abs(np.fft.rfft(low, size)) ** 2)[: 9 * rate]
-    lags = np.arange(int(0.8 * rate), min(9 * rate, len(low) // 2))
-    for lag in sorted(lags[np.argsort(-auto[lags])[:400:40]]):
-        x, y = low[:-lag], low[lag:]
-        m = len(x) // second
-        x, y = x[: m * second].reshape(m, second), y[: m * second].reshape(m, second)
-        alike = (x * y).sum(1) / np.sqrt((x**2).sum(1) * (y**2).sum(1) + 1e-9)
-        for a, b in _runs(alike > ALIKE):
-            length = b - a + lag / rate
-            if length >= max(LOOP_S, 2.5 * lag / rate) and (found is None or length > found[1]):
-                found = (a, round(length), lag / rate)
-    if found is None:
-        return []
-    a, length, lag = found
-    return [
-        Finding("looping", a, a + length, 0.5,
-                f"the same {lag:.1f} s of music repeats unchanged for {length} s",
-                "let the song run on (a longer `from`/`length`), change the section, or bring a "
-                "new layer in every 8 bars")
+    level = db(film.power.mean(axis=1))
+
+    def band(low: float, high: float) -> float:
+        return float(level[(low <= BANDS) & (high >= BANDS)].mean())
+
+    mud = band(200, 420) - (band(60, 160) + band(600, 2000)) / 2
+    harsh = band(2400, 5200) - (band(700, 1700) + band(6500, 10500)) / 2
+    air = band(9000, 14000) - band(400, 2000)
+    found = [
+        ("mud", mud > 6, "muddy: 200-400 Hz stands {:.0f} dB over the rest", mud,
+         "equalizer=f=300:t=q:w=1:g=-{:.0f}"),
+        ("harsh", harsh > 5, "harsh: 2.5-5 kHz stands {:.0f} dB over the rest", harsh,
+         "equalizer=f=3600:t=q:w=1:g=-{:.0f}"),
+        ("dull", air < -32, "dull, like through a wall: nothing above 6-8 kHz ({:.0f} dB)", air,
+         ""),
     ]  # fmt: skip
-
-
-ALIKE, LOOP_S = 0.9, 8
+    return [
+        Finding(rule, 0, film.seconds, 0.5, what.format(value),
+                f"ffmpeg -i in.wav -af {fix.format(min(value, 9))} out.wav on the loudest track"
+                if fix else "use a better source: no EQ brings back what is not there")
+        for rule, wrong, what, value, fix in found if wrong
+    ]  # fmt: skip
 
 
 CHECKS: tuple[Callable[[Film], list[Finding]], ...] = (
     buried_words, bad_joins, off_picture, holes, cut_ending, channels, unheard, same_sample,
-    looping,
+    faults, tone,
 )  # fmt: skip
 
 
