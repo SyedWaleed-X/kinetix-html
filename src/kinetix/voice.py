@@ -6,7 +6,8 @@ end come out of synthesis itself (no ASR guess): captions sit on the syllable by
 A script is lines: each line is one breath, spoken whole, with `gap` seconds of silence after
 it (a blank line adds another gap). A line that begins "@7.2 " has its first word at 7.2 s
 instead, so one script carries a whole film's narration on its pictures. Each line's audio is
-trimmed to its speech plus a short breath, so `lines` gives the edit exact cut points. Output: 48 kHz stereo WAV (a mono first
+trimmed to its speech plus a short breath, so `lines` gives the edit exact cut points. Output:
+48 kHz stereo WAV (a mono first
 track would make the whole export mono, SKILL 6.12) and frame-free word times in seconds.
 Cached by (script, voice, speed, gap): a second call is free.
 """
@@ -138,7 +139,7 @@ def assemble(
                 until = f"{end / RATE:.2f} s"
                 raise KinetixError(
                     f"voice: the line before @{wanted:g} is still speaking until {until}",
-                    fix=f"start it at @{end / RATE + LEAD_S + 0.05:.1f}, or shorten the line before",
+                    fix=f"@{end / RATE + LEAD_S + 0.05:.1f} is free, or shorten the line before",
                 )
         offset = (begin - lo) / RATE  # WAV seconds = line seconds + offset
         words += [(t, round(a + offset, 3), round(b + offset, 3)) for t, a, b in timed]
