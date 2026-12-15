@@ -37,6 +37,11 @@ SOFTWARE_RENDERERS = ("swiftshader", "llvmpipe", "software", "basic render")
 ENV_BROWSER_ARGS = "KINETIX_BROWSER_ARGS"
 
 
+# A page load is slow, not stuck, while other renders hold the GPU: it passed Playwright's 30 s
+# default in a cold agent's run and twice in the test suite at -n 3 (2026-12-15).
+LOAD_MS = 120_000
+
+
 def render_args() -> list[str]:
     return [*RENDER_ARGS, *os.environ.get(ENV_BROWSER_ARGS, "").split()]
 
@@ -284,7 +289,7 @@ def chromium_page(url: str, *, width: int, height: int) -> Generator[tuple[Page,
         page = context.new_page()
         page.set_viewport_size({"width": width, "height": height})
         page.on("pageerror", record_error)
-        page.goto(url)
+        page.goto(url, timeout=LOAD_MS)
         if page_errors:
             raise page_start_error(page_errors[0])
         yield page, label

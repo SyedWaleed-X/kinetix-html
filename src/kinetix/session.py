@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from kinetix import paths, project
-from kinetix.browser import launched
+from kinetix.browser import LOAD_MS, launched
 from kinetix.errors import KinetixError, page_start_error
 
 if TYPE_CHECKING:
@@ -40,7 +40,6 @@ MAX_TABS = 4
 
 # The session long-running entry points install. Capability functions dispatch to it when
 # present and otherwise fall back to a one-shot browser, so the same code serves both.
-LOAD_MS = 120_000  # a page load while two other renders hold the GPU passed 30 s (2026-12-15)
 ACTIVE: Session | None = None
 
 
