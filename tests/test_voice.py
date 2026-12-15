@@ -101,3 +101,18 @@ def test_a_txt_path_is_read_as_the_script(tmp_path: Path) -> None:
     script.write_text("First breath.\n\nSecond breath.\n", encoding="utf-8")
     assert voice.script_lines(str(script)) == ["First breath.", None, "Second breath."]
     assert voice.script_lines("notes.txt") == ["notes.txt"]  # no such file: the words themselves
+
+
+def test_a_line_starts_on_the_second_it_names_and_never_talks_over_the_last() -> None:
+    assert voice.placed("@7.25 Now, squeeze.") == (7.25, "Now, squeeze.")
+    assert voice.placed("Meet me @7 sharp") == (None, "Meet me @7 sharp")
+    line = _line(2.0, [("one", 0.5, 0.9), ("two", 1.0, 1.4)])
+    mono, words, spans = voice.assemble([line, line, line], 0.3, [0.2, None, 5.0])
+    assert [start for start, _ in spans] == pytest.approx(
+        [0.2, 1.1 + 0.14 + 0.3 + 0.05, 5.0], abs=2e-3
+    )
+    assert words[4][1] == pytest.approx(5.0, abs=1e-3)
+    assert np.abs(mono[round(3.0 * voice.RATE) : round(4.9 * voice.RATE)]).max() == 0  # waits
+    with pytest.raises(KinetixError, match="still speaking until 1.24") as refused:
+        voice.assemble([line, line], 0.3, [0.2, 0.8])
+    assert "@1.3" in refused.value.fix
