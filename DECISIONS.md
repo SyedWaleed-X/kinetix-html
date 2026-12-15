@@ -1200,10 +1200,19 @@ away, a 4 fps watch sheet labelled with the intent), a structural cut detector (
 floors. (7) review: `tiny_type` (smallest line from its glyph rows, < 24/1080 of the short side),
 unused CREDITS lines; `flat_edit` judges only edits with footage. (8) The mix ceiling is -1.5 dBFS
 (every loud mix shipped at -0.4..-0.6 dBTP), generated sound at -2 dBFS.
+(9) Second pass, from the later runs: `captions(song=true, lyrics=)` force-aligns confirmed lyrics (median
+< 100 ms on known speech); `talk` finds pauses in the audio (whisper stretches words over them: 6 -> 14 %
+cut, no word lost); bars and `sections` from Beat This! downbeats and energy; a page waiting on a proxy is
+waited for; `off_beat_cut` skips free time; `w.stage()` (the even studio room made 3D type flat white) and
+lights in the world's key (a lamp patched brighter kept its old segments); bitrate by size and rate (12
+Mbps blocked dark 1080p60 gradients); `kx_contrast` keeps light over 1; ten more OFL faces and a ban on
+the look 8 of 10 cold edits shared (small italic serif + tracked mono label), which SKILL itself had
+recommended.
+Result: the same prompt ("product ad for a coffee brand, 15s") went from ~5.5 to ~9 with fresh agents.
 Why: lint 100 kept passing edits a viewer would scroll past (dead endings, repeated photos, unreadable
 taglines); the fixes make those measurable on the export, and the tools remove the code agents wrote by
 hand. Measured per run: bench/cold_edit/transcript.py; verdicts in ../kinetix-work/matrix/.
 Revisit: an expressive voice (Kokoro reads flat); review's ~7 s per CLI call (process + browser start);
-judging a signature from frames rather than code; bars/sections; external references for the
-provisional floors.
+a world edit re-renders every second on a code change; judging a signature from frames rather than
+code; external references for the provisional floors.
 
