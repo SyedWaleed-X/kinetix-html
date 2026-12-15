@@ -45,7 +45,9 @@ def got(tmp_path_factory: pytest.TempPathFactory) -> dict:
               };
               let bad = '';
               try { K.rig.key(0, [[0, 'moonwalk']]); } catch (e) { bad = e.message; }
-              const bent = (f) => { try { return K.key(5, [[0, 0], [10, 1, f]]); } catch (e) { return e.message; } };
+              const bent = (f) => {
+                try { return K.key(5, [[0, 0], [10, 1, f]]); } catch (e) { return e.message; }
+              };
               // Every library pose on a floor at 500: its lowest drawn point, and its guard's fist.
               const library = Object.entries(K.rig.poses);
               const low = Object.fromEntries(library.map(([name, pose]) => {
