@@ -1,4 +1,6 @@
 ## 4. The SDK (an edit is one `edit.html`; write any HTML, CSS, canvas, GLSL or three.js)
+**Create `edit.html` with your Write tool, in one go. The shell refuses a file this long, and every agent
+that tried had to write it all twice.**
 ```html
 <!doctype html><meta charset="utf-8">
 <style>#line { width: 1400px; font: 400 120px/1 "Abril Fatface"; color: #1c1a17; }</style>
@@ -35,7 +37,8 @@
 - `K.key(f, [[frame, value, ease], ...])` (ease = how it arrives: linear, in|out|inOut Quad Cubic Quint,
   inExpo, outExpo, inBack, outBack, outElastic, 'cubic-bezier(...)'), `K.pulse(f, hits)`, `K.shake(f, px, seed)` -> [dx, dy], `K.random(seed, i)`,
   `K.lerp/clamp/remap`.
-- GLSL: `vec4 pixel(vec2 uv)`, premultiplied; `tex(uv)`, `texc(p)`, `screen`, `frame`, `time`,
+- GLSL: `vec4 pixel(vec2 uv)`, premultiplied; `tex(uv)`, `texc(p)` (clamped: use it whenever you bend or
+  shift uv, outside 0..1 `tex` is black), `screen`, `frame`, `time`,
   `resolution`. `kx_contrast/vignette/grain/halftone/ink/invert` take and return `vec3`; `kx_chroma/
   zoomblur/dirblur/glitch/lens` return `vec4`.
 - **Camera over 2D layers:** `s.camera(k.move('push', p, {amount: 1}))`, p 0..1 over the shot: still push dolly

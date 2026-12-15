@@ -5,7 +5,7 @@
 - **Effects:** `k.audio('sfx:impact?seed=3', {at: frame, gain: 0.7})`: impact, sub, riser (ends on the
   hit: at = hit - seconds * fps), whoosh (centre it on the move), glitch, reverse, braam, shing.
   Vary `seed`; never the same sample twice. Real sounds: `kinetix gather <edit> "door creak; cat meow" --kind audio`.
-- **Voice:** `kinetix voice <edit>/script.txt --out <edit>/vo.wav --voice am_michael` (af_heart, af_bella, am_fenrir,
+- **Voice:** `kinetix voice <edit>/script.txt <edit>/vo.wav --voice am_michael` (af_heart, af_bella, am_fenrir,
   bm_george, bf_emma) speaks offline: one breath per line, and a line that begins `@7.2 ` starts at 7.2 s, so
   ONE call puts the whole narration on its pictures. It returns every line's start and end; word times are
   in `vo.captions.json`. Duck music to 0.25-0.35 under it: `gain: [[a, 0.8], [b, 0.3]]`. Write it as someone
