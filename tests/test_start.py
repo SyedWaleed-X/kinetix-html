@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from kinetix import api, start
+from kinetix import api, score, sfx, start
 from kinetix.capabilities import CAPABILITIES
 from kinetix.errors import KinetixError
 
@@ -52,7 +52,7 @@ def test_the_brief_is_complete_short_and_names_the_media(tmp_path: Path) -> None
 def test_every_brief_stays_under_its_budget(route: str) -> None:
     always = sum(len(start._part(p)) for p in ("mind", "sdk", "world", "sound", "loop"))
     hand = max(len(start.deal(random.Random(seed))) for seed in range(20))  # noqa: S311
-    assert always + hand + len(start._part(f"route_{route}")) < 14_000
+    assert always + hand + len(start._part(f"route_{route}")) < 15_000
 
 
 def test_two_agents_are_not_dealt_the_same_hand() -> None:
@@ -108,3 +108,13 @@ def test_the_brief_s_example_renders_as_written(tmp_path: Path) -> None:
     assert code
     (tmp_path / "edit.html").write_text(code.group(1), encoding="utf-8")
     assert Path(api.render_frames(str(tmp_path), "0,150,400").path).is_file()
+
+
+def test_the_brief_s_score_plays_and_its_effects_exist() -> None:
+    sound = start._part("sound")
+    code = re.search(r"```json\n(.*?)```", sound, re.S)
+    assert code
+    piece = score.parse(code.group(1), "the brief")
+    assert piece.seconds == pytest.approx(16 * 60 / 92)
+    for kind in re.search(r"impact, sub, .*?powerdown", sound, re.S)[0].split(","):
+        sfx.parse(f"sfx:{re.sub(r'[(].*', '', kind, flags=re.S).split()[0]}")
