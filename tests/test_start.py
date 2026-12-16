@@ -27,7 +27,9 @@ RUNTIME = Path(api.__file__).parent / "runtime"
         ("make an amv with these clips", ["a.mp4", "song.mp3"], "footage"),
         ("montage from my trip", ["a.JPG", "b.png"], "photos"),
         ("podcast clip, make it viral", ["a.mp4"], "talk"),
+        ("cut this interview", ["a.wav"], "talk"),
         ("lyric video for this song", ["song.mp3"], "lyric"),
+        ("a dentist who promises not to lecture you", [], "nothing"),  # no recording: just words
         ("a video about my singing teacher", [], "nothing"),  # "sing" inside a word is not lyrics
     ],
 )

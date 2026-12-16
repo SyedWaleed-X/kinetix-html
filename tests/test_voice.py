@@ -113,6 +113,6 @@ def test_a_line_starts_on_the_second_it_names_and_never_talks_over_the_last() ->
     )
     assert words[4][1] == pytest.approx(5.0, abs=1e-3)
     assert np.abs(mono[round(3.0 * voice.RATE) : round(4.9 * voice.RATE)]).max() == 0  # waits
-    with pytest.raises(KinetixError, match=r"still speaking until 1\.24") as refused:
-        voice.assemble([line, line], 0.3, [0.2, 0.8])
-    assert "@1.3" in refused.value.fix
+    late = r"before @0\.8 speaks until 1\.24 s: @1\.3 is free; the line before @0\.9 .*: @2\.4 is"
+    with pytest.raises(KinetixError, match=late):  # both at once: one retry, not two
+        voice.assemble([line, line, line], 0.3, [0.2, 0.8, 0.9])

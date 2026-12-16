@@ -314,7 +314,7 @@ def _source(edit: Path, query: dict[str, str]) -> Path:
     if name.startswith("score:"):  # the score is a file like any other: the same rules first
         return score.path(_source(edit, {"src": name.removeprefix("score:")}))
     if sfx.is_sfx(name):  # a synthesised effect (C2): the same WAV the export mixes
-        return sfx.path(name)
+        return sfx.path(name, edit.parent)
     root = edit.parent.resolve()
     absolute = _ABSOLUTE.match(name)
     parts = (

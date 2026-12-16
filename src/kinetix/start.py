@@ -23,7 +23,8 @@ AUDIO = frozenset({".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac"})
 PHOTO = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"})
 LISTED = 24  # files named in the reply; the rest are counted
 
-# The ask's own words outrank the media: "lyric video" over a folder of clips is a lyric video.
+# What to do with a recording is in the ask's words ("lyric video" over a folder of clips is a lyric
+# video); with none, they are just words (a dentist who promises "not to lecture you").
 WORDS: tuple[tuple[str, str], ...] = (
     ("lyric", r"lyrics?|karaoke|sing[- ]?along"),
     ("talk", r"podcast|interview|talking|speech|vlog|testimonial|lecture|keynote"),
@@ -47,12 +48,18 @@ def _deck(name: str) -> list[str]:
 def route(ask: str, files: list[Path]) -> str:
     """Which card this job gets: its words first, then what is in the folder."""
     kinds = {path.suffix.lower() for path in files}
-    for name, pattern in WORDS:
+    for name, pattern in WORDS if kinds & (VIDEO | AUDIO) else ():
         if re.search(rf"\b(?:{pattern})\b", ask, re.IGNORECASE):
             return name
     if kinds & VIDEO:
         return "footage"
     return "photos" if kinds & PHOTO else "nothing"
+
+
+def _library() -> str:
+    """Every typeface by name: an agent guessed one that was not there and got Times."""
+    families = dict.fromkeys(font.family for font in vendor.load_manifest().fonts)
+    return f"The library, by exact name (CSS and `ctx.font` alike): {', '.join(families)}."
 
 
 def _faces(rng: random.Random) -> list[str]:
@@ -120,6 +127,7 @@ def start(ask: str, edit: str, media_folder: str = "") -> Start:
         _material(root, files) if root else _material(folder, []),
         _part(f"route_{kind}"),
         _part("sdk"),
+        _library(),
         _part("world"),
         _part("sound"),
         _part("loop"),

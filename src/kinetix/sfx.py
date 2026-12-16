@@ -482,7 +482,7 @@ def write_wav(out: Path, audio: np.ndarray) -> None:
         file.writeframes(pcm.tobytes())
 
 
-def path(name: str, folder: Path = Path()) -> Path:
+def path(name: str, folder: Path) -> Path:
     """The cached WAV for an effect, a `music:` cue or a `score:` file (relative to `folder`,
     the edit's), synthesised on first use."""
     if name.startswith("music:"):

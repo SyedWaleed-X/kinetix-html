@@ -29,7 +29,8 @@ import numpy as np
 from kinetix import cache
 from kinetix.errors import KinetixError
 
-VOICE_VERSION = 3  # part of the cache key: bump when synthesis or trimming changes
+TAKE_VERSION = 1  # bump when a line's own audio changes (model, resampling)
+VOICE_VERSION = 4  # part of the cache key: bump when synthesis or trimming changes
 RATE = 48_000
 MODEL_RATE = 24_000
 REPO = "hexgrad/Kokoro-82M"
@@ -122,6 +123,7 @@ def assemble(
     spans: list[tuple[float, float]] = []
     step = round(gap * RATE)
     end, pause = 0, 0  # the last line's end and the silence owed after it, in samples
+    late: list[str] = []  # every line that cannot start in time, so one retry fixes them all
     for line, wanted in zip_longest(spoken, starts):
         if line is None:
             pause += step
@@ -137,15 +139,16 @@ def assemble(
             begin = max(0, round((wanted - first) * RATE) + lo)
             if begin < end:
                 until = f"{end / RATE:.2f} s"
-                raise KinetixError(
-                    f"voice: the line before @{wanted:g} is still speaking until {until}",
-                    fix=f"@{end / RATE + LEAD_S + 0.05:.1f} is free, or shorten the line before",
-                )
+                free = math.ceil((end / RATE + LEAD_S) * 10) / 10
+                late.append(f"the line before @{wanted:g} speaks until {until}: @{free:g} is free")
+                begin = end
         offset = (begin - lo) / RATE  # WAV seconds = line seconds + offset
         words += [(t, round(a + offset, 3), round(b + offset, 3)) for t, a, b in timed]
         spans.append((round(first + offset, 3), round(last + offset, 3)))
         clips.append((begin, audio[lo:hi]))
         end, pause = begin + hi - lo, step
+    if late:
+        raise KinetixError("voice: " + "; ".join(late), fix="move those lines or shorten them")
     mono = np.zeros(end + pause)
     for begin, clip in clips:
         mono[begin : begin + clip.size] = clip
@@ -163,30 +166,31 @@ def _write_wav(path: Path, mono: np.ndarray) -> None:
         out.writeframes(frames.tobytes())
 
 
-def _synthesize(
-    rows: list[str | None], voice: str, speed: float
-) -> list[tuple[np.ndarray, Timed] | None]:
-    """Each spoken row through Kokoro: (24 kHz audio, its words in row seconds) or None."""
+def _take(row: str, voice: str, speed: float) -> Path:
+    """Where one line's audio and words are kept: a changed line must not re-speak the others."""
+    return cache.entry("voice", cache.key_of("line", TAKE_VERSION, REPO, voice, speed, row), ".npz")
+
+
+def _record(rows: list[str], voice: str, speed: float) -> None:
+    """Speak each row through Kokoro into its `_take`: 48 kHz audio and its words in row seconds."""
     import logging
     import os
     import warnings
 
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    os.environ.setdefault("HF_HUB_VERBOSITY", "error")
     warnings.filterwarnings("ignore", module=r"torch|huggingface_hub|kokoro")
-    logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
+    for noisy in ("huggingface_hub", "torch.distributed"):
+        logging.getLogger(noisy).setLevel(logging.ERROR)
     import torch
     from kokoro import KPipeline
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     pipeline = KPipeline(lang_code=voice[0], repo_id=REPO, device=device)
     try:
-        spoken = []
         for row in rows:
-            if row is None:
-                spoken.append(None)
-                continue
             chunks: list[np.ndarray] = []
-            tokens: list[tuple[str, float, float]] = []
+            tokens: Timed = []
             offset = 0.0
             # split_pattern=None: a row is one breath; Kokoro still splits past ~510 phonemes
             for result in pipeline(row, voice=voice, speed=speed, split_pattern=None):
@@ -201,14 +205,31 @@ def _synthesize(
                 chunks.append(audio)
             if not chunks:
                 raise KinetixError(f"voice: Kokoro spoke nothing for {row!r}", fix=FIX)
-            joined = _resample(np.concatenate(chunks))
-            spoken.append((joined, attach_punctuation(tokens)))
-        return spoken
+            joined = _resample(np.concatenate(chunks)).astype(np.float32)
+            words = json.dumps(attach_punctuation(tokens))
+            with cache.atomic_output(_take(row, voice, speed)) as tmp, tmp.open("wb") as file:
+                np.savez(file, audio=joined, words=np.array(words))
     finally:
         del pipeline
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+
+def _spoken(
+    rows: list[str | None], voice: str, speed: float
+) -> list[tuple[np.ndarray, Timed] | None]:
+    """Every row's audio and words (None: a pause); the model loads only for lines never spoken."""
+    said = list(dict.fromkeys(row for row in rows if row))
+    if new := [row for row in said if not _take(row, voice, speed).is_file()]:
+        _record(new, voice, speed)
+
+    def take(row: str) -> tuple[np.ndarray, Timed]:
+        with np.load(_take(row, voice, speed)) as kept:
+            words = [(t, a, b) for t, a, b in json.loads(str(kept["words"]))]
+            return kept["audio"].astype(np.float64), words
+
+    return [take(row) if row else None for row in rows]
 
 
 def speak(text: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0.3) -> Spoken:
@@ -223,7 +244,7 @@ def speak(text: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0
     meta = cache.entry("voice", key, ".json")
     if not (wav.is_file() and meta.is_file()):
         try:
-            spoken = _synthesize([row and placed(row)[1] for row in rows], voice, speed)
+            spoken = _spoken([row and placed(row)[1] for row in rows], voice, speed)
         except ImportError as exc:
             raise KinetixError(f"voice: Kokoro is not installed ({exc.name})",
                                fix="uv sync --extra voice") from exc  # fmt: skip

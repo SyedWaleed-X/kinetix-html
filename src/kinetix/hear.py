@@ -79,7 +79,7 @@ def placed_from_tracks(tracks: Sequence[dict[str, Any]], folder: Path, fps: floa
         out.append(
             Placed(
                 name=name,
-                path=sfx.path(name) if sfx.is_sfx(name) else (folder / name).resolve(),
+                path=sfx.path(name, folder) if sfx.is_sfx(name) else (folder / name).resolve(),
                 # the export's adelay takes whole milliseconds: so does the rebuilt mix
                 at=round(track["at"] / fps * 1000) / 1000,
                 gain=tuple((f / fps, float(g)) for f, g in stops),

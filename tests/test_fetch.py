@@ -9,9 +9,10 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import numpy as np
 import pytest
 
-from kinetix import api, capabilities, fetch, paths
+from kinetix import api, capabilities, fetch, hear, paths, sfx
 from kinetix.errors import KinetixError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fetch"
@@ -471,3 +472,21 @@ def test_gather_takes_the_sharp_ones_alternates_its_sources_and_survives_a_dead_
     assert any("nothing found" in n for n in got.notes) and any("down" in n for n in got.notes)
     with pytest.raises(KinetixError, match="0 wants"):
         api.gather(str(edit), " ; ")
+
+
+def test_a_found_sound_starts_on_its_attack_at_the_level_of_an_effect(tmp_path: Path) -> None:
+    rate = 48000
+    noise = np.random.default_rng(1).normal(0, 1e-4, (2, rate))  # a second of quiet room...
+    noise[:, rate // 2 :] += 0.02 * np.sin(np.arange(rate // 2) * 0.1)  # ...then a faint hit
+    raw = tmp_path / "door-1.wav"
+    sfx.write_wav(raw, noise)
+    folder = tmp_path
+    (folder / "CREDITS.txt").write_text("door-1.wav: someone\n", encoding="utf-8")
+    out, seconds = fetch.ready_sound(raw)
+    heard = np.abs(hear.decode(out)).max(axis=0)
+    assert out == raw and seconds == pytest.approx(0.505, abs=0.002)
+    assert heard.max() == pytest.approx(fetch.LEVEL, abs=0.02)
+    assert int(np.argmax(heard > 0.2)) < 0.008 * rate  # it begins at once
+    sfx.write_wav(raw, np.zeros((2, 100)))
+    with pytest.raises(KinetixError, match="silent"):
+        fetch.ready_sound(raw)

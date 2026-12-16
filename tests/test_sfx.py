@@ -24,7 +24,7 @@ def _centroid(x: np.ndarray) -> float:
 
 
 def test_an_effect_is_its_name_byte_for_byte() -> None:
-    a = sfx.path("sfx:riser?seconds=1.5&seed=4").read_bytes()
+    a = sfx.path("sfx:riser?seconds=1.5&seed=4", Path()).read_bytes()
     sfx_again = sfx.synth(sfx.parse("sfx:riser?seconds=1.5&seed=4"))
     other = sfx.synth(sfx.parse("sfx:riser?seconds=1.5&seed=5"))
     assert a[:4] == b"RIFF" and len(a) == 44 + round(1.5 * sfx.RATE) * 4  # 16-bit stereo
@@ -158,4 +158,4 @@ def test_an_effect_is_mixed_where_the_edit_puts_it(tmp_path: Path) -> None:
             "__kinetix/media?src=" + urllib.parse.quote("sfx:impact?seconds=0.8&seed=2")
         )
         with urllib.request.urlopen(url, timeout=30) as reply:
-            assert reply.read() == sfx.path("sfx:impact?seconds=0.8&seed=2").read_bytes()
+            assert reply.read() == sfx.path("sfx:impact?seconds=0.8&seed=2", Path()).read_bytes()

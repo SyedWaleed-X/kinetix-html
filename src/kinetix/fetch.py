@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from kinetix import PROJECT_URL, cache
+from kinetix import PROJECT_URL, cache, hear, sfx
 from kinetix.errors import KinetixError
 
 FETCH_VERSION = 4  # part of every fetch cache key: bump when a hit's fields or renditions change
@@ -1000,6 +1000,38 @@ def _best(want: str, kind: str, take: int, attribution: bool) -> list[Hit]:
     return sorted(mixed, key=lambda h: 0 < min(h.width, h.height) < SHARP)[:take]
 
 
+def _playable(file: Download, folder: Path) -> Download:
+    """The download as `ready_sound` leaves it, its CREDITS line following the new name."""
+    path, seconds = ready_sound(file.path)
+    old, new = (p.relative_to(folder).as_posix() for p in (file.path, path))
+    with _CREDITS_LOCK:
+        credits = folder / CREDITS
+        text = credits.read_text(encoding="utf-8")
+        credits.write_bytes(text.replace(f"{old}:", f"{new}:").encode("utf-8"))
+    return replace(file, path=path, hit=replace(file.hit, seconds=round(seconds, 2)))
+
+
+ATTACK = 0.05  # of the peak: where a found sound really begins
+LEVEL = 0.7  # its peak afterwards (-3 dBFS), like sfx: so a gain means the same for both
+
+
+def ready_sound(file: Path) -> tuple[Path, float]:
+    """A downloaded sound as `<name>.wav`: from its attack, at LEVEL. (Found recordings open with
+    0-140 ms of room and peak anywhere from -3 to -49 dB: hits landed late and gains were guesses.)
+    Returns the WAV and its length in seconds."""
+    sound = hear.decode(file)
+    loud = np.abs(sound).max(axis=0)
+    peak = float(loud.max()) if loud.size else 0.0
+    if peak <= 0:
+        raise KinetixError(f"{file.name} is silent", fix="gather another")
+    first = max(0, int(np.argmax(loud >= ATTACK * peak)) - round(0.005 * hear.RATE))
+    out = file.with_suffix(".wav")
+    sfx.write_wav(out, sound[:, first:] * (LEVEL / peak))
+    if out != file:
+        file.unlink()
+    return out, (sound.shape[1] - first) / hear.RATE
+
+
 def gather(
     wants: list[str], kind: str, folder: Path, take: int, attribution: bool
 ) -> tuple[list[Download], list[str]]:
@@ -1016,7 +1048,8 @@ def gather(
         slug = re.sub(r"[^a-z0-9]+", "-", want.lower()).strip("-")[:40] or kind
         for n, hit in enumerate(hits, 1):
             try:
-                got.append(download(hit.id, folder, f"{slug}-{n}"))
+                file = download(hit.id, folder, f"{slug}-{n}")
+                got.append(_playable(file, folder) if kind == "audio" else file)
             except KinetixError as exc:
                 missing.append(f"{want}: {exc}")
         return got, missing if got else [*missing, f"{want}: nothing found, try plainer words"]

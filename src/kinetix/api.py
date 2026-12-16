@@ -2334,7 +2334,8 @@ def gather(
     """Everything a film needs from the world, in ONE call: wants = things separated by ";"
     ("tin robot; alarm clock; crumpled paper texture"), kind image|video|audio. Finds and
     downloads the best `take` of each (Wikimedia, Openverse, Archive; CC0, PD and CC BY, all
-    credited in CREDITS.txt) into <edit>/assets/ and returns one picture of them all. Plain two
+    credited in CREDITS.txt) into <edit>/assets/ and returns one picture of them all. Sounds come
+    as .wav from their attack, at the same level as `sfx:`. Plain two
     word wants find most. attribution=false: only what needs no credit. `fetch` searches one
     thing at a time, with a choice of hits. ~1-3 s a want, then cached.
     """
@@ -2352,6 +2353,7 @@ def gather(
         files=[
             f"#{n} {file.path.relative_to(folder).as_posix()}"
             + (f" ({file.width}x{file.height})" if file.width else "")
+            + (f" ({file.hit.seconds:g} s)" if file.hit.seconds else "")
             for n, file in enumerate(got, 1)
         ],
         sheet=str(pictures) if pictures else "",

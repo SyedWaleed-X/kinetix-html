@@ -25,7 +25,12 @@ def preread() -> dict[str, int]:
     docs = {n: len((ROOT / n).read_text(encoding="utf-8")) for n in ("AGENTS.md", "CLAUDE.md")}
     always = sum(len(start._part(p)) for p in ("mind", "sdk", "world", "sound", "loop"))
     hand = max(len(start.deal(random.Random(seed))) for seed in range(20))
-    return docs | {"start": always + hand + max(len(start._part(f"route_{r}")) for r in ROUTES)}
+    return docs | {
+        "start": always
+        + hand
+        + len(start._library())
+        + max(len(start._part(f"route_{r}")) for r in ROUTES)
+    }
 
 
 if __name__ == "__main__":

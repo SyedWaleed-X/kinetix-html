@@ -24,7 +24,9 @@ def test_a_name_is_its_bytes_and_its_length() -> None:
     with wave.open(str(music.path(name))) as f:
         seconds = f.getnframes() / f.getframerate()
     assert abs(seconds - (8 * 4 * 60 / 124 + 1.0)) < 0.01  # bars + one second of tail
-    assert sfx.is_sfx(name) and sfx.path(name) == music.path(name)  # resolves like an effect
+    assert sfx.is_sfx(name) and sfx.path(name, Path()) == music.path(
+        name
+    )  # resolves like an effect
 
 
 def test_bad_names_fail_with_the_grammar() -> None:
