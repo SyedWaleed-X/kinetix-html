@@ -278,6 +278,14 @@ def _gray(shots: np.ndarray) -> np.ndarray:
     return np.stack([cv2.cvtColor(s, cv2.COLOR_BGR2GRAY) for s in shots])
 
 
+def _brightest(thumb: np.ndarray) -> int:
+    """A thumb's brightest 4x4 patch. Not its brightest pixel: the page and ffmpeg shrink a frame
+    differently, so in the last frames of a fade a glint read 37 here and 24 there, and a finished
+    film scored 0 every other time."""
+    h, w = thumb.shape
+    return int(cv2.resize(thumb, (w // 4, h // 4), interpolation=cv2.INTER_AREA).max())
+
+
 def _picture(
     path: Path,
     *,
@@ -323,7 +331,7 @@ def _picture(
     drawn = dict(zip(wanted, _gray(redraw(wanted)), strict=True)) if wanted else {}
     broken: list[tuple[int, int]] = []
     for a, b in blacks:
-        if max(int(drawn[f].max()) for f in (a, (a + b) // 2, b - 1)) > DARK + REDRAWN:
+        if max(_brightest(drawn[f]) for f in (a, (a + b) // 2, b - 1)) > DARK + REDRAWN:
             broken.append((a, b))
             message = f"frames {a}-{b - 1} are black in the file but not in the edit"
             flaws.append(Flaw("black_frames", a, message, broken=True))

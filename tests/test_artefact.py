@@ -284,3 +284,12 @@ def test_two_browsers_never_share_a_profile() -> None:
             assert third not in (first, second)
     with browser.profile_slot() as again:
         assert again == first, "a freed slot is reused: its shaders are the point"
+
+
+def test_a_glint_left_in_a_fade_is_not_a_picture_but_a_lit_corner_is() -> None:
+    fade = np.zeros((90, 160), np.uint8)
+    fade[40, 80] = 90  # one bright pixel of an eye, all that is left at the end of a fade
+    assert artefact._brightest(fade) <= artefact.DARK
+    lost = np.zeros((90, 160), np.uint8)
+    lost[80:88, 4:14] = 90  # a small lit window the file should have held
+    assert artefact._brightest(lost) > artefact.DARK + artefact.REDRAWN
