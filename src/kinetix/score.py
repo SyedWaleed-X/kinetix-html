@@ -14,8 +14,8 @@ chord [C3 E3 G3], a rest `-`, or `~` (hold the last note on); beats 1, .5, 1.5 o
 1), velocity 0..1 (default .75). Every bar must fill the meter; `%` repeats the bar before, an
 empty bar rests. A wrong bar is an error that names the track, the bar and the token.
 Grid: one character a step, x hit, X accent, o soft, - rest; the bar is split evenly by its
-count, and a pattern shorter than the piece loops. Instruments: the 128 of INSTRUMENTS, their
-everyday names (ALIASES), and the kits (KITS).
+count, `%` works here too, and a pattern shorter than the piece loops. Instruments: the 128
+of INSTRUMENTS, their everyday names (ALIASES), and the kits (KITS).
 Whole piece: swing 0..1 (1 = triplets), humanise 0..1 (notes off the beat and loudness only),
 reverb 0..1, dynamics {"1": 0.4, "9": 1} (gain from that bar on), end "ring" (the last notes
 die away) or "cut" (dead silence at the end of the last bar), reverse true (the recording
@@ -254,6 +254,8 @@ def _read_drum(
     rows = ["".join(row.split()) for row in _rows(text)]
     hits: list[Hit] = []
     for bar, row in enumerate(rows):
+        if row == "%" and bar > 0:
+            row = rows[bar] = rows[bar - 1]
         # A dropped character would quietly play 15 even steps: refuse it.
         if len(row) % count:
             raise KinetixError(

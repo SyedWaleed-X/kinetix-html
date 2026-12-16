@@ -51,6 +51,8 @@ def test_meter_triplets_and_looped_grids() -> None:
     assert [n.beat for n in waltz.tracks[0].notes][3:5] == [1.0, 3.0]
     six = score.parse(_score("C4:1.5 D4:1.5", meter="6/8"))
     assert six.bar_beats == 3
+    again = score.parse(_score({"kick": "x---|%|--x-"}, "drums")).tracks[0].notes
+    assert [n.beat for n in again] == [0, 4, 10]
     both = json.loads(_score("C4:4 | C4:4 | C4:4"))
     both["tracks"].append({"instrument": "drums", "grid": {"kick": "x---x--- | X---o---"}})
     kicks = score.parse(json.dumps(both)).tracks[1].notes

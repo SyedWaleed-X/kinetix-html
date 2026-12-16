@@ -21,6 +21,14 @@ Kinds (48 kHz stereo, peak ~-1 dBFS; set the level with the track's gain):
           slow swell of grit. On the biggest hits and title slams.
   shing   a blade drawn and ringing: a downward scrape into inharmonic metal partials
           (2-7 kHz) that decay over the length. On a sword move or a type slam.
+  click   a switch or a mouse button: down, then the softer up.
+  pop     a bubble or a cork: a tiny note that jumps up. Things appearing.
+  bonk    a knock on a hollow block of wood: comedy hits, a head on a beam.
+  chirp   a small bird: three quick whistled notes.
+  squelch something wet: a mouth-like filter opening and closing on slime.
+  horn    a car's two-note horn, held for the length.
+  powerup, powerdown  a machine starting (a climbing whirr that locks on its top note) or
+          dying (it slides down, slows and stops).
 """
 
 from __future__ import annotations
@@ -50,7 +58,8 @@ SCHEME = "sfx:"
 NAME = re.compile(r"sfx:([a-z]+)(?:\?(.*))?$")
 FIX = (
     "e.g. sfx:riser?seconds=2&seed=3 "
-    "(kinds: impact, sub, riser, whoosh, glitch, reverse, braam, shing)"
+    "(kinds: impact, sub, riser, whoosh, glitch, reverse, braam, shing, click, pop, bonk, "
+    "chirp, squelch, horn, powerup, powerdown)"
 )
 
 
@@ -147,6 +156,7 @@ def reverb(dry: np.ndarray, seconds: float, hz: float = 5000.0, seed: int = 7) -
     room = dark * np.exp(-decay * t) + (noise - dark) * np.exp(-4 * decay * t)
     room = np.concatenate([np.zeros((2, round(0.012 * RATE))), room], axis=1)
     room /= np.sqrt((room**2).sum(axis=1, keepdims=True))  # unit energy: wet is as loud as dry
+    room = room.astype(dry.dtype)  # a float32 mix is convolved at float32 speed
     n = dry.shape[1]
     size = 1 << math.ceil(math.log2(n + room.shape[1]))
     return np.fft.irfft(np.fft.rfft(dry, size) * np.fft.rfft(room, size), n=size)[:, :n]
@@ -318,6 +328,101 @@ def _shing(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarra
     return dry + 0.3 * reverb(dry, 0.9 * seconds, 9000.0)
 
 
+def _click(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    out = np.zeros((2, len(t)))
+    # A button is a spring: the press is lower and louder than the release.
+    for at, hz, level in ((0.0, 2300.0, 1.0), (0.55 * seconds, 3400.0, 0.45)):
+        u = np.maximum(t - at, 0)
+        snap = _noise(rng, len(t), 1.6 * hz, 0.8) * np.exp(-u / 0.0012)
+        body = np.sin(2 * math.pi * hz * u) * np.exp(-u / 0.003)
+        knock = np.sin(2 * math.pi * 420 * u) * np.exp(-u / 0.006)
+        out += (t >= at) * level * (0.8 * snap + 0.5 * body + 0.4 * knock)
+    return out
+
+
+def _pop(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    rise = 1 - np.exp(-t / 0.018)
+    phase = 2 * math.pi * np.cumsum(330 + 620 * rise) / RATE  # a bubble's note climbs as it opens
+    body = np.sin(phase) + 0.25 * np.sin(2 * phase)
+    lips = _noise(rng, len(t), 1800.0, 1.0) * np.exp(-t / 0.002)
+    dry = body * np.clip(t / 0.0015, 0, 1) * np.exp(-t / (0.2 * seconds)) + 0.35 * lips
+    return dry + 0.12 * reverb(dry, 0.25, 5000.0)
+
+
+def _bonk(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    dry = np.zeros((2, len(t)))
+    drop = 1 + 0.12 * np.exp(-t / 0.012)  # struck wood starts a little sharp
+    for ratio, level, ring in ((1.0, 1.0, 0.16), (2.72, 0.5, 0.07), (5.1, 0.25, 0.03)):
+        phase = 2 * math.pi * np.cumsum(310 * ratio * drop) / RATE
+        dry += level * np.sin(phase) * np.exp(-t / (ring * seconds / 0.5))
+    dry += 0.5 * _noise(rng, len(t), 2200.0, 1.0) * np.exp(-t / 0.003)
+    dry = np.tanh(1.4 * dry)
+    return dry + 0.18 * reverb(dry, 0.4, 3500.0)
+
+
+def _chirp(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    mono = np.zeros(len(t))
+    for k in range(3):
+        u = (t - k * seconds * 0.3) / (seconds * 0.2)  # 0..1 inside this note
+        hz = 3100 * rng.uniform(0.92, 1.12) * (1 + 0.45 * np.sin(math.pi * np.clip(u, 0, 1)) ** 2)
+        trill = 1 + 0.02 * np.sin(2 * math.pi * 55 * t)
+        note = np.sin(2 * math.pi * np.cumsum(hz * trill) / RATE)
+        mono += note * np.sin(math.pi * np.clip(u, 0, 1)) ** 1.5 * (0.7, 0.85, 1.0)[k]
+    dry = np.stack([mono, 0.8 * mono])
+    return dry + 0.2 * reverb(dry, 0.9, 7000.0)  # a bird is always out in the open
+
+
+def _squelch(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    p = t / seconds
+    mouth = 350 * 6.0 ** (np.sin(math.pi * p) ** 2 * (0.75 + 0.25 * np.sin(2 * math.pi * 13 * t)))
+    slime = _unit(_band(rng.standard_normal(len(t)), mouth, np.full(len(t), 0.22)))
+    # Wet is many tiny bubbles bursting, not one hiss: a rough, random gate.
+    beads = np.repeat(rng.random(math.ceil(len(t) / 240)) ** 2, 240)[: len(t)]
+    beads = np.convolve(beads, np.hanning(480) / 240, "same")
+    gulp = np.sin(2 * math.pi * np.cumsum(90 + 0.12 * mouth) / RATE)
+    mono = (slime * (0.25 + beads) + 0.45 * gulp) * np.sin(math.pi * p) ** 0.7
+    return np.stack([mono, _delayed(mono, 120)])
+
+
+def _horn(t: np.ndarray, seconds: float, rng: np.random.Generator) -> np.ndarray:
+    blow = np.clip(t / 0.03, 0, 1) * np.clip((seconds - t) / 0.05, 0, 1)
+    sides = []
+    for side in (-1, 1):
+        # Two steel diaphragms a major third apart, each rattling: the beating is the car.
+        reeds = sum(_saw(2 * math.pi * f * (1 + 0.0015 * side) * t + side, 20)
+                    for f in (349.0, 440.0, 441.7))  # fmt: skip
+        sides.append(np.tanh(0.9 * reeds) * blow)
+    dry = np.stack(sides)
+    dry -= _lowpass(dry, 300.0)  # a small trumpet has no low end
+    return dry + 0.2 * reverb(dry, 0.5, 4000.0) * np.clip((seconds - t) / 0.05, 0, 1)
+
+
+def _power(t: np.ndarray, seconds: float, up: bool) -> np.ndarray:
+    p = np.clip(t / (0.75 * seconds), 0, 1) if up else t / seconds
+    # A motor spins up fast then settles; dying, it holds on and then falls away.
+    speed = 1 - (1 - p) ** 2.2 if up else 1 - p**1.6
+    hz = 70 * 12.0**speed
+    phase = 2 * math.pi * np.cumsum(hz) / RATE
+    whirr = np.stack([_saw(phase * d, 10) for d in (0.997, 1.003)])
+    whine = 0.35 * np.sin(4 * phase) + 0.2 * np.sin(6.01 * phase)
+    turns = 0.75 + 0.25 * np.sin(phase / 16)  # one bump a turn of the rotor
+    dry = (whirr * 0.6 + whine) * turns * (0.25 + 0.75 * speed)
+    if up:
+        locked = np.maximum(t - 0.75 * seconds, 0)
+        dry += 0.5 * np.sin(2 * math.pi * 1680 * t) * (locked > 0) * np.exp(-locked / 0.12)
+        dry *= np.clip((seconds - t) / (0.2 * seconds), 0, 1)
+    dry = _lowpass(dry, 6500.0)
+    return dry + 0.2 * reverb(dry, 0.8, 5000.0)
+
+
+def _powerup(t: np.ndarray, seconds: float, _rng: np.random.Generator) -> np.ndarray:
+    return _power(t, seconds, True)
+
+
+def _powerdown(t: np.ndarray, seconds: float, _rng: np.random.Generator) -> np.ndarray:
+    return _power(t, seconds, False)
+
+
 KINDS: dict[str, Callable[[np.ndarray, float, np.random.Generator], np.ndarray]] = {
     "impact": _impact,
     "sub": _sub,
@@ -327,6 +432,14 @@ KINDS: dict[str, Callable[[np.ndarray, float, np.random.Generator], np.ndarray]]
     "reverse": _reverse,
     "braam": _braam,
     "shing": _shing,
+    "click": _click,
+    "pop": _pop,
+    "bonk": _bonk,
+    "chirp": _chirp,
+    "squelch": _squelch,
+    "horn": _horn,
+    "powerup": _powerup,
+    "powerdown": _powerdown,
 }
 DEFAULT_SECONDS = {
     "impact": "1.2",
@@ -337,6 +450,14 @@ DEFAULT_SECONDS = {
     "reverse": "1",
     "braam": "2.5",
     "shing": "1.5",
+    "click": "0.12",
+    "pop": "0.2",
+    "bonk": "0.5",
+    "chirp": "0.6",
+    "squelch": "0.45",
+    "horn": "0.8",
+    "powerup": "1.2",
+    "powerdown": "1.4",
 }
 
 
