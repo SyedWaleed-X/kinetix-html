@@ -12,7 +12,8 @@
 ```
   A token is `PITCH:BEATS@VELOCITY`, chords `[C3 E3 G3]`, rest `-`, hold `~`, `|` ends a bar, `%` repeats the last.
   Instruments: the 128 General MIDI ones by plain name (piano, rhodes, celesta, harp, cello, pizzicato, choir,
-  trumpet, flute, koto, kalimba, saw lead, warm pad, taiko...). `"end": "cut"` stops dead, `"reverse": true` plays
+  trumpet, flute, koto, kalimba, saw lead, warm pad, taiko...). Grid lines: kick snare hat open hat clap rim
+  tom crash ride shaker tambourine cowbell conga claves triangle. `"end": "cut"` stops dead, `"reverse": true` plays
   the recording backwards. Two scores joined on a bar line change the mood.
 - **In a hurry, or electronic:** `'music:dark?bpm=140&bars=16&drop=8&seed=2'` (dark, epic, bright, drive, chill),
   the drop at `drop * 4` beats. A supplied song is sacred: never re-time it.
@@ -22,6 +23,7 @@
 - **Voice:** `kinetix voice <edit>/script.txt <edit>/vo.wav --voice am_michael` (af_heart, af_bella, am_fenrir,
   bm_george, bf_emma) speaks offline: one breath per line, and a line that begins `@7.2 ` starts at 7.2 s, so
   ONE call puts the whole narration on its pictures. It returns every line's start and end; word times are
-  in `vo.captions.json`. Duck music to 0.25-0.35 under it: `gain: [[a, 0.8], [b, 0.3]]`. Write it as someone
+  in `vo.captions.json`. Duck music to 0.25-0.35 under it: `gain: [[a, 0.8], [b, 0.3]]` (a, b are
+  EDIT frames, not frames of the sound). Write it as someone
   would say it: short, odd, specific.
 - A hit needs its picture on the same frame. Leave one real hole of silence.

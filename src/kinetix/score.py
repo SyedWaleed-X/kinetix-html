@@ -34,7 +34,7 @@ import functools
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
@@ -163,11 +163,35 @@ def _only(data: Mapping[str, object], known: tuple[str, ...], where: str) -> Non
 
 
 def _pick(name: object, known: list[str], what: str, where: str) -> str:
-    text = str(name).strip().lower()
-    if isinstance(name, str) and text in known:
-        return text
+    """The known name meant by ``name``: itself, its first number ("slap bass" is "slap bass 1"), or
+    the one name made of its words ("electric guitar clean" is "clean guitar"); else an error."""
+    text = " ".join(str(name).lower().split())
+    for exact in (text, f"{text} 1"):
+        if exact in known:
+            return exact
+    words = set(text.split())
+    inside = [k for k in known if set(k.split()) <= words]
+    longest = [k for k in inside if len(k.split()) == max(len(i.split()) for i in inside)]
+    if len({ALIASES.get(k, k) for k in longest}) == 1:
+        return longest[0]
     near = difflib.get_close_matches(text, known, n=4, cutoff=0.5) or known[:12]
     raise KinetixError(f"{where}: no {what} {name!r}", fix=f"nearest: {', '.join(near)}")
+
+
+def _each[T](jobs: Iterable[Callable[[], T]]) -> list[T]:
+    """Every job's result, or ONE error that names every mistake: a score is written blind, and
+    meeting its mistakes one a run cost a stranger four renders."""
+    done: list[T] = []
+    wrong: list[KinetixError] = []
+    for job in jobs:
+        try:
+            done.append(job())
+        except KinetixError as exc:
+            wrong.append(exc)
+    if wrong:
+        fixes = dict.fromkeys(exc.fix for exc in wrong if exc.fix)
+        raise KinetixError("; ".join(map(str, wrong)), fix="; ".join(fixes))
+    return done
 
 
 def key_of(text: str) -> int | None:
@@ -212,15 +236,17 @@ def _rows(text: str) -> list[str]:
 
 
 def _read_notes(text: str, bar_beats: Fraction, where: str) -> tuple[list[Note], int]:
-    """The notes of a track and how many bars it has."""
+    """The notes of a track and how many bars it has. The last bar may stop early."""
     notes: list[Note] = []
     rows = _rows(text)
     for bar, row in enumerate(rows):
-        at = f"{where}, bar {bar + 1}"
-        if row.strip() == "%":
-            if bar == 0:
-                raise KinetixError(f"{at}: '%' has no bar before it", fix="write bar 1 out")
-            row = rows[bar] = rows[bar - 1]
+        if row.strip() == "%" and bar:
+            rows[bar] = rows[bar - 1]
+
+    def read(bar: int) -> None:
+        at, row = f"{where}, bar {bar + 1}", rows[bar].strip()
+        if row == "%":
+            raise KinetixError(f"{at}: '%' has no bar before it", fix="write bar 1 out")
         beat = Fraction(0)
         for token in re.findall(r"\[[^\]]*\]\S*|\S+", row):
             what, beats, velocity = _token(token, at)
@@ -234,12 +260,15 @@ def _read_notes(text: str, bar_beats: Fraction, where: str) -> tuple[list[Note],
                 notes[-1] = Note(last.beat, held, last.keys, last.velocity)
             elif what != "-":
                 notes.append(Note(start, float(beats), _keys(what, token, at), velocity))
+        short = beat < bar_beats and bar == len(rows) - 1
         # 0.02: three notes written :.33 are a triplet, not a mistake. Nothing at all is a rest.
-        if row.strip() and abs(beat - bar_beats) > Fraction(1, 50):
+        if row and not short and abs(beat - bar_beats) > Fraction(1, 50):
             raise KinetixError(
-                f"{at}: {float(beat):g} beats, a bar holds {float(bar_beats):g}: {row.strip()!r}",
+                f"{at}: {float(beat):g} beats, a bar holds {float(bar_beats):g}: {row!r}",
                 fix='make the beats add up (a rest is -:1), or set "meter", e.g. "3/4"',
             )
+
+    _each(functools.partial(read, bar) for bar in range(len(rows)))
     return notes, len(rows)
 
 
@@ -293,7 +322,10 @@ def _read_track(
                 f"{where}: drums are written as a grid",
                 fix='"grid": {"kick": "x---x---", "snare": "--x---x-"}',
             )
-        drums = [_read_drum(str(k), v, bar_beats, count, where) for k, v in grid.items()]
+        drums = _each(
+            functools.partial(_read_drum, str(k), v, bar_beats, count, where)
+            for k, v in grid.items()
+        )
         return Track(128, KITS[instrument], volume, pan, ()), 0, drums
     if isinstance(notes, list) and all(isinstance(n, str) for n in notes):
         notes = "|".join("|".join(_rows(n)) for n in notes)  # a line a phrase
@@ -333,7 +365,9 @@ def parse(text: str, name: str = "score") -> Score:
     rows = data.get("tracks")
     if not isinstance(rows, list) or not rows:
         raise KinetixError(f"{name}: tracks is a list of at least one track", fix=EXAMPLE)
-    read = [_read_track(row, i, bar_beats, count, name) for i, row in enumerate(rows)]
+    read = _each(
+        functools.partial(_read_track, row, i, bar_beats, count, name) for i, row in enumerate(rows)
+    )
     # Drums follow the tune; a piece of drums alone is as long as its longest pattern.
     bars = max(bars for _, bars, _ in read) or max(n for _, _, drums in read for _, n, _ in drums)
     if bars * float(bar_beats) * 60 / bpm > MAX_S:

@@ -2165,9 +2165,9 @@ def voice(
     side = target.with_suffix(".captions.json")
     with cache.atomic_output(side) as tmp:
         tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")
-    words_per_s = len(words) / max(spoken.length_s, 1e-6)
-    notes = [f"{len(words)} words in {spoken.length_s:.2f} s ({words_per_s:.1f} words/s; "
-             "ads and hooks read best near 2.5-3.2)"]  # fmt: skip
+    speaking = sum(line.end_s - line.start_s for line in spoken.lines)  # placed lines leave gaps
+    notes = [f"{len(words)} words in {speaking:.1f} s of speech "
+             f"({len(words) / max(speaking, 1e-6):.1f} words/s; 2.5-3.2 reads best)"]  # fmt: skip
     return Voice(
         path=path,
         captions=str(side.resolve()),

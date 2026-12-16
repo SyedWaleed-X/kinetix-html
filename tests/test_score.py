@@ -62,7 +62,7 @@ def test_meter_triplets_and_looped_grids() -> None:
 
 
 @pytest.mark.parametrize(("text", "where", "what"), [
-    (_score("C4:4 | C4:1 D4:1 E4:.5"), "track 1 (piano), bar 2", "2.5 beats, a bar holds 4"),
+    (_score("C4:4 | C4:1 D4:1 E4:.5 | C4:4"), "track 1 (piano), bar 2", "2.5 beats, a bar holds 4"),
     (_score("C4:4 | C4:3 H4:1"), "bar 2", "'H4:1'"),
     (_score("C4:4 | C4:3 [C4 E4:1"), "bar 2", "cannot read '[C4'"),
     (_score("C4:x"), "bar 1", "'C4:x'"),
@@ -214,9 +214,31 @@ def test_an_edit_plays_its_score_and_follows_a_change_to_it(tmp_path: Path) -> N
             assert reply.read() == sfx.path("score:music/tune.json", folder).read_bytes()
     with pytest.raises(KinetixError, match="outside the edit"):
         project._source(edit, {"src": "score:../secret.json"})
-    tune.write_text(_score("C5:2 -:1", "harpsichord"), encoding="utf-8")
+    tune.write_text(_score("C5:2 -:1 | C5:4", "harpsichord"), encoding="utf-8")
     with pytest.raises(KinetixError, match=r"tune\.json: track 1 \(harpsichord\), bar 1: 3 beats"):
         api.export(str(folder))
     shutil.rmtree(folder / "music")
     with pytest.raises(KinetixError, match="score not found"):
         api.export(str(folder))
+
+
+def test_every_mistake_is_named_at_once() -> None:
+    text = """{"bpm": 120, "tracks": [
+      {"instrument": "kazoo", "notes": "C4:4"},
+      {"instrument": "piano", "notes": "C4:3 | H4:4 | D4:4"},
+      {"instrument": "drums", "grid": {"kick": "x--", "snoot": "x---"}}]}"""
+    with pytest.raises(KinetixError) as raised:
+        score.parse(text)
+    for part in ("'kazoo'", "bar 1: 3 beats", "'H4", "3 steps", "'snoot'"):
+        assert part in str(raised.value), part
+
+
+def test_a_name_said_another_way_and_a_short_last_bar_are_understood() -> None:
+    known = [*score.ALIASES, *score.INSTRUMENTS]
+    picked = {n: score._pick(n, known, "instrument", "x") for n in
+              ("slap bass", "electric guitar clean", "Grand  Piano", "upright bass")}  # fmt: skip
+    assert picked["slap bass"] == "slap bass 1" and picked["Grand  Piano"] == "grand piano"
+    assert score.ALIASES.get(picked["electric guitar clean"], "clean guitar") == "clean guitar"
+    assert score._pick("closed hat", list(score.DRUMS), "drum", "x") == "hat"
+    piece = score.parse('{"bpm": 60, "tracks": [{"instrument": "piano", "notes": "C4:4 | D4:1"}]}')
+    assert piece.bars == 2 and piece.seconds == 8
