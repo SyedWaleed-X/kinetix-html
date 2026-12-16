@@ -45,6 +45,9 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid (red frames for flagged tiles) |
 | `exported` | an export analysed from its parts: per-segment picture stats + tiles (cached by segment key), ears per audio mix; equals analysing the MP4 (tested) |
 | `review` | pure: which moments to look at (findings, drops, cuts, type), changed segment ranges, the edit map image |
+| `start`, `brief/*.md` | `start`: one call from a person's words to the whole brief (the idea, dealt cards, the route's card, the SDK by example, the loop); the words are data, the code only deals and joins (ADR-127) |
+| `watch` | pure + sheets: every second of the film as a viewer meets it (activity, events, dead / flat / repeated / unplanned seconds against EDIT_PLAN.md), loudness, labelled contact sheets |
+| `hear` | the film's sound judged: every `k.audio` call rebuilt by the export's rules, proven against the file, then words buried, hits off their picture, holes, clipping, joins, tone; thresholds set on sounds broken on purpose (`bench/ear_breaks.py`) |
 | `timeline` | edit data: RFC 6902 ops over JSON pointers (type-kept replaces), content-addressed history, undo/redo |
 | `roto`, `depth` | cached AI passes streamed from the proxy into gray all-intra MP4s |
 | `flow` | DIS optical flow per frame pair (fwd + bwd, half size, sqrt-companded 8 bit, four quadrants) into a gray MP4; the runtime's `tex()` warps fractional frames with it |
@@ -55,6 +58,8 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `captions` | pure: frame-timed words -> phrases (pauses, sentence ends, balanced lines by exact DP) in seconds |
 | `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
 | `sfx` | sound effects synthesised in numpy by name (`sfx:<kind>?seconds=&seed=`), cached WAVs that the preview's media route and the export's mix both resolve (ADR-064) |
+| `score` | `score:tune.json`: a written score read (every mistake named at once) and played by a SoundFont through a numpy sampler; beat i at i * 60 / bpm |
+| `voice`, `talk` | offline narration with word times, lines placed at their second, each line cached; a recording's moments cut tight into one clip |
 | `fetch` | stock media (C3): Pexels/Pixabay (video, photos), Freesound (CC0 sounds), Openverse (CC0/PDM photos and sounds, no key): search (<= 12 licence-checked hits, cached 24 h) -> download by id into `<folder>/assets/<provider>/`, cached by id, a line in CREDITS.txt; keys from env vars only; all network through `request`/`save` (tests replace them with recorded replies; ADR-065) |
 | `reframe` | where the subject is across a clip (faces at 4 Hz from one 640x360 decode, ONE subject followed; where no face, the thickest mass on a light plain background, else the motion centroid, both from the motion thumb; cached by content) and each shot's crop: still at the median, or one eased pan (ADR-068) |
 | `style` | a reference's look as draft defaults (ADR-070): stats (luma spread, chroma, palette) of small frames; the kx_contrast amount solved against the footage (None where its tones barely respond); saturation and pace as clamped ratios |

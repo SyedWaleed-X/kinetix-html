@@ -123,6 +123,7 @@
 - ADR-123 The floor: space + a signature from the edit's own passes in every music edit (Card 10, lint, draft)
 - ADR-124 Beat This! in ears: beats, downbeats, sub-band drops, even-pulse music gate; `hold` transition
 - ADR-125 Any genre from a vague prompt: `music:` cues, `mosh`, photos as footage, genre router
+- ADR-127 Breathtaking is the floor: `start` (one brief, dealt cards), `review` watches and listens, `score:`, `gather`, a blind judge; the house-style rules removed
 - ADR-126 The slop matrix: `voice` (Kokoro), `talk`, `w.reel`, `K.rig`, fetch truth + opt-in CC BY, every-second meter, tiny_type, -1 dBTP mix
 - ADR-117 Taste is measured too: energy floors + word coverage on the export; restraint needs a floor; references are measured, not kept
 
@@ -1218,3 +1219,35 @@ Revisit: an expressive voice (Kokoro reads flat); review's ~7 s per CLI call (pr
 a world edit re-renders every second on a code change; judging a signature from frames rather than
 code; external references for the provisional floors.
 
+**ADR-127: Breathtaking is the floor: the idea comes first, the editor can hear, the judge is blind (2026-12-16)**
+Decision: (1) `kinetix start "<ask>" <edit>` returns one brief and replaces ~30K characters of required
+reading (plus ~60K on demand): how to find an idea (write the five obvious films and ban them; a real idea
+is one sentence with a turn; a tired stranger on mute must get it), a hand of cards dealt by the OS's
+randomness (4 of 32 lenses, 3 of 26 forms, 3 typefaces), the card for this kind of job, the SDK by
+example, the loop. The words live in `src/kinetix/brief/*.md`; tests run every command, effect, score and
+example in them. (2) `review` watches every second of the file (`kinetix.watch`, from the frames the lint
+already decoded) and listens to it (`kinetix.hear`: each k.audio call rebuilt by the export's rules, the
+rebuilt mix proven against the file, then words buried, hits off their picture, holes, clipping, joins).
+(3) `score:tune.json`: music as data played by a 32 MB SoundFont (GeneralUser GS) through our own numpy
+sampler, exact by construction; `music:` played wrong chords (the key's third on every chord) and is
+rewritten; eight new effects. (4) `gather`: many wants, one call, one picture; sounds trimmed to their
+attack at the level of `sfx:`. (5) `voice` places lines (`@7.2 words`) and keeps every line; `talk` joins
+any moments in any order into a real clip. (6) `K.rig`: elbows bend forwards, figures stand on a floor,
+flip and travel. (7) Removed: `flat_edit` and `no_signature` (regexes that docked any film without depth
+blades or particles: they made every film look alike), the stale-plan nag, the unused-credits note (it
+told agents to drop credits still owed), 5,177 lines of finished spikes.
+Why: measured with a judge that never saw the code, the plan or which film was new (`bench/blind.py`,
+`bench/judge.md`; it picked the intact film over a ruined copy 6 of 6). Its baseline for the old films was
+56-80, where the session that made them had said 7-9 of 10. Pitches alone: the new brief won the top rank
+13 of 15 times (mean 81.4 vs 71.5). Films, same words, fresh agents, new vs old: stickman 83-62, "something
+cool" 88-56, black holes 83-68, podcast 85-58; prompts chosen in secret and run at the same time on both
+editors: sourdough 80-69, dentist 81-77, monday 81-76. Required reading 29,877 -> ~17,000 characters.
+What it does not show: the margins on unseen prompts are smaller (4 to 11 points: the same model on the
+old editor has good days); one judge per pair, from frames at 4 fps and a spectrogram; nobody has listened
+to any of it. Audio-language models were not tested (the permission check refused their server).
+Audiobox-aesthetics can rank a damaged copy under its clean twin but not one film against another.
+ACE-Step 1.5 XL tied the new `music:` on MuQ and cannot place a drop: not shipped.
+Alternatives: longer guidance (agents stopped reading it and wrote the same films); a recommended type
+pairing (8 of 10 edits came out in it: choices are dealt now); a persistent daemon for the CLI (a warm
+call saves ~5 s of ~15 min: not yet).
+Revisit: when a person has listened; a judge that can hear; more than one judge per pair.
