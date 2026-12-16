@@ -132,7 +132,9 @@ Every law was paid for on 2026-11-25 by a real green light that was lying (PLAN.
 1. **Understand.** Read the code. Search primary sources for fast-moving APIs: WebCodecs, MCP,
    SAM/MatAnyone, torch wheels, GSAP. Never guess a signature.
 2. **Spike and measure** on real footage (`../wolf.mp4`, `bench/media/long/`) before building
-   anything performance-critical. Spikes live in `bench/`.
+   anything performance-critical. A spike lives in `bench/` until its answer is in the code and in
+   DECISIONS.md, then it goes. A script a comment names but `bench/` lacks is at
+   `git show e211094:bench/<name>`.
 3. **Find the real bottleneck.** Read `ms_per_frame`, switch parts off, repeat on fresh pages.
    GPU clocks swing ±20 %.
 4. **Build the smallest real thing** behind the capability registry.
