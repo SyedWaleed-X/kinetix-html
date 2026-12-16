@@ -8,14 +8,21 @@ which 1 s segments changed since the last review, and a map image of the whole e
 
 from __future__ import annotations
 
+import json
+import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from kinetix import cache, export, exported, hear, judge, project, sheet, taste, timeline, watch
+from kinetix.errors import KinetixError
+from kinetix.judge import Lint
+from kinetix.timeline import DATA_FILE, NOTES_FILE
 
 PLAN_FILE = "EDIT_PLAN.md"  # the edit's living plan: arc, look, motif, every moment's why
 MAX_MOMENTS = 24  # tiles in one sheet: 6 x 4 at 320 px reads at 1600 px wide
@@ -303,3 +310,282 @@ def checkpoint(folder: Path, lines: list[str]) -> Path:
         text = text.rstrip("\n") + "\n\n## State\n" + block + "\n"
     readme.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
     return readme
+
+
+REVIEW_FINDINGS = 8  # findings listed in a review; `counts` covers all of them
+
+
+REVIEW_TILE = 400  # px at most per tile of the review sheet
+
+
+# The last review of an edit, kept next to it for the Studio (B5): every finding with its
+# frame, message and fix, the sheet's moments, and the project's state when it was judged.
+LAST_REVIEW = f"{timeline.HIDDEN}/review.json"
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    score: int  # lint score 0-100 (whole edit)
+    counts: dict[str, int]  # findings per rule (whole edit)
+    findings: list[taste.Finding]  # in the window, worst first, at most 8
+    moments: list[Moment]  # the sheet's tiles, in time order: frame + why
+    sheet: str  # PNG: the moments as a labelled grid, findings framed in red
+    watched: watch.Watched  # every second of the file as a viewer meets it, and its level
+    heard: hear.Heard | None  # what is wrong with the sound, where, and the gain that fixes it
+    map: str  # PNG: the whole edit on one axis: shots, beats, drops, energy, motion, type,
+    # findings, changed segments; ticks mark the sheet's moments
+    changed_s: list[tuple[float, float]]  # [start, end) seconds re-rendered since last review
+    directives: list[Directive]  # a person's pending notes from the Studio
+    cuts: int  # cuts seen in the exported picture (whole edit)
+    beats: int  # beats the rhythm rules used (0 = skipped: no steady pulse, see notes)
+    export: str  # the MP4 that was judged
+    notes: list[str]
+    seconds: float
+    # JSON, per sampled frame with type (~4/s): box [x, y, w, h] 0..1, contrast (:1), ink and
+    # plate luminance, coverage, face_cover (share of a face under it, 2/s). Numbers, not
+    # sheet-gazing: where a title sits and what it hides (V11-08b).
+    type: str = ""
+
+
+def _review_key(source: Path) -> Path:
+    return cache.entry("reviews", cache.key_of("review", str(source.resolve())), ".json")
+
+
+DIRECTIVES_LISTED = 12
+
+
+def _box(value: object) -> tuple[float, float, float, float] | None:
+    """A note's region as (x, y, w, h), or None when it has none (or a malformed one)."""
+    if (
+        isinstance(value, list)
+        and len(value) == 4
+        and all(isinstance(v, int | float) for v in value)
+    ):
+        x, y, w, h = (float(v) for v in value)
+        return x, y, w, h
+    return None
+
+
+def _point(value: object) -> tuple[float, float] | None:
+    """A pin's clicked point, or None for a note without one."""
+    if not (isinstance(value, list) and len(value) == 2):
+        return None
+    x, y = value
+    ok = isinstance(x, int | float) and isinstance(y, int | float)
+    return (float(x), float(y)) if ok else None
+
+
+def _directives(source: Path) -> list[Directive]:
+    """The notes a person left in the Studio that nobody has marked done yet, oldest first."""
+    file = source.parent / NOTES_FILE
+    if not file.is_file():
+        return []
+    doc, _ = timeline.read(file)
+    notes = doc.get("notes") if isinstance(doc, dict) else None
+    pending = [
+        Directive(
+            i=i,
+            frame=int(n["frame"]),
+            cut=int(n.get("cut", -1)),
+            text=str(n.get("text", ""))[:300],
+            region=_box(n.get("region")),
+            when=str(n.get("when", "")),
+            kinds=tuple(str(k) for k in n.get("kinds") or ()),
+            point=_point(n.get("point")),
+            until=int(n["until"]) if isinstance(n.get("until"), int) else None,
+            look=str(n["look"]) if n.get("look") else None,
+        )
+        for i, n in enumerate(notes if isinstance(notes, list) else [])
+        if isinstance(n, dict) and not n.get("done") and "frame" in n
+    ]
+    return pending[:DIRECTIVES_LISTED]
+
+
+def _timeline_starts(source: Path, fps: float) -> list[tuple[int, int]]:
+    """(edit frame, index) of the timeline's cuts (`cuts[i].at` seconds), sorted by frame;
+    [] when the edit has no timeline.json with cuts (free-form code)."""
+    data = source.parent / DATA_FILE
+    if not data.is_file():
+        return []
+    doc, _ = timeline.read(data)
+    cuts = doc.get("cuts") if isinstance(doc, dict) else None
+    if not isinstance(cuts, list):
+        return []
+    return sorted(
+        (round(float(c["at"]) * fps), i)
+        for i, c in enumerate(cuts)
+        if isinstance(c, dict) and "at" in c
+    )
+
+
+def review(edit: str, start: int = 0, end: int = 0) -> Review:
+    """See `api.review`."""
+    started = time.perf_counter()
+    source = project.locate(Path(edit))
+    # The files as judged: a change after this makes the kept review stale (LAST_REVIEW).
+    judged_state = project.fingerprint(source, exclude=source.parent / "out.mp4")
+    judged = judge.judge(source)
+    plan, picture = judged.plan, judged.seen.eyes
+    frames, fps = plan.frames, float(plan.fps)
+    lo, hi = max(0, start), end if 0 < end <= frames else frames
+    if lo >= hi:
+        raise KinetixError(f"empty window {start}..{end}", fix=f"use 0 <= start < end <= {frames}")
+    # Every finding (not only the listed ones), on the frame grid.
+    every = [(round(f.time_s * fps), f.rule) for f in judged.lint.findings if f.time_s is not None]
+    type_frames = [int(sample["frame"]) for sample in judged.samples]
+    type_spans = spans(type_frames, judge.type_step(frames, fps))
+    starts = _timeline_starts(source, fps)
+    names = cut_names(picture.cuts, starts)
+    asked = _directives(source)
+    moments = [
+        replace(m, cut=cut_at(m.frame, starts))
+        for m in pick_moments(
+            frames=frames,
+            window=(lo, hi),
+            findings=every,
+            drops=judged.drops,
+            cuts=picture.cuts,
+            cut_names=names,
+            type_spans=type_spans,
+            directives=asked,
+        )
+    ]
+    memo = _review_key(source)
+    before: list[str] = []
+    if memo.is_file():
+        before = list(json.loads(memo.read_text(encoding="utf-8")))
+    changed = changed_ranges(before, plan.segments, plan.segment_frames, frames)
+    with cache.atomic_output(memo) as tmp:
+        tmp.write_text(json.dumps(plan.segments), encoding="utf-8")
+
+    picture_key = cache.key_of("export-picture", plan.segments)
+    columns = 4 if plan.width >= plan.height else 6
+    chosen = [m.frame for m in moments]
+    labels = [
+        f"{m.frame}  {m.frame / fps:.2f}s  {m.why.removeprefix('finding: ')}" for m in moments
+    ]
+    sheet_path = sheet.build(
+        picture_key,
+        chosen,
+        labels,
+        lambda width: exported.tiles(plan, chosen, width),
+        columns=columns,
+        widest=REVIEW_TILE,
+        marked=frozenset(i for i, m in enumerate(moments) if m.flagged),
+        regions={
+            k: [n.region for n in asked if n.region and n.frame == m.frame]
+            for k, m in enumerate(moments)
+            if m.why.startswith("note ")
+        },
+    )
+    heard = judged.seen.ears
+    image = draw_map(
+        frames=frames,
+        fps=fps,
+        cuts=picture.cuts,
+        cut_names=names,
+        beats=judged.beats,
+        drops=judged.drops,
+        energy=list(heard.energy) if heard else [],
+        motion=picture.motion,
+        type_spans=type_spans,
+        findings=every,
+        changed=changed,
+        moments=moments,
+    )
+    drawn = (every, changed, chosen, type_spans, names)
+    map_key = cache.key_of("map", picture_key, plan.audio, *drawn)
+    map_path = cache.entry("sheets", map_key, ".png")
+    if not map_path.is_file():
+        ok, encoded = cv2.imencode(".png", image)
+        if not ok:
+            raise KinetixError("could not encode the edit map")
+        with cache.atomic_output(map_path) as tmp:
+            tmp.write_bytes(encoded.tobytes())
+    inside = [f for f in judged.lint.findings if f.time_s is None or lo <= f.time_s * fps < hi]
+    notes = list(judged.lint.notes)
+    if not before:
+        notes.append("first review of this edit: `changed_s` starts with the next one")
+    if stale := plan_note(source.parent):
+        notes.append(stale)
+    _keep_review(source, judged_state, judged.lint, moments, fps, str(sheet_path), str(map_path))
+    worst = inside[0] if inside else None
+    checkpoint(source.parent, [
+        f"- reviewed {time.strftime('%Y-%m-%d %H:%M')}: score {judged.lint.score}, "
+        f"{sum(judged.lint.counts.values())} findings {dict(judged.lint.counts)}",
+        f"- export: {judged.lint.export} ({frames} frames, {judged.lint.cuts} cuts)",
+        f"- open notes from the Studio: {len(asked)}",
+        f"- next: {worst.message} (fix: {worst.fix})" if worst else "- next: no findings",
+        *(f"- {n}" for n in notes if n.startswith(("no EDIT_PLAN", "EDIT_PLAN"))),
+    ])  # fmt: skip
+    boxes = judge.type_boxes(judged.samples, fps)
+    type_path = cache.entry("lint", cache.key_of("type-boxes", boxes), ".json")
+    if not type_path.is_file():
+        with cache.atomic_output(type_path) as tmp:
+            tmp.write_text(json.dumps(boxes, separators=(",", ":")), encoding="utf-8")
+    plan_file = source.parent / PLAN_FILE
+    intent = plan_file.read_text(encoding="utf-8") if plan_file.is_file() else ""
+    return Review(
+        score=judged.lint.score,
+        counts=judged.lint.counts,
+        findings=inside[:REVIEW_FINDINGS],
+        moments=moments,
+        sheet=str(sheet_path),
+        watched=watch.watch(plan, Path(judged.lint.export), intent),
+        heard=_heard(source, plan, Path(judged.lint.export), intent),
+        map=str(map_path),
+        changed_s=[(round(a / fps, 2), round(b / fps, 2)) for a, b in changed[:20]],
+        directives=asked,
+        cuts=judged.lint.cuts,
+        beats=judged.lint.beats,
+        export=judged.lint.export,
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+        type=str(type_path),
+    )
+
+
+HEAR_MAX_S = 300  # every placed sound is rebuilt in memory: ~0.4 MB a second each
+
+
+def _heard(source: Path, plan: export.Plan, film: Path, intent: str) -> hear.Heard | None:
+    """The export's sound judged against the edit's own k.audio calls; None when it has none."""
+    fps = float(plan.fps)
+    if not plan.tracks or plan.frames / fps > HEAR_MAX_S:
+        return None
+    placed = hear.placed_from_tracks(plan.tracks, source.parent, fps)
+    frames = exported.film(plan).astype(np.float32), fps
+    return hear.hear(film, placed, hear.spoken(placed), intent, frames)
+
+
+def _keep_review(
+    source: Path,
+    state: str,
+    lint: Lint,
+    moments: list[Moment],
+    fps: float,
+    sheet_path: str,
+    map_path: str,
+) -> None:
+    """Write LAST_REVIEW: what the Studio draws as markers (B5). Findings in time order
+    (the code's own, with no time, last), each on its frame, at most LINT_CAP of them."""
+    timed = sorted(lint.findings, key=lambda f: (f.time_s is None, f.time_s or 0.0))
+    kept = {
+        "state": state,
+        "score": lint.score,
+        "counts": lint.counts,
+        "findings": [
+            {
+                "frame": None if f.time_s is None else round(f.time_s * fps),
+                "rule": f.rule,
+                "message": f.message,
+                "fix": f.fix,
+            }
+            for f in timed
+        ],
+        "moments": [{"frame": m.frame, "why": m.why, "cut": m.cut} for m in moments],
+        "sheet": sheet_path,
+        "map": map_path,
+    }
+    with cache.atomic_output(source.parent / LAST_REVIEW) as tmp:
+        tmp.write_bytes(json.dumps(kept, separators=(",", ":")).encode("utf-8"))

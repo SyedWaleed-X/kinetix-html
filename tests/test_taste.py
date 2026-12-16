@@ -148,13 +148,13 @@ def test_type_over_a_face_counts_only_when_it_stays() -> None:
 
 
 def test_face_cover_counts_the_type_cells_on_the_face() -> None:
-    from kinetix import api
+    from kinetix import judge
     from kinetix.faces import Face
 
     face = Face(x=0.25, y=0.5, w=0.125, h=0.25, score=0.9)  # grid cells x 8..11, y 9..13
     left_half = {y * 32 + x for y in range(9, 14) for x in range(8, 10)}
-    assert abs(api._face_cover(face, left_half) - 0.5) < 1e-9
-    assert api._face_cover(face, {0, 1, 2}) == 0.0
+    assert abs(judge._face_cover(face, left_half) - 0.5) < 1e-9
+    assert judge._face_cover(face, {0, 1, 2}) == 0.0
 
 
 def test_drops_have_hysteresis_so_a_re_encode_cannot_flip_the_verdict() -> None:

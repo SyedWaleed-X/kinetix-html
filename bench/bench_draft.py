@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kinetix import api, ears, flow, media, proc, session, vendor
+from kinetix import api, director, draft, ears, flow, inventory, media, proc, session, vendor
 
 SPENT: dict[str, float] = defaultdict(float)
 
@@ -40,7 +40,7 @@ def fresh_copy(clips: Path, out: Path, tag: str) -> None:
     out.mkdir(parents=True)
     ffmpeg = proc.require("ffmpeg", fix="install ffmpeg")
     for file in sorted(clips.iterdir()):
-        if file.suffix.lower() in api.VIDEO_SUFFIXES | api.AUDIO_SUFFIXES:
+        if file.suffix.lower() in inventory.VIDEO_SUFFIXES | inventory.AUDIO_SUFFIXES:
             proc.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(file),
                       "-map", "0", "-c", "copy", "-metadata", f"comment={tag}",
                       str(out / file.name)])  # fmt: skip
@@ -57,14 +57,14 @@ def main() -> None:
     clips, scratch = Path(sys.argv[1]), Path(sys.argv[2])
     shutil.rmtree(scratch, ignore_errors=True)
     stamp = str(time.time_ns())
-    wrap(api, "ingest", "ingest")
-    wrap(api, "_voice", "voice (whisper)")
-    wrap(api, "_faces_under_title", "faces under title")
-    wrap(api, "_draft_flows", "flow (+copy)")
+    wrap(inventory, "ingest", "ingest")
+    wrap(draft, "_voice", "voice (whisper)")
+    wrap(draft, "_faces_under_title", "faces under title")
+    wrap(draft, "_draft_flows", "flow (+copy)")
     wrap(flow, "flow_ranges", "flow")
-    wrap(api, "palette", "palette")
+    wrap(draft, "palette", "palette")
     wrap(vendor, "ensure_assets", "ensure_assets")
-    wrap(api.director, "plan", "plan")
+    wrap(director, "plan", "plan")
     wrap(media, "probe", "probe (inside others)")
     with session.activated():
         cold = scratch / "cold"
@@ -75,7 +75,7 @@ def main() -> None:
 
         warm = scratch / "warm"
         fresh_copy(clips, warm / "clips", f"warm-{stamp}")
-        api.ingest(str(warm / "clips"))
+        inventory.ingest(str(warm / "clips"))
         SPENT.clear()
         t = time.perf_counter()
         api.draft(str(warm / "clips"))

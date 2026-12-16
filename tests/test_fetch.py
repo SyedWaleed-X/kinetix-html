@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 import pytest
 
-from kinetix import api, capabilities, fetch, hear, paths, sfx
+from kinetix import api, capabilities, draft, fetch, hear, inventory, paths, sfx
 from kinetix.errors import KinetixError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fetch"
@@ -210,13 +210,13 @@ def test_a_download_lands_in_assets_cached_and_credited_once(net: Net, tmp_path:
 
 
 def test_a_fetched_sound_in_a_clips_folder_never_becomes_the_music(tmp_path: Path) -> None:
-    def audio(name: str, seconds: float, beats: int) -> api.ClipSummary:
+    def audio(name: str, seconds: float, beats: int) -> inventory.ClipSummary:
         analysis = tmp_path / f"{seconds}.json"
         analysis.write_text(
             json.dumps({"beats_s": [0.5] * beats, "drops_s": [], "energy": [0.0], "grid_hz": 100}),
             encoding="utf-8",
         )
-        return api.ClipSummary(
+        return inventory.ClipSummary(
             name,
             "audio",
             seconds,
@@ -239,7 +239,7 @@ def test_a_fetched_sound_in_a_clips_folder_never_becomes_the_music(tmp_path: Pat
 
     # ingest lists files sorted by path, and assets/... sorts before music.m4a.
     clips = [audio("assets/openverse/audio-x.mp3", 0.8, 1), audio("music.m4a", 60.0, 120)]
-    music = api._music(clips)
+    music = draft._music(clips)
     assert music is not None and music.name == "music.m4a"
 
 

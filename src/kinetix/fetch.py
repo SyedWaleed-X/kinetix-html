@@ -1032,7 +1032,7 @@ def ready_sound(file: Path) -> tuple[Path, float]:
     return out, (sound.shape[1] - first) / hear.RATE
 
 
-def gather(
+def collect(
     wants: list[str], kind: str, folder: Path, take: int, attribution: bool
 ) -> tuple[list[Download], list[str]]:
     """The best ``take`` files for every want, downloaded as `<want>-1..`, and what went missing.
@@ -1057,3 +1057,119 @@ def gather(
     with ThreadPoolExecutor(max_workers=WANTS, thread_name_prefix="kinetix-gather") as pool:
         rows = list(pool.map(one, wants))
     return [file for got, _ in rows for file in got], [m for _, missing in rows for m in missing]
+
+
+@dataclass(frozen=True, slots=True)
+class Found:
+    id: str  # pass to fetch(id=...) to download
+    title: str
+    seconds: float  # 0 for images
+    size: str  # "1920x1080" ("" for audio)
+    licence: str  # pexels | pixabay | cc0 | pdm: free, no credit owed; by: CC BY, credit owed
+    author: str
+
+
+@dataclass(frozen=True, slots=True)
+class Fetched:
+    provider: str
+    found: list[Found]  # a search's hits (empty after a download)
+    path: str  # a download: relative to the folder, use it as-is in the edit
+    credit: str  # the line appended to the folder's CREDITS.txt
+    cached: bool
+    notes: list[str]
+    seconds: float
+    sheet: str = ""  # a search's previews as one labelled PNG: LOOK, then download the best
+
+
+def fetch(
+    edit: str,
+    query: str = "",
+    kind: str = "video",
+    id: str = "",
+    provider: str = "",
+    seconds: float = 0.0,
+    attribution: bool = False,
+) -> Fetched:
+    """See `api.fetch`."""
+    started = time.perf_counter()
+    root = Path(edit)
+    folder = root.parent if root.is_file() else root
+    if not folder.is_dir():
+        raise KinetixError(f"no folder at {edit}", fix="pass an edit's folder or a clips folder")
+    if id:
+        got = download(id, folder.resolve())
+        notes = []
+        if got.width:
+            listed = f" (listed {got.hit.width}x{got.hit.height})" if (got.width, got.height) != (
+                got.hit.width, got.hit.height) else ""  # fmt: skip
+            notes.append(f"delivered {got.width}x{got.height}{listed}")
+            if min(got.width, got.height) < 1080:
+                notes.append("under 1080 px on its short side: soft as a full 1080p frame; "
+                             "use it small or in depth, or fetch a sharper one")  # fmt: skip
+        return Fetched(
+            provider=got.hit.id.split(":", 1)[0],
+            found=[],
+            path=got.path.relative_to(folder.resolve()).as_posix(),
+            credit=got.credit,
+            cached=got.cached,
+            notes=notes,
+            seconds=round(time.perf_counter() - started, 3),
+        )
+    result = search(query, kind, provider, seconds, attribution)
+    found = [
+        Found(
+            id=h.id,
+            title=h.title[:60],
+            seconds=h.seconds,
+            size=f"{h.width}x{h.height}" if h.width else "",
+            licence=h.licence,
+            author=h.author[:40],
+        )
+        for h in result.hits
+    ]
+    previews = contact_sheet(result.hits)
+    return Fetched(
+        provider=result.provider,
+        found=found,
+        path="",
+        credit="",
+        cached=result.cached,
+        notes=result.notes,
+        seconds=round(time.perf_counter() - started, 3),
+        sheet=str(previews) if previews else "",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Gathered:
+    files: list[str]  # "#n path (size)", n as on the sheet; paths relative to the edit
+    sheet: str  # PNG of every file that has a picture: look, keep what earns its place
+    notes: list[str]
+    seconds: float
+
+
+def gather(
+    edit: str, wants: str, kind: str = "image", take: int = 2, attribution: bool = True
+) -> Gathered:
+    """See `api.gather`."""
+    started = time.perf_counter()
+    asked = [want.strip() for want in wants.split(";") if want.strip()]
+    if not 0 < len(asked) <= WANTS:
+        raise KinetixError(
+            f"{len(asked)} wants", fix=f'1 to {WANTS}, e.g. "tin robot; alarm clock"'
+        )
+    folder = Path(edit).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    got, notes = collect(asked, kind, folder, max(1, min(take, 4)), attribution)
+    pictures = contact_sheet([file.hit for file in got])
+    return Gathered(
+        files=[
+            f"#{n} {file.path.relative_to(folder).as_posix()}"
+            + (f" ({file.width}x{file.height})" if file.width else "")
+            + (f" ({file.hit.seconds:g} s)" if file.hit.seconds else "")
+            for n, file in enumerate(got, 1)
+        ],
+        sheet=str(pictures) if pictures else "",
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )

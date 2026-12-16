@@ -120,10 +120,10 @@ def test_sections_find_the_gears_of_a_known_energy_curve() -> None:
 
 @pytest.mark.slow
 def test_a_cues_drop_bar_starts_its_loudest_section() -> None:
-    from kinetix import api
+    from kinetix import inventory
 
     cue = music.path("music:dark?bpm=120&bars=16&drop=8&seed=2")  # bar 8 at 120 BPM = 16.0 s
-    got = api.audio_summary(cue, "cue", [])
+    got = inventory.audio_summary(cue, "cue", [])
     full = json.loads(Path(got.analysis).read_text(encoding="utf-8"))
     loudest = max(full["sections"], key=lambda x: x["level"])
     assert abs(loudest["start_s"] - 16.0) < 0.1, full["sections"]

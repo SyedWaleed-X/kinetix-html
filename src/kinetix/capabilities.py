@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kinetix import api, inventory
+from kinetix import api
 from kinetix.start import start
 
 
@@ -40,7 +40,7 @@ class Capability:
 CAPABILITIES: tuple[Capability, ...] = (
     Capability("probe", api.probe),
     Capability("analyze", api.analyze),
-    Capability("ingest", inventory.ingest),
+    Capability("ingest", api.ingest),
     Capability("inspect_frames", api.inspect_frames, images=("path",)),
     Capability("rotoscope", api.rotoscope),
     Capability("depth", api.depth_pass),
@@ -78,6 +78,7 @@ def to_jsonable(value: object) -> object:
     return value
 
 
+PRIMITIVES = {"str": str, "int": int, "float": float, "bool": bool}
 PATH_ARGUMENTS = frozenset({"src", "folder", "edit", "out", "style"})
 _MSYS = re.compile(r"^/([A-Za-z])(/.*)?$")
 
@@ -121,11 +122,12 @@ def mirror_signature(
 
     Typer and the MCP SDK both derive their interface (options / JSON schema) by inspecting
     a function's signature. The generated wrappers take **kwargs, so without this they
-    would expose no parameters at all. Annotations are resolved here because `kinetix.api`
-    uses postponed annotations and the wrapper lives in a different module's namespace.
+    would expose no parameters at all. Annotations are still text (`kinetix.api` postpones them)
+    and name primitives only: anything else is a KeyError here.
     """
-    signature = inspect.signature(capability.func, eval_str=True)
-    parameters = [*signature.parameters.values(), *extra]
+    signature = inspect.signature(capability.func)
+    own = [p.replace(annotation=PRIMITIVES[p.annotation]) for p in signature.parameters.values()]
+    parameters = [*own, *extra]
     mirrored = signature.replace(parameters=parameters, return_annotation=returns)
     # setattr: these dunders exist on every function object but not on the Callable protocol.
     setattr(wrapper, "__signature__", mirrored)  # noqa: B010

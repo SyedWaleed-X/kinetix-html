@@ -18,15 +18,16 @@ import gc
 import json
 import math
 import re
+import time
 import wave
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from itertools import zip_longest
 from pathlib import Path
 
 import numpy as np
 
-from kinetix import cache
+from kinetix import cache, captions
 from kinetix.errors import KinetixError
 
 TAKE_VERSION = 1  # bump when a line's own audio changes (model, resampling)
@@ -266,4 +267,45 @@ def speak(text: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0
         words=[(t, a, b) for t, a, b in record["words"]],
         lines=[Line(t, a, b) for t, a, b in record["lines"]],
         length_s=record["length_s"],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Voice:
+    path: str  # the WAV (48 kHz stereo): k.audio('vo.wav', { at })
+    captions: str  # its words in captions.json form (seconds from the WAV's start)
+    length_s: float
+    lines: list[Line]  # each script line's first-word start / last-word end, WAV s
+    notes: list[str]
+    seconds: float
+
+
+def voice(
+    text: str, out: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0.3,
+    max_chars: int = 32,
+) -> Voice:  # fmt: skip
+    """See `api.voice`."""
+    started = time.perf_counter()
+    spoken = speak(text, voice=voice, speed=speed, gap=gap)
+    found = captions.phrases_of(spoken.words, max_chars)
+    target = Path(out)
+    if target.suffix.lower() != ".wav":
+        raise KinetixError(
+            f"voice: out must be a .wav path, not {out!r}", fix="out='my-edit/vo.wav'"
+        )
+    path = cache.copied(str(spoken.wav), out)
+    side = target.with_suffix(".captions.json")
+    with cache.atomic_output(side) as tmp:
+        tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")
+    speaking = sum(line.end_s - line.start_s for line in spoken.lines)  # placed lines leave gaps
+    count = len(spoken.words)
+    pace = f"{count / max(speaking, 1e-6):.1f} words/s; 2.5-3.2 reads best"
+    notes = [f"{count} words in {speaking:.1f} s of speech ({pace})"]
+    return Voice(
+        path=path,
+        captions=str(side.resolve()),
+        length_s=spoken.length_s,
+        lines=spoken.lines,
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
     )

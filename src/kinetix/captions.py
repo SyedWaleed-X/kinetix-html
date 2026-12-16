@@ -12,11 +12,19 @@ decision; the agent makes it and styles it by word (K.captionInto writes data-w)
 
 from __future__ import annotations
 
+import json
 import math
-from dataclasses import dataclass
+import time
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass
 from fractions import Fraction
+from pathlib import Path
 
+from kinetix import cache, media
+from kinetix import lyrics as lyrics_pass
+from kinetix.analysis import analyze
 from kinetix.ears import Word
+from kinetix.errors import KinetixError
 
 PAUSE_S = 0.35  # a breath; whisper puts 0 between words inside a clause
 HOLD_S = 0.6  # reading time after the last word, unless the next phrase starts sooner
@@ -134,3 +142,80 @@ def phrases(
             )
         )
     return out
+
+
+def phrases_of(words: Iterable[tuple[str, float, float]], max_chars: int) -> list[Phrase]:
+    """Phrases of (text, start s, end s) words, on a 1 ms grid."""
+    grid = [
+        Word(round(a * 1000), max(round(a * 1000) + 1, round(b * 1000)), text)
+        for text, a, b in words
+    ]
+    return phrases(grid, Fraction(1000), max_chars=max_chars)
+
+
+CAPTION_PREVIEW = 6  # phrases shown in the response (~90 chars a word); the rest is in `path`
+
+
+@dataclass(frozen=True, slots=True)
+class Captions:
+    path: str  # JSON list of every phrase in the window: load it with k.data(...)
+    phrase_count: int  # in the window
+    word_count: int  # whole clip
+    preview: list[Phrase]  # the first few, to see the shape and the timing
+    notes: list[str]
+    seconds: float
+
+
+def captions(
+    src: str, out: str = "", start: int = 0, end: int = 0, max_chars: int = 32,
+    song: bool = False, lyrics: str = "",
+) -> Captions:  # fmt: skip
+    """See `api.captions`."""
+    started = time.perf_counter()
+    notes: list[str] = []
+    if lyrics and not song:
+        raise KinetixError("lyrics= aligns sung words", fix="add song=true")
+    if song:  # music: the lyrics pass separates the vocals first (plain speech: analyze)
+        info = media.probe(Path(src))
+        fps = info.video.fps if info.video else Fraction(100)
+        if lyrics:
+            heard, missing = lyrics_pass.transcribe_confirmed(Path(src), lyrics)
+            if missing:
+                gone = " ".join(missing[:12])
+                notes.append(f"{len(missing)} confirmed word(s) the aligner could not place: "
+                             f"{gone}: time them by hand on the stem")  # fmt: skip
+        else:
+            heard = lyrics_pass.transcribe(Path(src))
+        words = [Word(round(a * fps), max(round(a * fps) + 1, round(b * fps)), w)
+                 for a, b, w in heard.words]  # fmt: skip
+        frames = round(info.duration_s * fps)
+        stamp = f"{info.sha256}-lyrics-{cache.key_of(lyrics) if lyrics else ''}"
+        notes.append(f"lyrics of {Path(src).name} ({heard.language}); vocals stem: {heard.vocals}")
+        remote = heard.heard_by.startswith("gemini")
+        sent = "; its vocals went to Google, not stored" if remote else ""
+        notes.append(f"heard by {heard.heard_by}{sent}: confirm the words before painting them")
+    else:
+        seen = analyze(src, words=True)
+        full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+        fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
+        words = [Word(**w) for w in full.get("words") or []]
+        frames, stamp = seen.frames, seen.path
+        notes += list(seen.notes)
+    if not words:
+        notes.append("no words found: no phrases (song=true for music with vocals)")
+    first = max(0, start)
+    last = frames if end <= 0 else end
+    window = [w for w in words if w.end_frame > first and w.start_frame < last]
+    found = phrases(window, fps, max_chars=max_chars)
+    key = cache.key_of("captions", stamp, first, last, max_chars)
+    path = cache.entry("captions", key, ".json")
+    with cache.atomic_output(path) as tmp:
+        tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")
+    return Captions(
+        path=cache.copied(str(path), out) if out else str(path),
+        phrase_count=len(found),
+        word_count=len(words),
+        preview=found[:CAPTION_PREVIEW],
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )

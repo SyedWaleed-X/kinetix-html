@@ -34,8 +34,8 @@ from pathlib import Path
 import numpy as np
 
 from kinetix.faces import Face, overlap
+from kinetix.timeline import EDIT_FPS
 
-EDIT_FPS = 60
 BEATS_PER_BAR = 4
 # Shot lengths in beats per section, cycled. Varied on purpose (SKILL: BAN equal lengths).
 CYCLES: dict[str, tuple[int, ...]] = {

@@ -43,6 +43,8 @@ from typing import IO, Any
 
 from kinetix.errors import KinetixError
 
+DATA_FILE = "timeline.json"  # an edit's data
+NOTES_FILE = "directives.json"  # the Studio's notes for the agent
 HIDDEN = ".kinetix"  # per-edit state that never affects pixels (history, variant pages)
 OPS = ("add", "remove", "replace", "test")
 FIX = 'ops are a JSON list like [{"op": "replace", "path": "/cuts/0/at", "value": 1.5}]'
@@ -190,7 +192,7 @@ SELECT_FIX = (
     "a selector is [3], [2-5], [1,4,7-9], [all], [every:4], and on cuts [drops], "
     "[section:run], [clip:wolf.mp4], [beats:4]; join them with commas"
 )
-EDIT_FPS = 60  # the frame grid cut times live on (director.EDIT_FPS)
+EDIT_FPS = 60  # the frame grid cut times live on
 
 
 def select(items: list[Json], spec: str, beats_s: Callable[[], list[float]]) -> list[int]:

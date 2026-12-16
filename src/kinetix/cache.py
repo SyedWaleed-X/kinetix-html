@@ -187,6 +187,24 @@ def atomic_output(final: Path) -> Generator[Path]:
         tmp.unlink(missing_ok=True)
 
 
+def read_json(path: Path) -> Any:  # noqa: ANN401 (whatever JSON the entry holds)
+    return json.loads(path.read_bytes())
+
+
+def write_json(path: Path, value: object) -> None:
+    """``value`` at ``path``, all or nothing."""
+    with atomic_output(path) as tmp:
+        tmp.write_bytes(json.dumps(value, separators=(",", ":")).encode("utf-8"))
+
+
+def copied(path: str, out: str) -> str:
+    """A cached file copied to ``out`` (an edit's folder); its new absolute path."""
+    target = Path(out)
+    with atomic_output(target) as tmp:
+        tmp.write_bytes(Path(path).read_bytes())
+    return str(target.resolve())
+
+
 # --- budget: `kinetix cache` (V11-14, F-18: 22 GB here, 14.4 GB of it orphaned segments) ---
 
 _UNITS = {"": 1, "B": 1, "KB": 1 << 10, "MB": 1 << 20, "GB": 1 << 30, "TB": 1 << 40}
@@ -276,3 +294,27 @@ def prune(budget: int) -> tuple[int, int, int]:
         deleted += 1
         freed += stats[f].st_size
     return deleted, freed, total - freed
+
+
+@dataclass(frozen=True, slots=True)
+class CacheReport:
+    folder: str
+    mb: float  # the whole cache now
+    kinds: list[Usage]  # biggest first
+    deleted: int  # files pruned by this call (0 without prune)
+    freed_mb: float
+    kept_segments: int  # segments of current exports that prune never touches
+
+
+def report(budget: str = "") -> CacheReport:
+    """The cache's size per kind, after pruning it to ``budget`` ("10GB") when one is given."""
+    deleted, freed, _ = prune(parse_size(budget)) if budget else (0, 0, 0)
+    kinds = usage()
+    return CacheReport(
+        folder=str(paths.cache_dir()),
+        mb=round(sum(k.mb for k in kinds), 1),
+        kinds=kinds[:12],
+        deleted=deleted,
+        freed_mb=round(freed / 2**20, 1),
+        kept_segments=len(protected()),
+    )

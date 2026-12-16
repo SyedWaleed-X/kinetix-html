@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from conftest import CLIP_FRAMES, FPS
-from kinetix import api, ears, export, exported, eyes, project, review, sheet, studio
+from kinetix import api, ears, export, exported, eyes, judge, project, review, sheet, studio
 from kinetix.capabilities import to_jsonable
 
 PAGE = """<!doctype html><meta charset="utf-8">
@@ -241,10 +241,10 @@ def test_type_boxes_bound_the_cells_the_type_covers() -> None:
     cells = [y * 32 + x for y in (9, 10) for x in range(3, 7)]
     sample = {"frame": 30, "coverage": 0.01, "text": 0.9, "plate": 0.1, "ratio": 6.67,
               "cells": cells, "face_cover": 0.25}  # fmt: skip
-    (row,) = api.type_boxes([sample], 60.0)
+    (row,) = judge.type_boxes([sample], 60.0)
     assert row["box"] == [0.094, 0.5, 0.125, 0.111] and row["s"] == 0.5
     assert row["contrast"] == 6.67 and row["face_cover"] == 0.25
-    assert api.type_boxes([{**sample, "cells": []}], 60.0)[0]["box"] is None
+    assert judge.type_boxes([{**sample, "cells": []}], 60.0)[0]["box"] is None
 
 
 def test_the_state_block_is_rewritten_in_place_and_the_rest_kept(tmp_path: Path) -> None:

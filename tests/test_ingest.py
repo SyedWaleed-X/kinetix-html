@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from conftest import CLIP_FRAMES, SHOT_FRAMES
-from kinetix import api, cache, inventory, sheet
+from kinetix import api, cache, ears, inventory, sheet
 from kinetix.capabilities import to_jsonable
 from kinetix.errors import KinetixError
 from kinetix.eyes import Shot
@@ -91,7 +91,7 @@ def footage(clip: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def test_ingest_summarises_every_clip(footage: Path) -> None:
-    result = api.ingest(str(footage))
+    result = inventory.ingest(str(footage))
     by_name = {c.name: c for c in result.clips}
     assert set(by_name) == {"a.mp4", "music.m4a"}, "hidden folders skipped, broken file reported"
     assert any("broken.mp4" in note for note in result.notes)
@@ -102,9 +102,9 @@ def test_ingest_summarises_every_clip(footage: Path) -> None:
     assert audio.kind == "audio" and audio.sheet == "" and audio.duration_s > 4
 
 
-@pytest.mark.skipif(not api.ears.available(), reason="needs: uv sync --extra audio")
+@pytest.mark.skipif(not ears.available(), reason="needs: uv sync --extra audio")
 def test_beats_agree_in_seconds_between_a_video_and_its_audio(footage: Path) -> None:
-    clips = {c.name: c for c in api.ingest(str(footage)).clips}
+    clips = {c.name: c for c in inventory.ingest(str(footage)).clips}
     video, audio = clips["a.mp4"], clips["music.m4a"]
     assert video.beat_count and video.beat_count == audio.beat_count
     assert video.first_beat_s is not None and audio.first_beat_s is not None
@@ -116,7 +116,7 @@ def test_beats_agree_in_seconds_between_a_video_and_its_audio(footage: Path) -> 
 
 def test_ingest_rejects_an_empty_folder(tmp_path: Path) -> None:
     with pytest.raises(KinetixError, match="no media"):
-        api.ingest(str(tmp_path))
+        inventory.ingest(str(tmp_path))
 
 
 def test_inspect_frames_builds_one_labelled_grid(clip: Path) -> None:
@@ -138,11 +138,11 @@ def test_analyze_window_and_cap_keep_responses_bounded(clip: Path) -> None:
     assert not whole.truncated
 
 
-def _folder_of(count: int) -> api.Ingest:
+def _folder_of(count: int) -> inventory.Ingest:
     """`count` clips shaped like a real anime folder: long names, many shots, cache paths."""
     sheets, analysis = cache.folder("sheets"), cache.folder("analysis")
     clips = [
-        api.ClipSummary(
+        inventory.ClipSummary(
             f"ep{i:02d}_final-battle-under-the-crimson-moon_{i:03d}.mp4", "video", 61.437,
             24000, 1001, 1473, 1920, 1080, 38, list(range(0, 1473, 39)),
             [100 + 37 * k for k in range(12)], 128.906, 131, 0.418, 0.466,
@@ -151,7 +151,7 @@ def _folder_of(count: int) -> api.Ingest:
         )
         for i in range(count)
     ]  # fmt: skip
-    return api.Ingest("C:/Users/someone/Videos/a long library folder/clips", clips, 0.141, [])
+    return inventory.Ingest("C:/Users/someone/Videos/a long library folder/clips", clips, 0.141, [])
 
 
 def test_the_ingest_reply_of_nine_clips_fits_the_budget_and_loses_nothing() -> None:
@@ -175,7 +175,7 @@ def test_the_ingest_reply_stays_bounded_for_any_folder_and_says_what_it_left_out
     assert any("of 300: every clip is in `details`" in note for note in shown["notes"])
 
 
-@pytest.mark.skipif(not api.ears.available(), reason="needs: uv sync --extra audio")
+@pytest.mark.skipif(not ears.available(), reason="needs: uv sync --extra audio")
 def test_analyze_takes_an_audio_file_on_the_edit_grid(clip: Path, tmp_path: Path) -> None:
     """V11-08b: an audio-only file was refused ("has no video stream"). Known answer: the
     clip's 120 BPM click as an m4a is 4.5 s = 270 frames at 60 fps, a beat every 30."""
