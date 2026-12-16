@@ -116,5 +116,7 @@ def test_the_brief_s_score_plays_and_its_effects_exist() -> None:
     assert code
     piece = score.parse(code.group(1), "the brief")
     assert piece.seconds == pytest.approx(16 * 60 / 92)
-    for kind in re.search(r"impact, sub, .*?powerdown", sound, re.S)[0].split(","):
+    kinds = re.search(r"impact, sub, .*?powerdown", sound, re.S)
+    assert kinds
+    for kind in kinds[0].split(","):
         sfx.parse(f"sfx:{re.sub(r'[(].*', '', kind, flags=re.S).split()[0]}")
