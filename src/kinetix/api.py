@@ -1417,7 +1417,7 @@ def _judged(source: Path, done: export_pass.Rendered) -> _Judged:
 # --- review: one call to judge and look ----------------------------------------------------
 
 REVIEW_FINDINGS = 8  # findings listed in a review; `counts` covers all of them
-REVIEW_TILE = 400  # px at most; `sheet.fit` keeps the sheet within 1,000 px (V11-08b)
+REVIEW_TILE = 400  # px at most per tile of the review sheet
 # The last review of an edit, kept next to it for the Studio (B5): every finding with its
 # frame, message and fix, the sheet's moments, and the project's state when it was judged.
 LAST_REVIEW = f"{timeline.HIDDEN}/review.json"
@@ -1641,9 +1641,6 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         notes.append("first review of this edit: `changed_s` starts with the next one")
     if stale := review_pass.plan_note(source.parent):
         notes.append(stale)
-    if unused := review_pass.unused_credits(source.parent):
-        notes.append(f"CREDITS.txt lists {len(unused)} file(s) the edit never uses "
-                     f"({', '.join(unused[:3])}): drop those lines before shipping")  # fmt: skip
     _keep_review(source, judged_state, judged.lint, moments, fps, str(sheet_path), str(map_path))
     worst = inside[0] if inside else None
     review_pass.checkpoint(source.parent, [
@@ -1661,14 +1658,13 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
             tmp.write_text(json.dumps(boxes, separators=(",", ":")), encoding="utf-8")
     plan_file = source.parent / review_pass.PLAN_FILE
     intent = plan_file.read_text(encoding="utf-8") if plan_file.is_file() else ""
-    identity = cache.key_of("film", plan.segments, plan.audio)
     return Review(
         score=judged.lint.score,
         counts=judged.lint.counts,
         findings=inside[:REVIEW_FINDINGS],
         moments=moments,
         sheet=str(sheet_path),
-        watched=watch_pass.watch(Path(judged.lint.export), intent, identity),
+        watched=watch_pass.watch(plan, Path(judged.lint.export), intent),
         map=str(map_path),
         changed_s=[(round(a / fps, 2), round(b / fps, 2)) for a, b in changed[:20]],
         directives=asked,
@@ -2130,7 +2126,9 @@ def voice(
     max_chars: int = 32,
 ) -> Voice:  # fmt: skip
     """Voice-over spoken offline (Kokoro-82M) from a script (`text`: the words themselves, or a
-    .txt file's path): one breath per line, `gap` s after each (a blank line = one more gap).
+    .txt file's path): one breath per line, `gap` s after each (a blank line = one more gap), or
+    "@7.2 Now, squeeze the Earth." to have that line's first word at 7.2 s: the whole narration in
+    one call, already on its pictures.
     Writes `out` (e.g. "my-edit/vo.wav") and its words beside it (`vo.captions.json`, word times
     exact from synthesis, no ASR). Voices: af_heart (warm
     woman), af_bella (bright: ads), am_michael (calm man: explainers), am_fenrir (deep: trailers),

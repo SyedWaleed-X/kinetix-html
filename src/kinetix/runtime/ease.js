@@ -8,13 +8,16 @@ window.KinetixEase = (() => {
     linear: (t) => t,
     inQuad: (t) => t * t,
     outQuad: (t) => 1 - (1 - t) ** 2,
+    inOutQuad: (t) => (t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2),
     inCubic: (t) => t ** 3,
     outCubic: (t) => 1 - (1 - t) ** 3,
     inOutCubic: (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2),
     inQuint: (t) => t ** 5,
     outQuint: (t) => 1 - (1 - t) ** 5,
+    inOutQuint: (t) => (t < 0.5 ? 16 * t ** 5 : 1 - 16 * (1 - t) ** 5),
     inExpo: (t) => (t <= 0 ? 0 : 2 ** (10 * t - 10)),
     outExpo: (t) => (t >= 1 ? 1 : 1 - 2 ** (-10 * t)),
+    inBack: (t) => 2.70158 * t ** 3 - 1.70158 * t ** 2,
     outBack: (t) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2,
     outElastic: (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * 2.0944) + 1),
   };
@@ -49,15 +52,14 @@ window.KinetixEase = (() => {
   const NUM = '\\s*(-?\\d*\\.?\\d+(?:[eE][-+]?\\d+)?)\\s*';
   const BEZIER = new RegExp(`^cubic-bezier\\(${NUM},${NUM},${NUM},${NUM}\\)$`);
   const parsedEases = new Map(); // name -> function: parsed once, not per frame
-  function easeOf(name) {
+  function easeOf(name = 'linear') {
+    if (typeof name === 'function') return name;
     if (Object.hasOwn(ease, name)) return ease[name]; // not ease["toString"]
-    if (typeof name !== 'string') return ease.linear;
     let fn = parsedEases.get(name);
     if (!fn) {
-      const m = BEZIER.exec(name);
-      const [x1, y1, x2, y2] = m ? m.slice(1).map(Number) : [];
-      fn = m && x1 >= 0 && x1 <= 1 && x2 >= 0 && x2 <= 1
-        ? (u) => bezier(x1, y1, x2, y2, u) : ease.linear;
+      const [x1, y1, x2, y2] = (BEZIER.exec(name) ?? []).slice(1).map(Number);
+      if (!(x1 >= 0 && x1 <= 1 && x2 >= 0 && x2 <= 1)) throw new Error(`no ease "${name}" (known: ${Object.keys(ease).join(', ')}, cubic-bezier(x1, y1, x2, y2) with x1 and x2 in 0..1)`);
+      fn = (u) => bezier(x1, y1, x2, y2, u);
       parsedEases.set(name, fn);
     }
     return fn;
@@ -65,7 +67,8 @@ window.KinetixEase = (() => {
 
   // key(f, [[frame, value, ease?], ...]): keyframes. The ease names the move ARRIVING at its
   // stop, so [30, 1, 'outExpo'] reads "decelerate into 1 by frame 30". An ease is a name in
-  // `ease` or 'cubic-bezier(x1, y1, x2, y2)' as in CSS (x1, x2 in 0..1); others are linear.
+  // `ease` or 'cubic-bezier(x1, y1, x2, y2)' as in CSS (x1, x2 in 0..1), or a
+  // function; an unknown name throws with the list.
   function key(f, stops) {
     if (f <= stops[0][0]) return stops[0][1];
     const last = stops[stops.length - 1];

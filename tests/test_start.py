@@ -3,6 +3,7 @@ different every time."""
 
 from __future__ import annotations
 
+import inspect
 import random
 import re
 import shlex
@@ -68,17 +69,28 @@ def test_an_empty_ask_or_a_missing_folder_says_what_to_do(tmp_path: Path) -> Non
         start.start("x", str(tmp_path), str(tmp_path / "nope"))
 
 
-def test_every_command_the_brief_shows_exists_with_those_options() -> None:
-    """A brief that names a missing flag costs a stranger two turns."""
+def test_every_command_the_brief_shows_runs_as_written() -> None:
+    """Right name, right number of positional arguments, real options: a stranger types it as is
+    (one wrote `voice "..." --out x.wav`, as the brief said, and lost two turns)."""
     known = {c.cli_name: c for c in CAPABILITIES}
     shown = re.findall(r"`kinetix ([^`]+)`", EVERYTHING)
     assert len(shown) >= 8
     for command in shown:
         name, *rest = shlex.split(command.replace("\n", " "))
         assert name in known, command
-        options = {f"--{p.replace('_', '-')}" for p in known[name].func.__annotations__}
-        used = {word for word in rest if word.startswith("--")}
-        assert used <= options, f"{command}: {used - options}"
+        parameters = inspect.signature(known[name].func).parameters.values()
+        required = [p.name for p in parameters if p.default is p.empty]
+        flags = {p.name.replace("_", "-") for p in parameters if p.annotation in (bool, "bool")}
+        optional = {p.name.replace("_", "-") for p in parameters if p.default is not p.empty}
+        positional, words = 0, iter(rest)
+        for word in words:
+            if not word.startswith("--"):
+                positional += 1
+                continue
+            assert word[2:] in optional, f"{command}: {word} is not an option"
+            if word[2:] not in flags:
+                next(words)
+        assert positional == len(required), f"{command}: needs {required}"
 
 
 def test_every_toolkit_function_the_brief_names_exists() -> None:

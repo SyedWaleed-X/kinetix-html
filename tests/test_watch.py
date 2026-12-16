@@ -130,30 +130,34 @@ def test_the_mix_comes_with_the_one_change_that_fixes_it(lufs: str, peak: str, f
     assert got == "" if not fix else fix in got
 
 
-@pytest.mark.parametrize(("size", "across"), [("320x180", 6), ("180x320", 12)])
-def test_a_film_with_known_flaws_is_caught_from_its_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: str, across: int
-) -> None:
+def test_a_film_with_known_flaws_is_caught_from_its_file(tmp_path: Path) -> None:
     """2 s of moving bars, 3 s of a still card, 1 s of bars: 2-4 are dead, the plan forgot 5."""
-    monkeypatch.setenv("KINETIX_HOME", str(tmp_path))
     film = tmp_path / "film.mp4"
-    graph = (
-        f"testsrc2=size={size}:rate=30:duration=2[a];color=c=gray:size={size}:rate=30:duration=3[b];"
-        f"testsrc2=size={size}:rate=30:duration=1[c];[a][b][c]concat=n=3,format=yuv420p[v]"
-    )
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-filter_complex", graph, "-map", "[v]", str(film)], check=True
-    )
-    plan = "| s | see |\n|---|---|\n| 0 | bars |\n| 1 | bars |\n| 2 | card |\n| 3 | hold: card |\n"
-    plan += "| 4 | card |\n"
-    got = watch.watch(film, plan, "one")
-    assert got.hook and got.dead_s == [2, 4]  # 3 was held on purpose
-    assert got.flat_s == [] and watch.watch(film, "", "one").flat_s == [(2, 5)]
-    assert got.unplanned_s == [5]
-    assert got.loudness.lufs is None and "no sound" in got.loudness.fix
-    sheet = cv2.imread(got.sheets[0])
-    assert sheet is not None and len(got.sheets) == 1
-    width, height = (int(n) for n in size.split("x"))
-    tile = watch.SHEET_WIDE // across
-    rows = -(-6 * 3 // across)
-    assert sheet.shape[:2] == (rows * (round(tile * height / width / 2) * 2 + 22), 1560)
+    bars, card = "testsrc2=size=320x180:rate=30:duration", "color=c=gray:size=320x180:rate=30"
+    graph = f"{bars}=2[a];{card}:duration=3[b];{bars}=1[c];[a][b][c]concat=n=3,format=yuv420p[v]"
+    cmd = ["ffmpeg", "-v", "error", "-filter_complex", graph, "-map", "[v]", str(film)]
+    subprocess.run(cmd, check=True)
+    frames, fps = watch.decode(film)
+    plan = {0: "bars", 1: "bars", 2: "card", 3: "hold: card", 4: "card"}
+    got = watch.judge(frames, fps, plan)
+    assert got["hook"] and got["dead_s"] == [2, 4]  # 3 was held on purpose
+    assert got["flat_s"] == [] and watch.judge(frames, fps, {})["flat_s"] == [(2, 5)]
+    assert got["unplanned_s"] == [5]
+    silent = watch.loudness(film)
+    assert silent.lufs is None and "no sound" in silent.fix
+
+
+@pytest.mark.parametrize(("tile", "across"), [((146, 260), 6), ((230, 130), 12)])
+def test_the_sheets_show_every_tile_under_its_second(
+    tmp_path: Path, tile: tuple[int, int], across: int
+) -> None:
+    lines = watch.SHEET_WIDE // (tile[0] + watch.STRIP)
+    count = across * lines + 1  # one more than a page holds
+    tiles = np.zeros((count, *tile, 3), np.uint8)
+    tiles[-1] = 200
+    one, two = watch.sheets(tiles, 3, {0: "the hook"}, tmp_path / "w.png")
+    first, second = cv2.imread(str(one)), cv2.imread(str(two))
+    assert first is not None and second is not None
+    assert first.shape == (lines * (tile[0] + watch.STRIP), watch.SHEET_WIDE, 3)
+    assert first[: watch.STRIP, :100].max() > 0  # the label
+    assert second.shape[0] == tile[0] + watch.STRIP and second[-5, 5].tolist() == [200] * 3

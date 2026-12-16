@@ -540,7 +540,7 @@ def test_a_cubic_bezier_ease_is_the_css_curve() -> None:
     css_ease = director.ease_of("cubic-bezier(0.25, 0.1, 0.25, 1)")  # CSS `ease`
     assert css_ease(0.5) == pytest.approx(0.8024033877, abs=1e-9)
     assert director.ease_of("cubic-bezier( .25 ,.1, .25,1 )") is not director.EASES["linear"]
-    # As K.key does: x outside 0..1, a malformed string or an unknown name is linear.
+    # x outside 0..1, a malformed string or an unknown name is linear (the page throws on it).
     for name in ("cubic-bezier(1.2, 0, 0.5, 1)", "cubic-bezier(0, 0, 1)", "bounce", "toString"):
         assert director.ease_of(name) is director.EASES["linear"], name
     stops = ((0, 0.5, "linear"), (60, 2.0, "cubic-bezier(0.2, 0.2, 0.7, 0.7)"))
@@ -619,7 +619,7 @@ def test_takes_are_three_full_drafts_and_one_sheet_to_choose_from(
     sheet = cv2.imread(made.compare)
     assert sheet is not None and Path(made.compare) == (base / "compare.png").resolve()
     # Three rows of one strip + one row of frames each (tiles 16:9 at the grid's width).
-    tile_h = sheet.shape[1] / api.COMPARE_MOMENTS * 9 / 16
+    tile_h = 20 + sheet.shape[1] / api.COMPARE_MOMENTS * 9 / 16  # under its 20 px label
     assert sheet.shape[0] == pytest.approx(3 * (api.RHYTHM_STRIP_PX + tile_h + 8), abs=12)
     with pytest.raises(KinetixError, match="takes=4") as error:
         api.draft(str(folder), takes=4)

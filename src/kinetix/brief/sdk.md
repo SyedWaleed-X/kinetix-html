@@ -1,4 +1,6 @@
 ## 4. The SDK (an edit is one `edit.html`; write any HTML, CSS, canvas, GLSL or three.js)
+**Create `edit.html` with your Write tool, in one go. The shell refuses a file this long, and every agent
+that tried had to write it all twice.**
 ```html
 <!doctype html><meta charset="utf-8">
 <style>#line { width: 1400px; font: 400 120px/1 "Abril Fatface"; color: #1c1a17; }</style>
@@ -32,17 +34,20 @@
   uniforms, textures, motionBlur, z, rx, ry})`; `s.fill(shader, uniforms)`; `s.post(shader, uniforms)`;
   `s.clear(r, g, b)`. Draw order is z-order. `k.video('a.mp4' | 'photo.jpg')`: pick frames with
   `{start}` or `{frame}`.
-- `K.key(f, [[frame, value, ease], ...])` (ease = how it arrives: outExpo, inCubic, inOutCubic, outBack,
-  outElastic, 'cubic-bezier(...)'), `K.pulse(f, hits)`, `K.shake(f, px, seed)` -> [dx, dy], `K.random(seed, i)`,
+- `K.key(f, [[frame, value, ease], ...])` (ease = how it arrives: linear, in|out|inOut Quad Cubic Quint,
+  inExpo, outExpo, inBack, outBack, outElastic, 'cubic-bezier(...)'), `K.pulse(f, hits)`, `K.shake(f, px, seed)` -> [dx, dy], `K.random(seed, i)`,
   `K.lerp/clamp/remap`.
-- GLSL: `vec4 pixel(vec2 uv)`, premultiplied; `tex(uv)`, `texc(p)`, `screen`, `frame`, `time`,
+- GLSL: `vec4 pixel(vec2 uv)`, premultiplied; `tex(uv)`, `texc(p)` (clamped: use it whenever you bend or
+  shift uv, outside 0..1 `tex` is black), `screen`, `frame`, `time`,
   `resolution`. `kx_contrast/vignette/grain/halftone/ink/invert` take and return `vec3`; `kx_chroma/
   zoomblur/dirblur/glitch/lens` return `vec4`.
 - **Camera over 2D layers:** `s.camera(k.move('push', p, {amount: 1}))`, p 0..1 over the shot: still push dolly
   pull rush orbit arc vertigo crane drop truck roll spiral float; layers with `z` get real parallax;
   `camera: false` pins a title. Motion blur on every fast move.
-- **Figures:** `K.rig({color, width, scale})`, `.draw(ctx, pose, {x, y, facing, prev})`, poses `stand guard
-  windup punch uppercut kick run1 run2 jump hit fall ko`, in-betweens `K.rig.key(f, [[frame, 'pose',
-  ease]])`; add your own poses as `{spine, neck, armF: [shoulder, elbow], armB, legF: [hip, knee], legB, y}`.
+- **Figures:** `const red = K.rig({color, width, scale})`; `red.draw(ctx, K.rig.key(f, [[frame, pose, ease], ...]),
+  {x, floor, facing, prev})`. Poses `stand walk1 walk2 run1 run2 jump crouch kneel sit cheer sad point wave
+  guard windup punch cross uppercut chamber kick flykick sweep block dodge slash hit fall ko`, or your own:
+  `{spine, neck, armF: [shoulder, elbow], armB, legF: [hip, knee], legB, rot, x, up}`, degrees, + is forward
+  (elbows bend +, knees -). `red.solve(pose, at)` gives the joints, for swords, hats and sparks.
 - **Type:** any library face by name, no link. Big enough for a phone: nothing under 40 px at 1080p.
 - More, only when the plan needs it: `SKILL.md` 6.5 (GLSL), 6.10 (3D), 6.11 (moves, transitions), 6.13 (rig).

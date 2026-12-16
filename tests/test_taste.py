@@ -256,3 +256,12 @@ def test_a_cut_where_no_beat_is_heard_is_not_off_it() -> None:
     missed = [b for b in range(0, 900, 30) if b != 450]
     late = taste.rhythm([457], missed, [], motion, FPS)
     assert [f.rule for f in late if f.rule == "off_beat_cut"] == ["off_beat_cut"]
+
+
+def test_the_end_of_an_impact_flash_on_the_beat_is_not_a_cut_off_it() -> None:
+    motion = [0.1] * 600
+    beats = list(range(0, 600, 30))  # 120 BPM at 60 fps
+    flash_in, flash_out = 180, 184  # the white frame lands on beat 6 and is gone 4 frames later
+    assert rules(taste.rhythm([flash_in, flash_out], beats, [], motion, FPS)) == []
+    assert rules(taste.rhythm([184], beats, [], motion, FPS)) == ["off_beat_cut"]  # a real miss
+    assert rules(taste.rhythm([180, 190], beats, [], motion, FPS)) == ["off_beat_cut"]

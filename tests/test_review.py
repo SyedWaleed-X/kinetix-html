@@ -127,8 +127,11 @@ def test_render_frames_is_the_same_picture_as_render_frame(edit: Path) -> None:
     image = cv2.imread(grid.path)
     single = cv2.imread(api.render_frames(str(edit), "50").path)
     assert image is not None and single is not None
-    tile = image[:120, :320].astype(int)  # tile 0 = frame 50, above its label strip
-    small = cv2.resize(single, (320, 180), interpolation=cv2.INTER_AREA)[:120].astype(int)
+    width = sheet.fit(2)  # two tiles; tile 0 = frame 50, under its label
+    height = round(width * 9 / 16 / 2) * 2
+    tile = image[sheet.LABEL_H : sheet.LABEL_H + height, :width].astype(int)
+    single = single[-single.shape[1] * 9 // 16 :]  # a lone frame is labelled too, or not
+    small = cv2.resize(single, (width, height), interpolation=cv2.INTER_AREA).astype(int)
     assert np.abs(tile - small).mean() < 3
 
 
@@ -206,6 +209,7 @@ def test_a_note_box_is_drawn_where_the_person_put_it() -> None:
     path = sheet.build("box-test", [0], ["0"], lambda _w: tile, widest=400, regions=box)
     grid = cv2.imread(str(path))
     assert grid is not None
+    grid = grid[sheet.LABEL_H :]  # the label sits above the tile, never on it
     amber = np.array(sheet.NOTE_BGR)
     assert (grid[50, 205:295] == amber).all(), "top edge at y = 0.25 x 200"
     assert (grid[60:140, 200] == amber).all(), "left edge at x = 0.5 x 400"
@@ -260,18 +264,3 @@ def test_the_state_block_is_rewritten_in_place_and_the_rest_kept(tmp_path: Path)
     assert "- score 95\n- next: none" in text
     assert "keep this line" in text and "and this one" in text and "\r" not in text
     assert project.fingerprint(tmp_path / "edit.html") == before, "notes are not inputs"
-
-
-def test_credits_for_files_the_edit_never_uses_are_named(tmp_path: Path) -> None:
-    from kinetix import review as review_pass
-
-    (tmp_path / "CREDITS.txt").write_text(
-        'assets/wikimedia/image-1.jpg: "A" by X, Wikimedia Commons, CC0 1.0, https://a\n'
-        'assets/wikimedia/image-2.jpg: "B" by Y, Wikimedia Commons, CC0 1.0, https://b\n'
-        'assets/openverse/audio-3.mp3: "C" by Z, Openverse, CC0 1.0, https://c\n',
-        encoding="utf-8",
-    )
-    (tmp_path / "edit.html").write_text("k.video('assets/wikimedia/image-1.jpg')", encoding="utf-8")
-    (tmp_path / "timeline.json").write_text('{"music": "audio-3.mp3"}', encoding="utf-8")
-    assert review_pass.unused_credits(tmp_path) == ["assets/wikimedia/image-2.jpg"]
-    assert review_pass.unused_credits(tmp_path / "nowhere") == []

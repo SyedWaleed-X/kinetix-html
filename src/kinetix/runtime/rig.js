@@ -1,33 +1,48 @@
-// Kinetix rig (ADR-126): a 2D figure as a skeleton of joint angles, for animation made from
-// nothing (a stickman fight, an explainer's character). Served after fx.js. Pure functions of
-// their arguments: K.rig.key(f, keys) is a pose at frame f, rig.solve(pose) its joints, and
-// rig.draw(ctx, pose, o) paints it on a 2D canvas (inside a k.canvas paint, keyed on f).
-// Why: a cold agent's ink fight drew limbs as rigid straight sticks with no arcs or smears
-// (2026-12-14); animators bend limbs through the elbow (rubber hose), smear fast ones and
-// squash on landing. Angles in degrees: spine 0 = straight up, every other bone 0 = straight
-// down from its parent's joint, positive = towards the figure's front (it faces +x; `facing:
-// -1` mirrors it). Lengths in px at scale 1 (a figure ~190 px tall).
+// Kinetix rig (ADR-126): a 2D figure as a skeleton of joint angles, so a fight or a walk is written
+// as poses on beats. Served after fx.js. Pure functions of their arguments: K.rig.key(f, keys) is
+// the pose at frame f, rig.solve(pose, at) its joints, rig.draw(ctx, pose, at) paints it on a 2D
+// canvas (a k.canvas keyed on f). Angles in degrees: spine 0 = straight up, every other bone 0 =
+// straight down from its parent's joint, positive = towards the front (the figure faces +x;
+// `facing: -1` mirrors it). So elbows bend with a positive number and knees with a negative one.
+// Lengths in px at scale 1 (a figure ~190 px tall).
 (() => {
   'use strict';
   const K = window.Kinetix;
   const rad = (d) => (d * Math.PI) / 180;
   const BONES = { spine: 48, neck: 12, head: 15, upper: 30, fore: 28, thigh: 38, shin: 38 };
 
-  // The pose library: a fighter's vocabulary. Joints: spine, neck, and [root, mid] pairs for
-  // armF/armB (front/back arm: shoulder, elbow) and legF/legB (hip, knee). `y`: hips lift (px).
+  // Joints: spine, neck, and [root, mid] pairs for armF/armB (front/back arm: shoulder, elbow) and
+  // legF/legB (hip, knee). Whole body: `rot` (deg about the hips, + towards the front: a flip),
+  // `x` (px travelled forward), `up` (px off the floor). `stand` fills whatever a pose leaves out.
   const POSES = {
-    stand: { spine: 0, neck: 0, armF: [10, -10], armB: [-10, -10], legF: [6, 0], legB: [-6, 0] },
-    guard: { spine: 8, neck: -6, armF: [70, -110], armB: [40, -120], legF: [24, -16], legB: [-22, -8], y: -6 },
-    windup: { spine: -14, neck: 6, armF: [-40, -60], armB: [60, -100], legF: [30, -20], legB: [-30, -10], y: -8 },
-    punch: { spine: 18, neck: -10, armF: [92, -4], armB: [-30, -90], legF: [34, -10], legB: [-34, 0], y: -4 },
-    uppercut: { spine: -6, neck: -14, armF: [160, -40], armB: [-20, -100], legF: [20, -30], legB: [-40, 0], y: -18 },
-    kick: { spine: -22, neck: 10, armF: [-60, -40], armB: [60, -50], legF: [100, -6], legB: [-8, 0], y: -10 },
-    run1: { spine: 16, neck: -10, armF: [-50, -80], armB: [60, -90], legF: [50, -70], legB: [-40, -20], y: -12 },
-    run2: { spine: 16, neck: -10, armF: [60, -90], armB: [-50, -80], legF: [-40, -20], legB: [50, -70], y: -12 },
-    jump: { spine: 6, neck: -4, armF: [140, -30], armB: [120, -40], legF: [70, -120], legB: [40, -110], y: -60 },
-    hit: { spine: -30, neck: 24, armF: [-40, 20], armB: [-70, 30], legF: [20, 10], legB: [-30, -20], y: -4 },
-    fall: { spine: -80, neck: 20, armF: [-120, 20], armB: [-150, 10], legF: [60, -20], legB: [30, -40], y: 40 },
-    ko: { spine: -90, neck: 0, armF: [-170, 0], armB: [-150, -10], legF: [80, 0], legB: [70, -10], y: 80 },
+    stand: { spine: 0, neck: 0, armF: [14, 6], armB: [-14, 6], legF: [8, 0], legB: [-8, 0], rot: 0, x: 0, up: 0 },
+    walk1: { spine: 5, neck: 0, armF: [-38, 14], armB: [34, 14], legF: [30, -4], legB: [-30, -8] },
+    walk2: { spine: 5, neck: 0, armF: [34, 14], armB: [-38, 14], legF: [-30, -8], legB: [30, -4] },
+    run1: { spine: 24, neck: -12, armF: [-48, 82], armB: [62, 88], legF: [66, -58], legB: [-36, -46], up: 6 },
+    run2: { spine: 24, neck: -12, armF: [62, 88], armB: [-48, 82], legF: [-36, -46], legB: [66, -58], up: 6 },
+    jump: { spine: 18, neck: -8, armF: [130, 40], armB: [-44, 20], legF: [96, -112], legB: [40, -110], up: 70 },
+    crouch: { spine: 44, neck: -26, armF: [40, 10], armB: [-64, -6], legF: [102, -128], legB: [8, -100] },
+    kneel: { spine: 30, neck: 34, armF: [12, 6], armB: [4, 6], legF: [88, -92], legB: [-4, -88] },
+    sit: { spine: -6, neck: 4, armF: [34, 20], armB: [-20, 10], legF: [92, -86], legB: [84, -84] },
+    cheer: { spine: -6, neck: -10, armF: [160, 14], armB: [-160, -14], legF: [14, 0], legB: [-14, 0] },
+    sad: { spine: 16, neck: 42, armF: [8, 6], armB: [-2, 6], legF: [6, -4], legB: [-8, -2] },
+    point: { spine: 2, neck: 0, armF: [90, 0], armB: [-14, 6], legF: [10, 0], legB: [-12, 0] },
+    wave: { spine: -2, neck: 4, armF: [140, 36], armB: [-12, 6], legF: [8, 0], legB: [-8, 0] },
+    guard: { spine: 12, neck: -4, armF: [56, 82], armB: [28, 112], legF: [40, -42], legB: [-20, -30] },
+    windup: { spine: -14, neck: 8, armF: [-55, 105], armB: [62, 72], legF: [46, -42], legB: [-12, -50] },
+    punch: { spine: 26, neck: -16, armF: [116, 0], armB: [-36, 100], legF: [54, -48], legB: [-48, -4] },
+    cross: { spine: 32, neck: -20, armF: [-24, 112], armB: [122, 0], legF: [58, -54], legB: [-52, -2] },
+    uppercut: { spine: -14, neck: -12, armF: [186, 0], armB: [-34, 62], legF: [22, -62], legB: [-18, 0], up: 24 },
+    chamber: { spine: -14, neck: 4, armF: [10, 92], armB: [56, 90], legF: [98, -118], legB: [-4, -14] },
+    kick: { spine: -38, neck: 22, armF: [-34, 40], armB: [54, 70], legF: [98, 0], legB: [-6, -6] },
+    flykick: { spine: -52, neck: 30, armF: [-40, 30], armB: [62, 60], legF: [90, 0], legB: [70, -125], up: 70 },
+    sweep: { spine: 8, neck: 4, armF: [60, 40], armB: [-70, -4], legF: [80, 0], legB: [58, -138] },
+    block: { spine: -8, neck: 8, armF: [82, 72], armB: [62, 88], legF: [32, -46], legB: [-32, -22] },
+    dodge: { spine: -42, neck: 18, armF: [30, 92], armB: [-10, 80], legF: [44, -32], legB: [6, -50] },
+    slash: { spine: 30, neck: -18, armF: [112, 0], armB: [94, 22], legF: [56, -50], legB: [-50, -4] },
+    hit: { spine: -36, neck: -22, armF: [86, 10], armB: [60, 12], legF: [34, -10], legB: [4, -22] },
+    fall: { spine: -20, neck: 14, armF: [116, 10], armB: [92, 20], legF: [78, -20], legB: [46, -34], rot: -50, up: 30 },
+    ko: { spine: 0, neck: 4, armF: [32, 0], armB: [-40, 6], legF: [10, -14], legB: [-6, -4], rot: -90 },
   };
 
   const PAIRS = ['armF', 'armB', 'legF', 'legB'];
@@ -54,8 +69,8 @@
     for (let i = 1; i < keys.length; i++) {
       const [f0, p0] = keys[i - 1], [f1, p1, e] = keys[i];
       if (f < f1) {
-        const ease = typeof e === 'function' ? e : (K.ease[e ?? 'inOutCubic'] || K.ease.inOutCubic);
-        return blend(p0, p1, ease((f - f0) / Math.max(f1 - f0, 1e-9)));
+        const t = K.key(f, [[f0, 0], [f1, 1, e ?? 'inOutCubic']]);
+        return blend(p0, p1, t);
       }
     }
     const last = keys[keys.length - 1][1];
@@ -65,27 +80,31 @@
   function rig(o = {}) {
     const scale = o.scale ?? 1, color = o.color ?? '#111', width = (o.width ?? 9) * scale;
     const len = Object.fromEntries(Object.entries(BONES).map(([k, v]) => [k, v * scale]));
-    // Joint positions of a pose with the hips at (x, y): forward kinematics, pure.
+    // Joint positions (forward kinematics, pure). `at.y` puts the hips there; `at.floor` stands the
+    // figure on that line instead: its lowest point touches it, `up` px above while it flies, so no
+    // pose ever sinks into the ground or hovers.
     function solve(pose, at = {}) {
       const p = { ...POSES.stand, ...asPose(pose) };
-      const face = at.facing ?? 1, x = at.x ?? 0, y = (at.y ?? 0) + (p.y ?? 0) * scale;
-      const go = (from, deg, l) => [from[0] + face * Math.sin(rad(deg)) * l, from[1] + Math.cos(rad(deg)) * l];
-      const hips = [x, y];
-      // spine 0 points up (180 from "down"); positive leans towards the front (+x when facing 1)
-      const up = 180 - p.spine;
-      const chest = go(hips, up, len.spine);
-      const head = go(chest, up - p.neck, len.neck + len.head);
+      const face = at.facing ?? 1, turn = p.rot;
+      const go = (from, deg, l) => [from[0] + face * Math.sin(rad(deg - turn)) * l, from[1] + Math.cos(rad(deg - turn)) * l];
       const limb = (root, base, [a, b], l1, l2) => {
         const mid = go(root, base + a, l1);
         return [root, mid, go(mid, base + a + b, l2)];
       };
-      // Arms hang from the chest and turn with the torso ("down" for them is -spine); legs
-      // hang from the hips, measured from true down.
-      return {
+      const hips = [0, 0];
+      const up = 180 - p.spine; // from "down"; a positive spine leans to the front
+      const chest = go(hips, up, len.spine), head = go(chest, up - p.neck, len.neck + len.head);
+      const j = { // arms hang from the chest and turn with the torso; legs hang from true down
         hips, chest, head,
         armF: limb(chest, -p.spine, p.armF, len.upper, len.fore), armB: limb(chest, -p.spine, p.armB, len.upper, len.fore),
         legF: limb(hips, 0, p.legF, len.thigh, len.shin), legB: limb(hips, 0, p.legB, len.thigh, len.shin),
       };
+      const ends = [hips, chest, ...PAIRS.flatMap((n) => j[n].slice(1))];
+      const lowest = Math.max(head[1] + len.head, ...ends.map(([, y]) => y + width / 2));
+      const dx = (at.x ?? 0) + face * p.x * scale;
+      const dy = at.floor === undefined ? (at.y ?? 0) - p.up * scale : at.floor - p.up * scale - lowest;
+      const put = ([x, y]) => [x + dx, y + dy];
+      return Object.fromEntries(Object.entries(j).map(([k, v]) => [k, Array.isArray(v[0]) ? v.map(put) : put(v)]));
     }
     // One figure: back limbs first (darker), body, head, front limbs. `bend` 0 = straight
     // sticks, 1 = a rubber-hose curve through each elbow/knee (the default 0.6).
@@ -115,7 +134,7 @@
       limb(j.legF, 1); limb(j.armF, 1);
       ctx.restore();
     }
-    // draw(ctx, pose, {x, y, facing, prev, smear, bend}): `prev` = the pose a frame earlier; when
+    // draw(ctx, pose, {x, floor | y, facing, prev, smear, bend}): `prev` = the pose a frame earlier; when
     // a hand or foot moved more than 1.5 limb widths since, `smear` (default 4) ghosts fill the
     // gap, fading back: the eye reads speed, not a jump. Returns the joints drawn.
     function draw(ctx, pose, at = {}) {

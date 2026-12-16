@@ -11,22 +11,25 @@ every second of a lively edit >= 92; re-used photos differ by 0.31-0.39, new sho
 
 from __future__ import annotations
 
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
 import numpy.typing as npt
 
-from kinetix import cache, media
+from kinetix import cache, exported, media
 from kinetix.errors import KinetixError
+from kinetix.export import Plan
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run, run_bytes
 
-WATCH_VERSION = 1  # part of the cache key: bump when a verdict or the sheet changes
-W, H = 96, 54  # every file is judged at this size, so any resolution compares
+WATCH_VERSION = 2  # part of the cache key: bump when a verdict or the sheet changes
+W, H = exported.WATCH_W, exported.WATCH_H  # every film is judged at one size
 DEAD, FLAT, HOOK = (
     40.0,
     70.0,
@@ -37,6 +40,7 @@ LOUD = (-16.5, -11.0)  # integrated LUFS that streams leave alone (they normalis
 PEAK_DBTP = -1.0  # above this, AAC encoding and phone speakers clip
 TARGET_LUFS = -14.0
 SHEET_WIDE = 1560  # px: a longer side is shrunk before a model sees it
+STRIP = 22  # px of label above each row of tiles
 LISTED = 12  # seconds named per verdict
 
 # A plan's table row: | 4 | ... |, | 4-6 s | ... | (a range's end belongs to the next row).
@@ -74,25 +78,17 @@ class Watched:
     loudness: Loudness
 
 
-def _ffmpeg(film: Path, *rest: str) -> list[str]:
-    return [require("ffmpeg", fix=FFMPEG_FIX), "-hide_banner", "-nostats", "-i", str(film), *rest]
-
-
-def _pixels(film: Path, filters: str, layout: str) -> npt.NDArray[np.uint8]:
-    """The film's frames through ``filters``, as one flat array."""
-    raw = run_bytes(_ffmpeg(film, "-vf", filters, "-f", "rawvideo", "-pix_fmt", layout, "-"))
-    return np.frombuffer(raw, np.uint8)
-
-
 # --- the picture, second by second ---------------------------------------------------------------
 
 
 def decode(film: Path) -> tuple[Frames, float]:
-    """Every frame as 96x54 grey, and the frame rate."""
+    """Any video file as the frames the judgement reads (a reference, a film of another tool)."""
     video = media.probe(film).video
     if video is None:
         raise KinetixError(f"{film.name} has no picture")
-    frames = _pixels(film, f"scale={W}:{H}", "gray").reshape(-1, H, W).astype(np.float32)
+    cmd = [require("ffmpeg", fix=FFMPEG_FIX), "-v", "error", "-i", str(film)]
+    cmd += ["-vf", f"scale={W}:{H}:flags=area", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    frames = np.frombuffer(run_bytes(cmd), np.uint8).reshape(-1, H, W).astype(np.float32)
     return frames, video.fps_num / video.fps_den
 
 
@@ -213,76 +209,81 @@ def loudness_of(report: str) -> Loudness:
 def loudness(film: Path) -> Loudness:
     if media.probe(film).audio is None:
         return loudness_of("")
-    measured = run(_ffmpeg(film, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"), timeout=600)
-    return loudness_of(measured.stderr)
+    cmd = [require("ffmpeg", fix=FFMPEG_FIX), "-hide_banner", "-nostats", "-i", str(film), "-vn"]
+    done = run([*cmd, "-af", "ebur128=peak=true", "-f", "null", "-"], timeout=600)
+    return loudness_of(done.stderr)
 
 
 # --- the sheets ----------------------------------------------------------------------------------
 
 
-def sheets(film: Path, rows: list[Second], intent: dict[int, str], out: Path) -> list[Path]:
-    """The film as pictures: 3 frames a second (2 past a minute), two or three seconds to a row."""
-    video = media.probe(film).video
-    if video is None:
-        raise KinetixError(f"{film.name} has no picture")
-    wide = video.width >= video.height
-    rate = 3 if len(rows) <= 60 else 2
-    across = 6 if wide else 12
-    tile_w = SHEET_WIDE // across
-    tile_h = round(tile_w * video.height / video.width / 2) * 2
-    strip = 22
-    tiles = _pixels(film, f"fps={rate},scale={tile_w}:{tile_h}", "bgr24")
-    tiles = tiles.reshape(-1, tile_h, tile_w, 3)
-    lines = SHEET_WIDE // (tile_h + strip)
+def sheets(
+    tiles: npt.NDArray[np.uint8], rate: int, intent: dict[int, str], out: Path
+) -> list[Path]:
+    """The film as pages of ``tiles`` (``rate`` a second, in time order), what the plan promised
+    each second printed above the frames that must keep the promise."""
+    _, tile_h, tile_w, _ = tiles.shape
+    across, lines = SHEET_WIDE // tile_w, SHEET_WIDE // (tile_h + STRIP)
     made = []
     for page, first in enumerate(range(0, len(tiles), across * lines)):
         part = tiles[first : first + across * lines]
         used = -(-len(part) // across)
-        picture = np.zeros((used * (tile_h + strip), SHEET_WIDE, 3), np.uint8)
+        picture = np.zeros((used * (tile_h + STRIP), SHEET_WIDE, 3), np.uint8)
         for i, tile in enumerate(part):
-            y, x = (i // across) * (tile_h + strip) + strip, (i % across) * tile_w
+            y, x = (i // across) * (tile_h + STRIP) + STRIP, (i % across) * tile_w
             picture[y : y + tile_h, x : x + tile_w] = tile
             if i % rate == 0:
                 s = (first + i) // rate
-                said = intent.get(s, "")
-                # What the plan promised sits above the frames that must keep the promise.
-                text = f"{s}s {said}"[: (rate * tile_w) // 9]
+                text = f"{s}s {intent.get(s, '')}"[: (rate * tile_w) // 9]
                 label = text.encode("ascii", "replace").decode()
                 at, font = (x + 3, y - 6), cv2.FONT_HERSHEY_SIMPLEX
                 cv2.putText(picture, label, at, font, 0.45, (0, 230, 255), 1, cv2.LINE_AA)
-        path = out.with_name(f"{out.stem}_{page + 1}.png")
         ok, png = cv2.imencode(".png", picture)
         if not ok:  # cv2.imwrite would have said nothing and left no file
             raise KinetixError("could not encode the watch sheet")
+        path = out.with_name(f"{out.stem}_{page + 1}.png")
         with cache.atomic_output(path) as tmp:
             tmp.write_bytes(png.tobytes())
         made.append(path)
     return made
 
 
+def _pages(plan: Plan, intent: dict[int, str], text: str) -> list[Path]:
+    """The export's sheets: 3 frames a second (2 past a minute), two or three seconds to a row."""
+    out = cache.entry("watch", cache.key_of("watch", WATCH_VERSION, plan.segments, text), ".png")
+    if known := sorted(out.parent.glob(f"{out.stem}_*.png")):
+        return known
+    fps = float(plan.fps)
+    rate = 3 if plan.frames / fps <= 60 else 2
+    picks = [round(i * fps / rate) for i in range(math.ceil(plan.frames * rate / fps))]
+    across = 6 if plan.width >= plan.height else 12
+    shown = [f for f in picks if f < plan.frames]
+    return sheets(exported.tiles(plan, shown, SHEET_WIDE // across), rate, intent, out)
+
+
 # --- the pass ------------------------------------------------------------------------------------
 
 
-def watch(film: Path, plan: str, identity: str) -> Watched:
-    """Judge ``film`` against ``plan`` (EDIT_PLAN.md's text, "" when there is none). ``identity``
-    names the film's pixels and sound, so an unchanged export is not watched twice."""
-    intent = read_plan(plan)
-    out = cache.entry("watch", cache.key_of("watch", WATCH_VERSION, identity, plan), ".png")
-    with ThreadPoolExecutor(max_workers=2) as pool:  # two ffmpeg processes, one decode each
-        heard = pool.submit(loudness, film)
-        frames, fps = decode(film)
-        rows = per_second(frames, fps)
-        pictures = sorted(out.parent.glob(f"{out.stem}_*.png")) or sheets(film, rows, intent, out)
-        level = heard.result()
+def judge(frames: Frames, fps: float, intent: dict[int, str]) -> dict[str, Any]:
+    """Every verdict the picture alone allows, as `Watched`'s fields."""
+    rows = per_second(frames, fps)
     held = {s for s, said in intent.items() if said.lower().startswith("hold")}
     quiet = [r for r in rows if r.events == 0 and r.s not in held]
     first = rows[0] if rows else Second(0, 0, 0)
-    return Watched(
-        sheets=[str(p) for p in pictures],
-        hook=first.events > 0 or first.activity >= HOOK,
-        dead_s=[r.s for r in quiet if r.activity < DEAD][:LISTED],
-        flat_s=_runs([r.s for r in quiet if r.activity < FLAT], 3)[:LISTED],
-        repeats=repeats(thumbs(frames, fps), intent)[:LISTED],
-        unplanned_s=[r.s for r in rows if r.s not in intent][:LISTED] if intent else [],
-        loudness=level,
-    )
+    return {
+        "hook": first.events > 0 or first.activity >= HOOK,
+        "dead_s": [r.s for r in quiet if r.activity < DEAD][:LISTED],
+        "flat_s": _runs([r.s for r in quiet if r.activity < FLAT], 3)[:LISTED],
+        "repeats": repeats(thumbs(frames, fps), intent)[:LISTED],
+        "unplanned_s": [r.s for r in rows if r.s not in intent][:LISTED] if intent else [],
+    }
+
+
+def watch(plan: Plan, film: Path, text: str) -> Watched:
+    """Judge an export (already observed) against ``text``, EDIT_PLAN.md's, "" without one."""
+    intent = read_plan(text)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        level = pool.submit(loudness, film)
+        pages = pool.submit(_pages, plan, intent, text)
+        verdicts = judge(exported.film(plan).astype(np.float32), float(plan.fps), intent)
+    return Watched(sheets=[str(p) for p in pages.result()], loudness=level.result(), **verdicts)

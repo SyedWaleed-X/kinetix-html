@@ -3,8 +3,8 @@
    sentence, the turn and its second, then the table `| s | see | hear |` with a row for every second
    or run (`| 4-6 |`); a chosen stillness starts with `hold:`. In the SAME turn send every media call
    (gather, depth, voice, captions): independent calls go out together.
-2. **Write the whole `edit.html` with your file-writing tool** (a shell heredoc over 30 KB is
-   refused and you pay for it twice). Put numbers you will tune in named constants at the top.
+2. **Write the whole `edit.html` with your Write tool**, the numbers you will tune in named constants
+   at the top.
 3. **Look at the turn first**, the riskiest second: `kinetix render-frames <edit> "a-b:step"`. If the
    idea does not land in stills, change the idea's staging now, not the polish.
 4. **`kinetix review <edit>`** exports `out.mp4` and judges the file itself: every second, sync, type,
