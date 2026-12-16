@@ -4,15 +4,24 @@ the silences. The podcast editor's first pass, done from data: whisper's word ti
 snapped to the quietest 10 ms of the audio within `pad` of the word edge, so a cut never clips a
 consonant (whisper's word edges are +-50 ms, measured against the waveform in test_voice).
 
-Pure functions here; `api.talk` reads the words and the audio and writes the plan.
+`tighten` does it for the windows of a recording in the order the edit plays them; `bake` writes
+them as one clip, because a matte, a depth pass and a face track all want one continuous file.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
+
+from kinetix.errors import KinetixError
+from kinetix.media import FFMPEG_FIX
+from kinetix.proc import require, run_bytes
+
+type Word = tuple[str, float, float]  # (text, start s, end s)
 
 FILLERS = frozenset({"um", "uh", "uhm", "umm", "erm", "er", "hmm", "mm", "ah", "eh"})
 HOP_S = 0.01  # the energy curve's step: cuts land on a 10 ms grid
@@ -29,10 +38,10 @@ def _norm(text: str) -> str:
     return re.sub(r"[^\w']", "", text.lower())
 
 
-def kept_words(words: list[tuple[str, float, float]]) -> tuple[list[tuple[str, float, float]], int]:
+def kept_words(words: list[Word]) -> tuple[list[Word], int]:
     """Words without fillers and without a stutter's first copy ("I I think" -> "I think").
     Returns the kept words and how many were dropped."""
-    kept: list[tuple[str, float, float]] = []
+    kept: list[Word] = []
     for i, w in enumerate(words):
         word = _norm(w[0])
         if word in FILLERS:
@@ -45,11 +54,11 @@ def kept_words(words: list[tuple[str, float, float]]) -> tuple[list[tuple[str, f
 
 
 def runs(
-    words: list[tuple[str, float, float]], max_gap: float, pad: float, lo: float, hi: float
+    words: list[Word], max_gap: float, pad: float, lo: float, hi: float
 ) -> list[tuple[float, float]]:
     """Source ranges of speech: words closer than max_gap share a range; each range is padded
     by `pad` (a breath of room for the snap) and clamped to [lo, hi] and to its neighbours."""
-    groups: list[list[tuple[str, float, float]]] = []
+    groups: list[list[Word]] = []
     for w in words:
         if groups and w[1] - groups[-1][-1][2] <= max_gap:
             groups[-1].append(w)
@@ -133,12 +142,20 @@ def silences(
     return out
 
 
-def segments(ranges: list[tuple[float, float]]) -> list[Segment]:
-    """Ranges laid end to end in the edit."""
-    at, out = 0.0, []
+def segments(
+    ranges: list[tuple[float, float]], fps: Fraction = Fraction(0), at: float = 0.0
+) -> list[Segment]:
+    """Ranges laid end to end in the edit from ``at``. With ``fps`` every edge is a whole source
+    frame, so picture, sound and captions agree however many cuts came before."""
+
+    def edge(t: float) -> float:
+        return float(round(Fraction(t) * fps) / fps) if fps else t
+
+    out = []
     for a, b in ranges:
-        out.append(Segment(round(at, 3), a, b))
-        at += b - a
+        first, last = edge(a), edge(b)
+        out.append(Segment(round(at, 6), round(first, 6), round(last, 6)))
+        at += last - first
     return out
 
 
@@ -176,3 +193,70 @@ def rms_curve(samples: np.ndarray, rate: int) -> np.ndarray:
     n = len(samples) // hop
     frames = samples[: n * hop].astype(np.float64).reshape(n, hop)
     return np.sqrt((frames**2).mean(axis=1))
+
+
+def read_windows(text: str, length: float) -> list[tuple[float, float]]:
+    """ "40-52.5; 12-18" -> source windows in playing order; "" is the whole recording."""
+    if not text.strip():
+        return [(0.0, length)]
+    found = []
+    for part in text.split(";"):
+        edges = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*", part)
+        if not edges or float(edges[1]) >= float(edges[2]):
+            raise KinetixError(
+                f"talk: {part.strip()!r} is not a window", fix='windows="40-52.5; 12-18" (seconds)'
+            )
+        found.append((float(edges[1]), min(float(edges[2]), length)))
+    return found
+
+
+def tighten(
+    words: list[Word],
+    rms: np.ndarray,
+    windows: list[tuple[float, float]],
+    max_gap: float,
+    pad: float,
+    fps: Fraction,
+) -> tuple[list[Segment], list[Word], int]:
+    """The windows without their air, fillers and stutters: (segments, words in EDIT seconds, words
+    dropped). Each window is worked out alone, so they may play in any order."""
+    segs: list[Segment] = []
+    moved: list[Word] = []
+    dropped = 0
+    for lo, hi in windows:
+        inside = [w for w in words if w[1] >= lo and w[2] <= hi]
+        if not inside:
+            raise KinetixError(
+                f"no words between {lo:g} and {hi:g} s", fix="captions(src) says where speech is"
+            )
+        kept, lost = kept_words(inside)
+        quiet = silences(runs(kept, max_gap, pad, lo, hi), rms, max_gap, pad)
+        at = segs[-1].at + segs[-1].end - segs[-1].src if segs else 0.0
+        here = segments(snap(quiet, rms, pad), fps, at)
+        spans = [(text, word_in_edit(here, a, b)) for text, a, b in kept]
+        moved += [(text, *span) for text, span in spans if span]
+        segs += here
+        dropped += lost
+    return segs, moved, dropped
+
+
+FADE_S = 0.005  # at each end of a segment's sound: a cut in near-silence still must not click
+
+
+def bake(src: Path, segs: list[Segment], out: Path, picture: bool) -> None:
+    """The segments as one file: picture (if any) cut on whole frames, its sound with it."""
+    cmd = [require("ffmpeg", fix=FFMPEG_FIX), "-y", "-v", "error"]
+    chains, heads = [], ""
+    for i, s in enumerate(segs):
+        length = s.end - s.src
+        cmd += ["-ss", f"{s.src:.6f}", "-t", f"{length:.6f}", "-i", str(src)]  # seeks, not decodes
+        fades = f"afade=t=in:d={FADE_S},afade=t=out:st={length - FADE_S:.6f}:d={FADE_S}"
+        chains.append(f"[{i}:a]{fades},apad,atrim=0:{length:.6f}[a{i}]")
+        heads += f"[{i}:v][a{i}]" if picture else f"[a{i}]"
+    joined = f"{heads}concat=n={len(segs)}:v={int(picture)}:a=1{'[v]' if picture else ''}[a]"
+    cmd += ["-filter_complex", ";".join([*chains, joined]), "-map", "[a]"]
+    cmd += ["-ar", "48000", "-ac", "2"]
+    if picture:
+        cmd += ["-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14"]
+        cmd += ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k"]
+    run_bytes([*cmd, str(out)])

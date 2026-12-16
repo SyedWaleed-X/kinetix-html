@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from kinetix import talk
+from kinetix import media, talk
+from kinetix.errors import KinetixError
 
 
 def test_fillers_and_a_stutters_first_copy_go() -> None:
@@ -67,8 +70,9 @@ def test_real_speech_loses_its_pauses_and_keeps_its_words(tmp_path: Path) -> Non
         str(tmp_path / "vo.wav"),
         gap=1.0,
     )
-    got = api.talk(spoken.path, str(tmp_path / "tight.json"), max_gap=0.3)
-    plan = json.loads(Path(got.path).read_text())
+    got = api.talk(spoken.path, str(tmp_path / "tight.wav"), max_gap=0.3)
+    plan = json.loads(Path(got.plan).read_text())
+    assert media.probe(Path(got.path)).duration_s == pytest.approx(got.edit_s, abs=0.02)
     words = [w["text"].strip(".,").lower() for p in plan["captions"] for w in p["words"]]
     assert words == ["every", "second", "matters", "cut", "the", "silence", "keep", "the", "breath"]
     assert got.segments == 3
@@ -98,3 +102,50 @@ def test_a_pause_whisper_hid_inside_a_word_is_cut_from_the_audio() -> None:
     assert talk.word_in_edit(segs, 1.9, 3.0) == (1.4, 1.6)
     # a word whisper put wholly inside the cut pause is where the sound resumes
     assert talk.word_in_edit(segs, 2.3, 2.6) == (1.6, 1.9)
+
+
+def test_windows_are_read_in_playing_order_and_a_bad_one_is_named() -> None:
+    assert talk.read_windows("40-52.5; 12 - 18", 45.0) == [(40.0, 45.0), (12.0, 18.0)]
+    assert talk.read_windows("", 45.0) == [(0.0, 45.0)]
+    with pytest.raises(KinetixError, match="'18-12' is not a window"):
+        talk.read_windows("1-2; 18-12", 45.0)
+
+
+def test_a_later_moment_can_open_the_clip_and_its_words_follow_it() -> None:
+    words = [("early", 1.0, 1.4), ("um", 1.5, 1.6), ("line", 1.71, 2.0), ("hook", 8.0, 8.5)]
+    rms = np.ones(1000)
+    segs, moved, dropped = talk.tighten(
+        words, rms, [(7.0, 9.0), (0.5, 3.0)], 0.3, 0.1, Fraction(10)
+    )
+    # the hook first, then the early line with its "um" (1.5-1.6 s) cut out of the sound
+    assert [(s.src, s.end) for s in segs] == [(7.9, 8.6), (0.9, 1.5), (1.6, 2.1)]
+    assert [s.at for s in segs] == pytest.approx([0.0, 0.7, 1.3])
+    assert [w for w, _, _ in moved] == ["hook", "early", "line"] and dropped == 1
+    assert moved[0][1] == pytest.approx(0.1) and moved[1][1] == pytest.approx(0.8)
+    with pytest.raises(KinetixError, match="no words between 4 and 6 s"):
+        talk.tighten(words, rms, [(4.0, 6.0)], 0.3, 0.1, Fraction(10))
+
+
+def test_the_cut_clip_shows_and_sounds_each_moment_where_the_plan_says(tmp_path: Path) -> None:
+    """The source is dark then bright, silent then a tone: the second half plays first."""
+    src, out = tmp_path / "s.mp4", tmp_path / "t.mp4"
+    graph = (
+        "color=black:size=64x36:rate=30:duration=2[a];color=white:size=64x36:rate=30:duration=2[b];"
+        "[a][b]concat=n=2[v];sine=f=440:d=4,volume='if(lt(t,2),0,1)':eval=frame[s]"
+    )
+    cmd = ["ffmpeg", "-v", "error", "-filter_complex", graph, "-map", "[v]", "-map", "[s]"]
+    subprocess.run([*cmd, "-pix_fmt", "yuv420p", str(src)], check=True)
+    segs = talk.segments([(2.51, 3.49), (0.5, 1.2)], Fraction(30))
+    talk.bake(src, segs, out, picture=True)
+    raw = ["ffmpeg", "-v", "error", "-i", str(out), "-f"]
+    frames = subprocess.run(
+        [*raw, "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True
+    ).stdout
+    light = np.frombuffer(frames, np.uint8).reshape(-1, 36 * 64).mean(axis=1) > 128
+    cut = round(segs[1].at * 30)
+    assert light[:cut].all() and not light[cut:].any()
+    assert len(light) == round((segs[1].at + segs[1].end - segs[1].src) * 30)
+    sound = subprocess.run([*raw, "f32le", "-ac", "1", "-"], capture_output=True, check=True).stdout
+    level = np.abs(np.frombuffer(sound, np.float32))
+    edge = round(segs[1].at * 48000)
+    assert level[2000 : edge - 2000].max() > 0.05 and level[edge + 4000 :].max() < 0.01
