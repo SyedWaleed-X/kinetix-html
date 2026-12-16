@@ -126,8 +126,8 @@ def test_a_join_that_breaks_the_beat_and_its_fix(skip: float):
 
 
 def test_an_unbroken_song_stays_whole_at_a_tempo_between_the_clock_ticks():
-    """0.6149 s a beat on a 10 ms clock: a rounded period drifts off the beat within 8 s."""
-    song, half = band(beat=0.6149), N // 2
+    """0.625 s a beat on a 10 ms clock: a rounded period drifts off the beat within 8 s."""
+    song, half = band(beat=0.625), N // 2
     joined = film(stem("a.mp3", song[:half]), stem("a.mp3", song[half:], at=half / RATE))
     assert hear.bad_joins(joined) == []
 
