@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from kinetix import api, eyes, vendor
+from kinetix import api, eyes, project, vendor
+from kinetix.errors import KinetixError
 
 pytestmark = [
     pytest.mark.slow,
@@ -65,3 +66,27 @@ def test_new_edit_lists_the_type_menu(tmp_path: Path) -> None:
         assert f'"{family}"' in families
     assert any("width 62% 125%" in line and "italic" in line for line in created.fonts)
     assert not created.notes
+
+
+@pytest.mark.parametrize(
+    ("code", "missing"),
+    [
+        ('p { font: 400 90px "Abril Fatface" }', "Abril Fatface"),
+        ("c.font = '90px Anton';", "Anton"),
+        ('c.font = "700 90px \\"Bebas Neue\\"";', "Bebas Neue"),
+        ("// Anton chose this colour", ""),
+        ('p { font: 90px "My Own Face" }', ""),
+    ],
+)
+def test_a_library_face_this_machine_lacks_is_refused_not_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, missing: str
+) -> None:
+    monkeypatch.setattr(vendor, "present_fonts", list)
+    edit = tmp_path / "edit.html"
+    edit.write_text(code, encoding="utf-8")
+    if not missing:
+        project.check_faces(edit)
+        return
+    with pytest.raises(KinetixError, match=f"not on this machine: {missing}") as refused:
+        project.check_faces(edit)
+    assert "setup-vendor" in refused.value.fix
