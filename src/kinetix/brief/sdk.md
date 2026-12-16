@@ -30,6 +30,9 @@ that tried had to write it all twice.**
 - **Pure:** a scene is a function of its frame; never count up or keep state between frames (export refuses it).
   CSS animations, GSAP (`/lib/gsap.min.js`, after kinetix.js), `Math.random`, `Date.now` are frame-exact.
   Declare `k.video/audio/data/html` at the top, never in a scene. Paths are relative to the edit.
+- **Units:** `at`, `length`, scene ranges and key frames are edit FRAMES; `from` is SECONDS into the file:
+  `k.audio(src, {at, gain, from, length})`. `s.frame` starts at 0 in every scene, `s.globalFrame` is the edit's,
+  `s.t` seconds. Rotations are degrees.
 - `s.draw(res, {x, y (centre), w, h, scale, rotation, opacity, fit, blend: 'add|screen|multiply', shader,
   uniforms, textures, motionBlur, z, rx, ry})`; `s.fill(shader, uniforms)`; `s.post(shader, uniforms)`;
   `s.clear(r, g, b)`. Draw order is z-order. `k.video('a.mp4' | 'photo.jpg')`: pick frames with

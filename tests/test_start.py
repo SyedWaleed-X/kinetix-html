@@ -45,7 +45,7 @@ def test_the_brief_is_complete_short_and_names_the_media(tmp_path: Path) -> None
     assert "one.jpg" in got.brief and "notes.txt" not in got.brief
     assert "This is PHOTOS" in got.brief and "FOOTAGE" not in got.brief
     sections = re.findall(r"^## (\d)", got.brief, re.M)
-    assert sections == ["1", "2", "3", "4", "5", "6"]
+    assert sections == ["0", "1", "2", "3", "4", "5", "6"]
 
 
 @pytest.mark.parametrize("route", ["footage", "photos", "talk", "lyric", "nothing"])

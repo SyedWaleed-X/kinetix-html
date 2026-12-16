@@ -387,6 +387,30 @@ def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
     }
 
 
+def _written(edit: Path) -> str:
+    """Every word of code beside the edit: where a typeface is asked for by name."""
+    files = [edit, *edit.parent.glob("*.css"), *edit.parent.glob("*.js")]
+    return "".join(f.read_text(encoding="utf-8", errors="replace") for f in files)
+
+
+def check_faces(edit: Path) -> None:
+    """Refuse an edit that names a library typeface this machine has not fetched. It used to
+    render in Times and score 100 (a podcast clip, 2026-12-16)."""
+    here = {font.family for font in vendor.present_fonts()}
+    absent = {font.family for font in vendor.load_manifest().fonts} - here
+    text = _written(edit) if absent else ""
+
+    def asked(family: str) -> bool:  # in quotes, or unquoted after a size: '90px Anton'
+        name = re.escape(family)
+        return bool(re.search(rf"""["'`]{name}\\?["'`]|px[^;"'`\n]*\b{name}\b""", text))
+
+    if missing := sorted(filter(asked, absent)):
+        raise KinetixError(
+            f"typefaces not on this machine: {', '.join(missing)}",
+            fix="uv run kinetix setup-vendor",
+        )
+
+
 @contextmanager
 def hosted(
     edit: Path,
@@ -397,6 +421,7 @@ def hosted(
 ) -> Generator[LocalServer]:
     """Serve an edit project. Yields the server; the page is at ``server.url(EDIT_FILE)``.
     ``handlers`` / ``posts``: more endpoints next to the edit (the Studio's)."""
+    check_faces(edit)
 
     def asset(query: dict[str, str]) -> Route:
         height = query.get("height", "")
@@ -410,8 +435,7 @@ def hosted(
         return json_script(edit, query.get("src", ""), query.get("as", ""))
 
     def runtime(_query: dict[str, str]) -> Route:
-        texts = [edit, *edit.parent.glob("*.css"), *edit.parent.glob("*.js")]
-        text = "".join(f.read_text(encoding="utf-8", errors="replace") for f in texts)
+        text = _written(edit)
         named = [f["family"] for f in font_faces() if f["family"] in text]
         return runtime_source(named), "text/javascript; charset=utf-8"
 
