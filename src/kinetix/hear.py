@@ -16,6 +16,8 @@ Every threshold was set on sounds broken on purpose (bench/ear_breaks.py: 13 fil
 
 from __future__ import annotations
 
+import json
+import math
 import re
 import wave
 from collections.abc import Callable, Sequence
@@ -86,6 +88,24 @@ def placed_from_tracks(tracks: Sequence[dict[str, Any]], folder: Path, fps: floa
             )
         )
     return out
+
+
+def spoken(placed: Sequence[Placed]) -> list[Word]:
+    """The words of every placed voice in film seconds, from the captions `voice` and `talk` leave
+    beside their files (vo.captions.json, talk.json). Words outside the part played are dropped."""
+    words: list[Word] = []
+    for p in placed:
+        beside = (p.path.with_suffix(".captions.json"), p.path.with_suffix(".json"))
+        said = next((json.loads(f.read_text("utf-8")) for f in beside if f.is_file()), [])
+        phrases = said.get("captions", []) if isinstance(said, dict) else said
+        last = p.start + (p.length if p.length is not None else math.inf)
+        words += [
+            (p.at + w["start_s"] - p.start, p.at + w["end_s"] - p.start, w["text"])
+            for phrase in phrases
+            for w in phrase["words"]
+            if p.start <= w["start_s"] and w["end_s"] <= last
+        ]
+    return sorted(words)
 
 
 def decode(src: Path, seconds: float = 0.0) -> np.ndarray:

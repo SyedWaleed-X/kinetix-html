@@ -48,6 +48,7 @@ from kinetix import export as export_pass
 from kinetix import faces as faces_pass
 from kinetix import fetch as fetch_pass
 from kinetix import flow as flow_pass
+from kinetix import hear as hear_pass
 from kinetix import lyrics as lyrics_pass
 from kinetix import proxy as proxy_pass
 from kinetix import reframe as reframe_pass
@@ -1431,6 +1432,7 @@ class Review:
     moments: list[review_pass.Moment]  # the sheet's tiles, in time order: frame + why
     sheet: str  # PNG: the moments as a labelled grid, findings framed in red
     watched: watch_pass.Watched  # every second of the file as a viewer meets it, and its level
+    heard: hear_pass.Heard | None  # what is wrong with the sound, where, and the gain that fixes it
     map: str  # PNG: the whole edit on one axis: shots, beats, drops, energy, motion, type,
     # findings, changed segments; ticks mark the sheet's moments
     changed_s: list[tuple[float, float]]  # [start, end) seconds re-rendered since last review
@@ -1542,16 +1544,17 @@ def _timeline_starts(source: Path, fps: float) -> list[tuple[int, int]]:
 
 
 def review(edit: str, start: int = 0, end: int = 0) -> Review:
-    """Export, watch and judge in ONE call (only changed 1 s segments render; out.mp4 is the
-    deliverable). Look at every picture in `watched.sheets`: the whole film, each second under
+    """Export, watch, listen and judge in ONE call (only changed 1 s segments render; out.mp4 is
+    the deliverable). Look at every picture in `watched.sheets`: the whole film, each second under
     what EDIT_PLAN.md promised there; `watched` also names dead, flat, repeated and unplanned
-    seconds and the loudness fix. `findings`: off-beat cuts, dead drops, unreadable type, type
-    over faces, strobing, each with a fix; `sheet` shows them framed red. `map`: the edit on
-    one axis. "cut #i" and each moment's `cut` are
-    /cuts/i in timeline.json. `directives`: what a person asked for in the Studio (their
+    seconds and the loudness fix. `heard` is your ears: words buried by music, a hit off its
+    picture, a join off the beat, holes, clipping, each with the change to make. `findings`:
+    off-beat cuts, dead drops, unreadable type, type over faces, strobing, each with a fix;
+    `sheet` shows them framed red. `map`: the edit on one axis. "cut #i" and each moment's `cut`
+    are /cuts/i in timeline.json. `directives`: what a person asked for in the Studio (their
     frame first on the sheet, their box outlined): do it, then patch file="directives.json"
-    /notes/<i>/done = true and /notes/<i>/reply. `changed_s`: what re-rendered. start/
-    end: edit frames to focus on. Cost: first = a full export; after a patch ~2-6 s.
+    /notes/<i>/done = true and /notes/<i>/reply. `changed_s`: what re-rendered. start/end: edit
+    frames to focus on. Cost: first = a full export; after a patch ~2-6 s.
     """
     started = time.perf_counter()
     source = project.locate(Path(edit))
@@ -1665,6 +1668,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         moments=moments,
         sheet=str(sheet_path),
         watched=watch_pass.watch(plan, Path(judged.lint.export), intent),
+        heard=_heard(source, plan, Path(judged.lint.export), intent),
         map=str(map_path),
         changed_s=[(round(a / fps, 2), round(b / fps, 2)) for a, b in changed[:20]],
         directives=asked,
@@ -1675,6 +1679,19 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
         seconds=round(time.perf_counter() - started, 3),
         type=str(type_path),
     )
+
+
+HEAR_MAX_S = 300  # every placed sound is rebuilt in memory: ~0.4 MB a second each
+
+
+def _heard(source: Path, plan: export_pass.Plan, film: Path, intent: str) -> hear_pass.Heard | None:
+    """The export's sound judged against the edit's own k.audio calls; None when it has none."""
+    fps = float(plan.fps)
+    if not plan.tracks or plan.frames / fps > HEAR_MAX_S:
+        return None
+    placed = hear_pass.placed_from_tracks(plan.tracks, source.parent, fps)
+    frames = exported.film(plan).astype(np.float32), fps
+    return hear_pass.hear(film, placed, hear_pass.spoken(placed), intent, frames)
 
 
 def _keep_review(

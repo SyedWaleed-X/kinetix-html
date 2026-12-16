@@ -3,6 +3,7 @@ stays silent. Everything is synthesised here; bench/ear_breaks.py does the same 
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -234,3 +235,18 @@ def test_picture_is_sized_for_a_model():
     f = film(stem("song.mp3", band()), hit(5.0), change=picture(5.0), words=WORDS)
     image = hear.draw(f, hear.judge(f))
     assert image.shape[1] == 1500 and image.shape[0] < 700
+
+
+def test_the_words_come_from_the_files_the_voices_left(tmp_path: Path):
+    vo, clip = tmp_path / "vo.wav", tmp_path / "talk.mp4"
+    said = [{"words": [{"text": "one", "start_s": 0.5, "end_s": 0.9},
+                       {"text": "two", "start_s": 3.0, "end_s": 3.4}]}]  # fmt: skip
+    vo.with_suffix(".captions.json").write_text(json.dumps(said), "utf-8")
+    clip.with_suffix(".json").write_text(json.dumps({"captions": said, "segments": []}), "utf-8")
+    level = ((0.0, 1.0),)
+    whole = hear.Placed("vo.wav", vo, 10.0, level)
+    part = hear.Placed("talk.mp4", clip, 2.0, level, start=2.5, length=2.0)
+    mute = hear.Placed("song.mp3", tmp_path / "song.mp3", 0.0, level)
+    assert hear.spoken([whole, part, mute]) == [
+        (2.5, pytest.approx(2.9), "two"), (10.5, 10.9, "one"), (13.0, 13.4, "two"),
+    ]  # fmt: skip

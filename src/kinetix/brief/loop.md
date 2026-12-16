@@ -7,8 +7,8 @@
    at the top.
 3. **Look at the turn first**, the riskiest second: `kinetix render-frames <edit> "a-b:step"`. If the
    idea does not land in stills, change the idea's staging now, not the polish.
-4. **`kinetix review <edit>`** exports `out.mp4` and judges the file itself: every second, sync, type,
-   loudness. Read its pictures as five people: a thumb about to scroll, someone half asleep, a
+4. **`kinetix review <edit>`** exports `out.mp4`, then watches and listens to the file itself: every second,
+   sync, type, loudness, words buried by music, hits off their picture. Read its pictures as five people: a thumb about to scroll, someone half asleep, a
    director who has seen it all, a ten-year-old, a hater who says "AI made this".
 5. **Name the three weakest seconds, always three, however good it is.** For each: could another
    prompt or a template have made this second? Then it gets a new idea, not more polish. Rebuild all

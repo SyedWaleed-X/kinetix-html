@@ -206,6 +206,7 @@ class Plan:
     # The segments' YUV range, as their encoder reported it: they carry no colour VUI, and
     # Chrome 158's hardware encoder writes full range where earlier builds wrote limited.
     full_range: bool
+    tracks: list[dict[str, Any]]  # the edit's k.audio calls: src, at, gain, from, length
 
 
 def _memo(stamp: str, bitrate: int) -> Path:
@@ -260,6 +261,7 @@ def render(edit: Path, out: Path, *, bitrate: int = 0) -> Rendered:
             height=int(info["height"]),
             audio=audio,
             full_range=bool(plan["full_range"]),
+            tracks=list(plan["audio"]),
         ),
         edit=edit,
         out=out,
