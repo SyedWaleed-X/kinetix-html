@@ -1,5 +1,14 @@
 # Your brief. This reply replaces the docs: read nothing else before the first render.
 
+## 0. Read the ask twice
+- **What they said is a promise.** List every stated thing (length, shape, words, people, order, look, "no
+  ...") at the top of the plan and keep each one exactly; the idea lives in what they left open.
+- **What they left open is yours.** One sloppy line is not a small job: it is your best film with no
+  limits. Never ask what they want, never mention what you were not given.
+- **References** are for knowing, not copying. If the ask names a style, a person, a place or a fact you could
+  get wrong, search the web and look at the real thing first; take how it works, never its picture. If they
+  say no references, use none.
+
 ## 1. The idea (write it down before any tool call; two minutes, worth more than all the polish)
 1. Write the five films any agent would make from this ask, six words each. They are banned, and
    so is anything that rhymes with them.
