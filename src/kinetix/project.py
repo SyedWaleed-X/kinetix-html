@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TypedDict
 from urllib.parse import unquote
 
-from kinetix import cache, codeprint, media, sfx, vendor
+from kinetix import cache, codeprint, media, score, sfx, vendor
 from kinetix.errors import KinetixError
 from kinetix.proxy import build_proxy
 from kinetix.serve import (
@@ -311,6 +311,8 @@ def _source(edit: Path, query: dict[str, str]) -> Path:
     exact path (an absolute local path too). UNC, ADS, dotfile and alias paths are refused as
     text, before any file system call (F-13, F-14)."""
     name = query.get("src", "")
+    if name.startswith("score:"):  # the score is a file like any other: the same rules first
+        return score.path(_source(edit, {"src": name.removeprefix("score:")}))
     if sfx.is_sfx(name):  # a synthesised effect (C2): the same WAV the export mixes
         return sfx.path(name)
     root = edit.parent.resolve()

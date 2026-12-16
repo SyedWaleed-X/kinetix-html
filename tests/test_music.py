@@ -8,6 +8,7 @@ import wave
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from kinetix import ears, music, sfx
@@ -33,11 +34,56 @@ def test_bad_names_fail_with_the_grammar() -> None:
         assert "music:dark?bpm=" in str(caught.value.fix)
 
 
+def test_every_chord_belongs_to_its_key() -> None:
+    """Until MUSIC_VERSION 7 every chord took the key's third (F minor in A minor)."""
+
+    def triad(name: str, root: int) -> set[int]:
+        return {music.pitch(music.parse(name), root + s) % 12 for s in (0, 2, 4)}
+
+    assert triad("music:dark?key=A", 0) == {9, 0, 4}  # A minor: A C E, the key as named
+    assert triad("music:dark?key=A", 5) == {5, 9, 0}  # its VI is F major: F A C
+    assert triad("music:bright?key=C", 0) == {0, 4, 7}
+    assert triad("music:bright?key=C", 5) == {9, 0, 4}  # its vi is A minor
+
+
+def test_what_sounds_is_in_the_key() -> None:
+    cue = music.parse("music:epic?bars=4&drop=0&key=D&lead=strings&seed=1")
+    x = music.synth(cue).mean(axis=0)
+    power = np.abs(np.fft.rfft(x)) ** 2
+    hz = np.fft.rfftfreq(x.size, 1 / music.RATE)
+    band = (hz > 200) & (hz < 1000)
+    off = np.rint(12 * np.log2(hz[band] / 440)).astype(int) + 9  # semitones from C
+    share = np.bincount(off % 12, power[band], 12) / power[band].sum()
+    assert share[[2, 4, 5, 7, 9, 10, 0]].sum() > 0.85, share  # D minor
+
+
+def test_seeds_are_different_pieces_and_the_lead_is_a_choice() -> None:
+    a, b = (music.parse(f"music:dark?seed={s}") for s in (0, 1))
+    assert music.chords(a) != music.chords(b) and music.chords(a)[-1] == 0
+    assert music.tune(a, np.random.default_rng(0)) != music.tune(a, np.random.default_rng(1))
+    with pytest.raises(KinetixError, match="lead is one of"):
+        music.parse("music:dark?lead=kazoo")
+    piano, none = (
+        music.synth(music.parse(f"music:chill?bars=4&lead={v}")) for v in ("piano", "none")
+    )
+    assert np.abs(piano - none).max() > 0.05
+
+
+def test_the_last_bar_is_one_hit_left_to_ring() -> None:
+    cue = music.parse("music:drive?bars=8&drop=4")
+    x = np.abs(music.synth(cue)).max(axis=0)
+    beat = 60 / cue.bpm * music.RATE
+    levels = [float(x[round(b * beat) : round((b + 0.5) * beat)].max()) for b in (28, 29, 30, 31)]
+    assert levels[0] > 0.5 and levels == sorted(levels, reverse=True), levels
+    assert x[-200:].max() < 0.01
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(not HEARS, reason="needs the audio tier and beat_this")
 @pytest.mark.parametrize(("name", "bpm", "drop_bar"), [
     ("music:dark?bars=16&drop=8&seed=2", 140, 8),
     ("music:epic?bars=8&drop=4", 100, 4),
+    ("music:drive?bars=16&drop=8", 124, 8),  # its build kicks used to hide the drop
     ("music:chill?bars=8", 84, None),
 ])  # fmt: skip
 def test_an_independent_ear_hears_the_tempo_and_the_drop(

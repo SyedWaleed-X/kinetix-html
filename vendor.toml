@@ -68,6 +68,16 @@ url = "https://github.com/opencv/opencv_zoo/raw/f12e12798e8314f7c074a6656816c048
 sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 size = 232589
 
+[models.generaluser_gs]
+# The instruments of `score:` (kinetix.score): GeneralUser GS 2.0.3 by S. Christian Collins, 128
+# General MIDI programs and 13 drum kits. Licence 2.0: free for any music, private or commercial,
+# and for software projects; the author notes he cannot trace every sample taken from other free
+# banks (no claim since 2000). Fetched by the first score played, or `kinetix models --download`.
+file = "soundfonts/GeneralUser-GS.sf2"
+url = "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/GeneralUser-GS.sf2"
+sha256 = "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe"
+size = 32319396
+
 # Native runtime libraries taken from a pinned wheel: only the listed files are kept (each
 # sha256-checked), the wheel itself is deleted. Fetched by `kinetix models --download`.
 [runtimes.cuda12_cublas]

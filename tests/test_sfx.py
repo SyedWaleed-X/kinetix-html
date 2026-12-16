@@ -66,6 +66,42 @@ def test_each_kind_is_shaped_as_its_name_says() -> None:
     assert ring[1] > ring[5] > ring[9], "the ring decays"
 
 
+def test_the_everyday_sounds_are_shaped_as_their_names_say() -> None:
+    def mono(kind: str) -> np.ndarray:
+        return sfx.synth(sfx.parse(f"sfx:{kind}?seed=1")).mean(axis=0)
+
+    def loudest_hz(x: np.ndarray) -> float:
+        return (
+            float(np.argmax(np.abs(np.fft.rfft(x * np.hanning(len(x)), 1 << 17))))
+            * sfx.RATE
+            / 2**17
+        )
+
+    def rms(x: np.ndarray) -> float:
+        return float(np.sqrt((x**2).mean()))
+
+    click = mono("click")
+    gap = click[round(0.03 * sfx.RATE) : round(0.06 * sfx.RATE)]
+    up = click[round(0.066 * sfx.RATE) : round(0.076 * sfx.RATE)]
+    assert np.abs(click[:480]).max() > 1.2 * np.abs(up).max() > 4 * np.abs(gap).max(), "down, up"
+    pop = mono("pop")
+    assert loudest_hz(pop[1500:4000]) > 1.3 * loudest_hz(pop[:700]), "a bubble's note climbs"
+    bonk = mono("bonk")
+    assert 290 < loudest_hz(bonk) < 360 and rms(bonk[:4800]) > 10 * rms(bonk[-4800:]), "wood"
+    assert 2800 < loudest_hz(mono("chirp")) < 5200, "a small bird"
+    horn = np.abs(np.fft.rfft(mono("horn"), sfx.RATE))  # 1 Hz a bin
+    low, third = horn[340:360].max(), horn[430:450].max()
+    assert min(low, third) > 10 * horn[385:405].max(), "two notes, a third apart"
+    levels = [rms(p) for p in np.array_split(mono("horn"), 10)]
+    assert min(levels[1:9]) > 0.6 * max(levels), "held"
+    for kind, climbs in (("powerup", True), ("powerdown", False)):
+        x = mono(kind)
+        first, last = _centroid(x[: len(x) // 4]), _centroid(x[len(x) // 2 : 3 * len(x) // 4])
+        assert (last > 1.3 * first) if climbs else (last < 0.8 * first), kind
+    wet = _rms_tenths("sfx:squelch?seed=1")
+    assert max(wet[0], wet[9]) < 0.6 * max(wet), "opens and closes"
+
+
 def test_drafts_place_effects_where_the_music_asks() -> None:
     cut = director.Cut
     plan = director.Plan(
