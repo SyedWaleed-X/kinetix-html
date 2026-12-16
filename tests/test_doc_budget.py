@@ -13,15 +13,17 @@ preread = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(preread)
 
 
-def test_preread_docs_fit_the_budget() -> None:
-    sizes = preread.preread(preread.reader(None))
-    assert sizes["HANDOFF.md"] <= preread.HANDOFF_BUDGET, sizes
+def test_what_an_editing_agent_reads_first_fits_the_budget() -> None:
+    sizes = preread.preread()
     assert sum(sizes.values()) <= preread.BUDGET, sizes
+    assert len((ROOT / "HANDOFF.md").read_text(encoding="utf-8")) <= preread.HANDOFF_BUDGET
 
 
 def test_every_doc_and_skill_section_named_in_the_preread_resolves() -> None:
     # A rule moved behind a pointer is only reachable if the pointer lands.
-    text = "".join((ROOT / n).read_text(encoding="utf-8") for n in ("AGENTS.md", "WORKFLOW.md"))
+    text = "".join(
+        (ROOT / n).read_text(encoding="utf-8") for n in ("AGENTS.md", "WORKFLOW.md", "ENGINE.md")
+    )
     skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
     text += skill
     per_edit = {"EDIT_PLAN.md"}  # lives in each edit folder, not in the repo

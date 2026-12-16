@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from kinetix import api, inventory
+from kinetix.start import start
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +60,8 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("faces", api.faces),
     Capability("fetch", api.fetch),
     Capability("cache", api.cache_budget),
+    Capability("start", start),
+    Capability("gather", api.gather, images=("sheet",)),
 )
 
 

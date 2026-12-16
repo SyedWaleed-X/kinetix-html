@@ -4,8 +4,10 @@ explainer, an ad, a promo. The model predicts every phoneme's duration, so each 
 end come out of synthesis itself (no ASR guess): captions sit on the syllable by construction.
 
 A script is lines: each line is one breath, spoken whole, with `gap` seconds of silence after
-it (a blank line adds another gap). Each line's audio is trimmed to its speech plus a short
-breath, so `lines` gives the edit exact cut points. Output: 48 kHz stereo WAV (a mono first
+it (a blank line adds another gap). A line that begins "@7.2 " has its first word at 7.2 s
+instead, so one script carries a whole film's narration on its pictures. Each line's audio is
+trimmed to its speech plus a short breath, so `lines` gives the edit exact cut points. Output:
+48 kHz stereo WAV (a mono first
 track would make the whole export mono, SKILL 6.12) and frame-free word times in seconds.
 Cached by (script, voice, speed, gap): a second call is free.
 """
@@ -17,7 +19,9 @@ import json
 import math
 import re
 import wave
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +29,7 @@ import numpy as np
 from kinetix import cache
 from kinetix.errors import KinetixError
 
-VOICE_VERSION = 2  # part of the cache key: bump when synthesis or trimming changes
+VOICE_VERSION = 3  # part of the cache key: bump when synthesis or trimming changes
 RATE = 48_000
 MODEL_RATE = 24_000
 REPO = "hexgrad/Kokoro-82M"
@@ -42,6 +46,10 @@ VOICES = {
 }
 FIX = "voices: " + ", ".join(VOICES) + "; speed 0.7-1.4; one spoken line per text line"
 PUNCT = re.compile(r"^[^\w$£€%]+$")
+PLACED = re.compile(r"@(\d+(?:\.\d+)?)\s+(.+)")  # "@7.2 Now, squeeze the Earth."
+
+
+type Timed = list[tuple[str, float, float]]  # (word, start s, end s)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +82,12 @@ def script_lines(text: str) -> list[str | None]:
     return [row or None for row in rows]
 
 
+def placed(row: str) -> tuple[float | None, str]:
+    """(the second its first word is wanted at, the words); None: it follows the line before."""
+    found = PLACED.fullmatch(row)
+    return (float(found[1]), found[2]) if found else (None, row)
+
+
 def attach_punctuation(tokens: list[tuple[str, float, float]]) -> list[tuple[str, float, float]]:
     """Kokoro times punctuation as its own token: glue it onto the word before it, so a word
     reads "hole." the way whisper's captions do, and a caption never shows a lone comma."""
@@ -95,20 +109,22 @@ def _resample(mono: np.ndarray) -> np.ndarray:
 
 
 def assemble(
-    spoken: list[tuple[np.ndarray, list[tuple[str, float, float]]] | None], gap: float
-) -> tuple[np.ndarray, list[tuple[str, float, float]], list[tuple[float, float]]]:
-    """Lay the lines end to end at RATE: each line trimmed to [first word - LEAD, last word +
-    TAIL] of its own audio, then `gap` s of silence (a None line is one more gap). Returns the
-    mono signal, every word in WAV seconds, and each spoken line's (start, end) in WAV seconds.
-    Pure: the known-answer test feeds it synthetic lines."""
-    parts: list[np.ndarray] = []
-    words: list[tuple[str, float, float]] = []
+    spoken: list[tuple[np.ndarray, Timed] | None],
+    gap: float,
+    starts: Sequence[float | None] = (),
+) -> tuple[np.ndarray, Timed, list[tuple[float, float]]]:
+    """Lay the lines out at RATE: each trimmed to [first word - LEAD, last word + TAIL] of its own
+    audio, `gap` s after the one before (a None line is one more gap), or with its first word at
+    ``starts[i]`` s. Returns the mono signal, every word in WAV seconds, and each spoken line's
+    (start, end). Pure: the known-answer test feeds it synthetic lines."""
+    clips: list[tuple[int, np.ndarray]] = []  # (first sample, audio)
+    words: Timed = []
     spans: list[tuple[float, float]] = []
-    at = 0  # samples written so far
-    for line in spoken:
+    step = round(gap * RATE)
+    end, pause = 0, 0  # the last line's end and the silence owed after it, in samples
+    for line, wanted in zip_longest(spoken, starts):
         if line is None:
-            parts.append(np.zeros(round(gap * RATE)))
-            at += parts[-1].size
+            pause += step
             continue
         audio, timed = line
         if not timed:
@@ -116,14 +132,24 @@ def assemble(
         first, last = timed[0][1], timed[-1][2]
         lo = max(0, math.floor((first - LEAD_S) * RATE))
         hi = min(audio.size, math.ceil((last + TAIL_S) * RATE))
-        offset = at / RATE - lo / RATE  # WAV seconds = line seconds + offset
+        begin = end + pause
+        if wanted is not None:
+            begin = max(0, round((wanted - first) * RATE) + lo)
+            if begin < end:
+                until = f"{end / RATE:.2f} s"
+                raise KinetixError(
+                    f"voice: the line before @{wanted:g} is still speaking until {until}",
+                    fix=f"@{end / RATE + LEAD_S + 0.05:.1f} is free, or shorten the line before",
+                )
+        offset = (begin - lo) / RATE  # WAV seconds = line seconds + offset
         words += [(t, round(a + offset, 3), round(b + offset, 3)) for t, a, b in timed]
         spans.append((round(first + offset, 3), round(last + offset, 3)))
-        parts.append(audio[lo:hi])
-        at += hi - lo
-        parts.append(np.zeros(round(gap * RATE)))
-        at += parts[-1].size
-    return np.concatenate(parts), words, spans
+        clips.append((begin, audio[lo:hi]))
+        end, pause = begin + hi - lo, step
+    mono = np.zeros(end + pause)
+    for begin, clip in clips:
+        mono[begin : begin + clip.size] = clip
+    return mono, words, spans
 
 
 def _write_wav(path: Path, mono: np.ndarray) -> None:
@@ -135,9 +161,6 @@ def _write_wav(path: Path, mono: np.ndarray) -> None:
         out.setsampwidth(2)
         out.setframerate(RATE)
         out.writeframes(frames.tobytes())
-
-
-Timed = list[tuple[str, float, float]]
 
 
 def _synthesize(
@@ -200,12 +223,13 @@ def speak(text: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0
     meta = cache.entry("voice", key, ".json")
     if not (wav.is_file() and meta.is_file()):
         try:
-            spoken = _synthesize(rows, voice, speed)
+            spoken = _synthesize([row and placed(row)[1] for row in rows], voice, speed)
         except ImportError as exc:
             raise KinetixError(f"voice: Kokoro is not installed ({exc.name})",
                                fix="uv sync --extra voice") from exc  # fmt: skip
-        mono, words, spans = assemble(spoken, gap)
-        texts = [row for row in rows if row is not None]
+        marked = [placed(row) if row else (None, "") for row in rows]
+        mono, words, spans = assemble(spoken, gap, [start for start, _ in marked])
+        texts = [said for _, said in marked if said]
         record = {
             "words": words,
             "lines": [[t, a, b] for t, (a, b) in zip(texts, spans, strict=True)],

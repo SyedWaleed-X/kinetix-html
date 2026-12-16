@@ -1,0 +1,128 @@
+# WORKFLOW: the default plan every agent starts from
+
+Read this before any job, then write YOUR plan for THIS request: 5-15 lines saying which
+stages, which tools, and what you will hand back. Run only what the job needs.
+
+A person may ask for a whole edit, or only "split and name these clips", "give me the
+lyrics", or "cut him out of this shot". Same toolbox, smallest path. **Quality and speed both,
+always**: never trade one away silently; say what you skipped and why.
+
+## Before an EDIT (not for lyrics-only or split-only jobs)
+- Read the **Card** at the top of `EDIT_PLAYBOOK.md`, plus the section 12 entry for this edit
+  type. When you write edit code, read `SKILL.md` §2 (SDK card) and §3 (bans).
+- Everything else is on demand: open a playbook or SKILL §6 section when your plan touches it.
+- Where these docs disagree with the user's request, the user wins: say so.
+
+## The rules that make it fast
+0. **Inventory, then pick the best.** In your plan, name the best tool for each stage and how
+   you will verify its output (AGENTS.md "The bar").
+   - **Lyrics:** see "Lyrics you can trust" below.
+   - **Beats:** Beat This! (`beat_this`, installed) beats + downbeats are the truth; librosa is a
+     second opinion; never a hand-fit grid (PLAYBOOK §18). Drops: downbeats where the sub enters.
+   - **Tracked overlays:** per-frame tracks, checked on every frame.
+1. **Cheapest signal first.** Probe before ingest, ingest before AI passes, and AI passes only
+   on the shots you will use. Read one-line manifests and JSON; look at pictures only to judge
+   taste.
+2. **Everything is cached by content** (`.kinetix-cache/`): a second run of any pass is free.
+   Never redo a pass to "be sure"; read its cached result.
+3. **One GPU model at a time** (12 GB budget). Separation takes 3.3 GB, Qwen3-ASR 5.2 GB, the
+   aligner 2.5 GB, plus SAM2/MatAnyone2 and depth. Each stage frees before the next loads.
+   Batch inside a stage.
+4. **Edit data, not files.** A `patch` (~100 chars) beats rewriting edit.html (40-100K chars).
+   Bind type and cuts to words and beats in data so a correction re-times them (anchors land
+   in V11-04).
+5. **Bounded replies** (< 4K chars); full results live in files you name.
+   - **Cost = context x turns.** Send independent calls in one turn (`batch`; 84 % of turns in
+     SHOWCASE45 held a single call). Never read a 100K engine to change a number. At each
+     stage's end write the edit's state to its README.md (`review` keeps a state block there
+     itself) and continue in a fresh context under ~200K tokens (estimated -63 % input tokens
+     on SHOWCASE45).
+   - **A picture you looked at is not the export.** `render_frames` seeks directly; an impure
+     scene shows something else there. Judge frames pulled from `out.mp4` with `inspect_frames`
+     before you say done, and sample frames just after cuts and at the very end (black, frozen).
+6. **Long runs in the background**, waited on with a condition. Never `| tail` a long run.
+7. **Source folders are read-only** (AGENTS "Source safety"). Split shots go to
+   `<edit>/shots/`, never `<source>/shots/`; old `shots/` folders beside sources: leave them.
+
+## Stages (pick, don't march)
+| # | Stage | Tools | Output | Typical cost (KX-COLD-20 cold, 2026-11-24) |
+|---|---|---|---|---|
+| 0 | **Plan** | this file, `HANDOFF.md`, the request | 5-15 line plan | 0 tool calls |
+| 1 | **Inventory** | `probe`, `ingest` | per file: kind, length, fps, size, audio | 7 files cold 28 s |
+| 2 | **Shots** | `ingest` shot cuts, `inspect_frames` per shot (anime: hard cuts the detector missed) | `<edit>/shots/NN_what_1.6s.mp4` + `shots.json` | ~0.3 s/shot |
+| 3 | **Understand**: only what the job uses | `captions(song=true)` for lyrics, plain `captions` for speech, `voice` for a narrator (offline, word-timed), beats, downbeats, drops, `sections` from `ingest`/`analyze`, `faces`, `match_cuts`, `rotoscope`/`depth`/`flow` on chosen ranges (an edit: `depth` on every shot it builds on, Card 10) | timed words, beats, drops, mattes | lyrics 38-79 s; roto 32 s, depth 8 s, flow 4.5 s |
+| 4 | **Plan the edit as data** | the stage-3 files | `<edit>/EDIT_PLAN.md` + seconds table | 0 GPU |
+| 5 | **Build** | `draft` (< 1 s warm) or `new_edit` + SKILL.md (bespoke) | edit.html + timeline.json | |
+| 6 | **Look and fix** | `review` (pins come first as `directives`), `patch`, `variants`, `render_frames`, `bench/edit_meter.py out.mp4 --genre G --intent EDIT_PLAN.md --watch w.png --sync --cuts c.json` (every second, energy, words, cuts vs Beat This! on the export) | lint + meter + every row of w.png meets its intent | review 3-13 s, meter ~3 s |
+| 7 | **Deliver** | `export`; Words/vocals from the Studio | out.mp4 / .srt / vocals.wav | 64-85 fps heavy 1080p60 (+20-30 s first shader compile) |
+
+## EDIT_PLAN.md: every choice has a why (serious edits)
+Write `<edit>/EDIT_PLAN.md` (<= 150 lines) before edit.html; `review` notes it missing or stale.
+A plan that names shots but no moves, effects or type treatments is a slideshow plan (truth-bench).
+1. **Arc:** "the viewer should feel ___", the one-sentence story, and an energy TABLE per section:
+   target events/s and motion (PLAYBOOK Card 2 floors), what is withheld, the last drop the max.
+2. **Look:** palette (2 opposed families, real blacks), type pairing and size ladder, one light.
+3. **Motif:** the signature move, its 2-4 appearances, how it grows each time.
+4. **Seconds (the intent sheet, Card 11):** a table headed `| s |`, a row per second (`| 4 |` or `| 4-6 |`):
+   what the viewer sees and hears, camera move (§17), type, effect, why here, feel; `hold: why` = a
+   chosen stillness. The meter reads it (`--intent EDIT_PLAN.md`): an unplanned second fails.
+5. **Effects & transitions ledger:** one row per effect or transition: where (frames), why THIS
+   one HERE (what in the music, lyric or picture motivates it), what it does to the viewer, what
+   simpler choice it beat, and the strength that reads at phone size (checked on a frame).
+6. **Words table:** sung lines in the window vs shown (generated count, readable count from the
+   meter; a skipped line names its reason).
+**The floor is a masterclass, not a lyric video.** Every edit carries at least three "what
+sorcery is this" moments BUILT from its own footage and story (roto, depth, flow, particles from
+its pixels), placed on the story's turning points. "Whip", "glitch", "shake", "zoom", "flash" are
+labels, not ideas: name the construction and why it could exist only in this edit.
+**Self-critique before building:** for each moment ask "have I, or every CapCut editor, done
+this? would a stranger rewind it?" If it's generic, replace it, then build.
+**Deliberate, don't list.** For each moment and each effect, think on the page: 2-3 options
+("a whip? a face-locked spin? a dive into the eye?"), what each does to the viewer, then the pick
+and why it beats the others. "Feel" is a sentence about the viewer's body and mind ("the cut
+lands before they're ready, so the scream feels like theirs"), never one word. Name the trick
+and where it comes from (PLAYBOOK §17 trick menu, a known editor move). Dense, not padded:
+a 10-row plan with real thought beats 40 rows of one-word cells (user, 2026-12-02).
+**Living:** every fix after a frame check updates its row in the same step (new frame, why), and
+the energy table gets the meter's measured numbers before you call it done.
+
+## Lyrics you can trust
+Any job with sung or spoken words on screen: EDIT_PLAYBOOK §22 (confirm, re-time, generate by code, meter).
+
+## Any request, any genre: vague prompts included
+A vague ask ("a great edit about X", "something cool with these") is the ask for the best version:
+pick the genre from the words and the media, write the plan, and hold Card 10's floor. Each genre's
+signature comes from ITS material (PLAYBOOK §12 + §21):
+| Request | Signature | Sound |
+|---|---|---|
+| AMV, montage, hype, highlight | `depth` blade, `hold`, `mosh`, `w.dust` on story turns; light in depth | the song (Beat This!) |
+| Podcast, interview, talking head | the quote as 3D type behind the speaker (roto); depth punch-ins on the hook word | the voice: `talk` (air and fillers cut, captions re-timed); words on the syllable |
+| Photos (brand, ad, wedding, travel, hospital) | every still -> `depth` -> `w.reel` (SKILL 6.11): the camera moves through each (2.5D) | `music:` + `voice` narrator + `sfx:` |
+| From nothing (stickman, explainer, logo, kinetic type) | built in code: `K.rig` figures, `k.world`, `k.canvas`; light, particles | `music:<mood>` + `sfx:` + `voice` (explainer, ad) |
+**Assets:** media you lack comes from `fetch` (Wikimedia, Openverse, Archive; Pexels/Pixabay with
+keys): the highest resolution that fits, licence checked, credited. Never a placeholder.
+
+## Recipes (the plan for common requests)
+| Request | Stages | Notes |
+|---|---|---|
+| "Split / rename the clips in X" | 1, 2 | write into the edit or job folder, never into X; hand back the manifest lines |
+| "What are the lyrics / subtitle this" | 1, 3 | `captions(src, song=true)` for music, plain `captions` for speech; SRT from the Studio's WORDS page or the JSON |
+| "Just the vocals" | 3 | Studio WORDS -> export vocals (BS-RoFormer stem, cached) |
+| "Cut him out of this shot" | 1, 3 (roto) | `rotoscope` on the shot's range; the Studio's ROTO page for clicks |
+| "Make an edit of these clips to this song" | 1-7 | lyrics + beats decide type and cuts; the Card + §17 floors decide taste (never our old edits) |
+| "Do my pins" | 6 | `review` lists them; do each; patch `/notes/i/done` + `reply` |
+| "Live: do my pins as I drop them" | 6 | Monitor on `uv run python -m kinetix.pins "<edit folder>"` |
+
+## Where things live
+- **Source folder** (the user's): originals, untouched. Nothing is written there.
+- **Edit folder:** `EDIT_PLAN.md`, `edit.html`, `timeline.json`, `directives.json` (pins), `clips/`
+  (hardlinks or copies), `shots/`, `assets/` (+ CREDITS.txt), `mattes/ depth/ flow/`, `.kinetix/`,
+  `out.mp4`. **Project:** `.kinetix-cache/` (passes), `models/`, `bench/`, `../kinetix-work/`.
+
+## Known traps
+Renamed assets that keep old pixels, `:root`-driven layers, timers, mono first tracks: SKILL §6.12.
+
+## Hand back, every time
+Only after the final watch (PLAYBOOK §19) scores 9+ on every second and the meter's every-second
+check passes: paths, measurements, what you skipped and why, the next best step. Below 9, keep looping (Card 8-9). Ambiguous request: ask ONE
+question first.

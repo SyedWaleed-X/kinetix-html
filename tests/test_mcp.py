@@ -228,7 +228,7 @@ def test_every_inline_image_field_exists_on_its_result() -> None:
         fields = {f.name for f in dataclasses.fields(returned)}
         assert set(capability.images) <= fields, (capability.name, capability.images)
     assert {c.name for c in CAPABILITIES if c.images} == {
-        "inspect_frames", "render_frames", "review", "variants"}  # fmt: skip
+        "inspect_frames", "render_frames", "review", "variants", "gather"}  # fmt: skip
 
 
 def test_a_batch_equals_its_calls_one_by_one_and_survives_a_failure(clip: Path) -> None:

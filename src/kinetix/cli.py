@@ -157,6 +157,9 @@ def _print_human(result: dict[str, object]) -> None:
     """Readable one-line-per-field view; long lists show their size and first few values."""
     for key, value in result.items():
         shown: object = value
+        if isinstance(value, str) and "\n" in value:
+            typer.echo(value)  # a document (`start`'s brief): as written, not wrapped or labelled
+            continue
         if isinstance(value, list):
             scalars = all(not isinstance(item, dict | list) for item in value)
             head = ", ".join(str(item) for item in value[:8]) + (", ..." if len(value) > 8 else "")

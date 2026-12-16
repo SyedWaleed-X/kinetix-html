@@ -1,0 +1,33 @@
+# Lenses: ways to find the turn. `start` deals four at random, so two agents never begin alike.
+- **The wrong scale:** the huge thing is tiny, or the tiny thing is a landscape, and we learn it late.
+- **The object's side of it:** told by the thing in the room that nobody ever asks.
+- **Taken literally:** one word of the ask is meant exactly as written, with total seriousness.
+- **Backwards:** start at the end; every cut goes earlier; the first cause is the punchline.
+- **The consequence, absurdly far:** the claim is true, so what else must be true ten steps later?
+- **The opposite proves it:** show the world without the thing, honestly, until its absence is loud.
+- **One sound:** a single sound carries the whole story and changes meaning three times.
+- **The count:** something on screen is counted, and the number is what hurts or amazes.
+- **Deadpan:** the most ridiculous version, shot like a documentary; nobody in the film knows.
+- **Wrong genre:** this subject, filmed with total conviction as the genre furthest from it.
+- **The rule, then the break:** teach the viewer a pattern three times; the fourth time, betray it.
+- **The frame is a thing:** something viewers never count as part of the film turns out to be physical.
+- **Two at once:** two simple stories side by side that turn out to be one.
+- **The last one:** the final one ever, or the very first; treat the ordinary as an event.
+- **What the hands do:** no faces, no claims; only what hands, feet or paws are doing.
+- **The unreliable narrator:** the voice says one thing, the picture politely disagrees.
+- **Zoom that never stops:** one continuous move in (or out) whose destination is the answer.
+- **The substitute:** the key thing is played by something else that behaves exactly the same.
+- **The overheard:** we are not the audience; we catch two things talking about it.
+- **The wait:** almost nothing happens, beautifully, until it does.
+- **Evidence:** exhibits, labels, red string: the film is a case being made.
+- **The map is the place:** a diagram, menu, receipt or plan comes alive and we go in.
+- **One object, many lives:** one shape keeps turning out to be something else.
+- **Wrong size of feeling:** a tiny problem gets an opera; a catastrophe gets a shrug.
+- **Second person:** it is happening to the viewer, right now, on this screen.
+- **The trade:** each thing gained on screen visibly costs another.
+- **Weather inside:** a feeling or a fact becomes weather, light or tide in the room.
+- **The machine that does it:** an impossible contraption, every part with a job, one part sad.
+- **Say it once:** a film with one word, and everything else earns that word.
+- **The thing that refuses:** one element will not do what the film wants; the film must deal with it.
+- **Time at two speeds:** one thing lives a second while another lives a year, in one frame.
+- **The confession:** the subject admits what it is really for.

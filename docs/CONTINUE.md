@@ -7,8 +7,7 @@ Task: <optional; if empty, take the next item in HANDOFF.md, or an open edit sti
 Read first:
 - HANDOFF.md (state, lessons, Next list), then git status and git log.
 - Engine work: ENGINE.md and your card in PLAN.md.
-- Editing work: WORKFLOW.md, the EDIT_PLAYBOOK Card and §17-19, SKILL.md §2-3, then the
-  edit folder's README.md, EDIT_PLAN.md and timeline.json.
+- Editing work: the edit folder's EDIT_PLAN.md and edit.html (a new film: `kinetix start`).
 
 How to work:
 - Before building, say what the best version of this task looks like and how you'll prove it.

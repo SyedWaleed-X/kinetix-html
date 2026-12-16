@@ -278,18 +278,11 @@ def cut_at(frame: int, starts: list[tuple[int, int]]) -> int:
 
 
 def plan_note(folder: Path) -> str:
-    """A review note when the edit's living plan is missing or older than the code and data
-    it explains (EDIT_PLAYBOOK Card 0): intent and pixels must not drift apart. "" = in step."""
-    plan = folder / PLAN_FILE
-    if not plan.is_file():
-        return (f"no {PLAN_FILE}: write the arc, look, motif and each moment's why before "
-                "building (WORKFLOW stage 4)")  # fmt: skip
-    built = [folder / n for n in ("edit.html", "timeline.json") if (folder / n).is_file()]
-    newer = [f.name for f in built if f.stat().st_mtime > plan.stat().st_mtime + 1.0]
-    if newer:
-        return (f"{PLAN_FILE} is older than {' and '.join(newer)}: update the moments you "
-                "changed and why (living plan)")  # fmt: skip
-    return ""
+    """A note when the edit has no plan to be judged against, else "". (It once nagged about a
+    plan older than the code: agents silenced it with `touch`, so it proved nothing.)"""
+    if (folder / PLAN_FILE).is_file():
+        return ""
+    return f"no {PLAN_FILE}: without its `| s |` table no second can be checked against intent"
 
 
 STATE_BEGIN = "<!-- kinetix:state (written by review; edit outside these markers) -->"
@@ -299,7 +292,7 @@ STATE_END = "<!-- /kinetix:state -->"
 def checkpoint(folder: Path, lines: list[str]) -> Path:
     """Write the edit's state into its README.md between the STATE markers, keeping every
     other line as the person or agent wrote it. A fresh agent resumes from this file under
-    ~200K context instead of replaying a long session (WORKFLOW rule 5)."""
+    ~200K context instead of replaying a long session."""
     readme = folder / "README.md"
     block = "\n".join([STATE_BEGIN, *lines, STATE_END])
     text = readme.read_text(encoding="utf-8") if readme.is_file() else f"# {folder.name}\n"
@@ -310,23 +303,3 @@ def checkpoint(folder: Path, lines: list[str]) -> Path:
         text = text.rstrip("\n") + "\n\n## State\n" + block + "\n"
     readme.write_bytes(text.replace("\r\n", "\n").encode("utf-8"))
     return readme
-
-
-def unused_credits(folder: Path) -> list[str]:
-    """CREDITS.txt lines whose file the edit never names (edit.html, timeline.json, any .json
-    beside it): downloads tried and dropped. Shipped as they are, the credits list media the
-    video does not contain (cold runs fetched 7-14 files and used 4-9, 2026-12-14)."""
-    credits = folder / "CREDITS.txt"
-    if not credits.is_file():
-        return []
-    used = " ".join(
-        p.read_text(encoding="utf-8", errors="replace")
-        for p in [folder / "edit.html", *folder.glob("*.json")]
-        if p.is_file()
-    )
-    unused = []
-    for line in credits.read_text(encoding="utf-8").splitlines():
-        rel = line.split(":", 1)[0].strip()
-        if rel and rel not in used and Path(rel).name not in used:
-            unused.append(rel)
-    return unused
