@@ -30,7 +30,12 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 ## Python package (`src/kinetix/`)
 | Module | Role |
 |---|---|
-| `api` | **the capability functions** (the product surface): probe, analyze, ingest, inspect_frames, rotoscope, depth, flow, draft, match_cuts, new_edit, render_frames, export, review, patch, undo, variants, captions, faces, fetch (19; ADR-056, ADR-065) |
+| `api` | **the product surface**: every capability's signature and its agent-facing docs, each a one-line call into the module that owns the idea (ADR-056, ADR-128) |
+| `analysis`, `inventory` | one media file understood and cached (picture + sound), its bounded summary; `ingest`'s one row per clip |
+| `look` | frames of a clip, an export or an unfinished edit as one labelled grid; `faces` |
+| `draft` | gathers what `director` needs (analysis, a voice moment, a style, flow, crops), writes the draft's files |
+| `judge` | the lint run over a delivered export: feeds `taste` what the MP4 really holds |
+| `patching` | `patch`, `undo`, `variants`: an edit's data changed, stepped back, compared |
 | `capabilities` | registry: one entry per capability generates its CLI command and MCP tool |
 | `cli`, `mcp_server` | the two doors; plus `doctor`, `setup-vendor`, `models`, `preview`, `watch`, `mcp` |
 | `session` | warm Chrome for long-running processes (MCP, watch): one thread, a tab per edit; in the MCP server it works ahead (a draft's first render is queued as the draft returns, ADR-060) |
@@ -44,7 +49,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `pins` | a Studio note made agent-ready (ADR-088): `kinds_of` (sfx/vfx/text/cut/speed/look), m:ss + bar.beat, `follow` (Lucas-Kanade on half-size proxy luma, fwd+back, stops at 2 px FB error), crop-window mapping |
 | `sheet` | contact sheets: tiles from proxy bytes or by seeking a CFR file; labelled grid (red frames for flagged tiles) |
 | `exported` | an export analysed from its parts: per-segment picture stats + tiles (cached by segment key), ears per audio mix; equals analysing the MP4 (tested) |
-| `review` | pure: which moments to look at (findings, drops, cuts, type), changed segment ranges, the edit map image |
+| `review` | the whole `review` call, and pure: which moments to look at (findings, drops, cuts, type), changed segment ranges, the edit map image |
 | `start`, `brief/*.md` | `start`: one call from a person's words to the whole brief (the idea, dealt cards, the route's card, the SDK by example, the loop); the words are data, the code only deals and joins (ADR-127) |
 | `watch` | pure + sheets: every second of the film as a viewer meets it (activity, events, dead / flat / repeated / unplanned seconds against EDIT_PLAN.md), loudness, labelled contact sheets |
 | `hear` | the film's sound judged: every `k.audio` call rebuilt by the export's rules, proven against the file, then words buried, hits off their picture, holes, clipping, joins, tone; thresholds set on sounds broken on purpose (`bench/ear_breaks.py`) |
@@ -59,7 +64,7 @@ served by `kinetix.serve` on `http://127.0.0.1`, never `file://`.
 | `media`, `cache`, `paths`, `proc`, `errors` | ffprobe model; content-addressed cache (atomic, locked); locations; subprocesses; `KinetixError` + specific fixes |
 | `sfx` | sound effects synthesised in numpy by name (`sfx:<kind>?seconds=&seed=`), cached WAVs that the preview's media route and the export's mix both resolve (ADR-064) |
 | `score` | `score:tune.json`: a written score read (every mistake named at once) and played by a SoundFont through a numpy sampler; beat i at i * 60 / bpm |
-| `voice`, `talk` | offline narration with word times, lines placed at their second, each line cached; a recording's moments cut tight into one clip |
+| `voice`, `talk` | offline narration with word times, lines placed at their second, each line cached; a recording's moments cut tight into one clip, every cut in measured quiet (ADR-128) |
 | `fetch` | stock media (C3): Pexels/Pixabay (video, photos), Freesound (CC0 sounds), Openverse (CC0/PDM photos and sounds, no key): search (<= 12 licence-checked hits, cached 24 h) -> download by id into `<folder>/assets/<provider>/`, cached by id, a line in CREDITS.txt; keys from env vars only; all network through `request`/`save` (tests replace them with recorded replies; ADR-065) |
 | `reframe` | where the subject is across a clip (faces at 4 Hz from one 640x360 decode, ONE subject followed; where no face, the thickest mass on a light plain background, else the motion centroid, both from the motion thumb; cached by content) and each shot's crop: still at the median, or one eased pan (ADR-068) |
 | `style` | a reference's look as draft defaults (ADR-070): stats (luma spread, chroma, palette) of small frames; the kx_contrast amount solved against the footage (None where its tones barely respond); saturation and pace as clamped ratios |

@@ -1261,6 +1261,8 @@ every 10 ms step on its own sample: it stepped 220 for the 220.5 of 22,050 Hz an
 minute. (3) `K.random('leaf', i)`: words are hashed; every word used to be NaN, so all gave the same numbers. An
 undefined seed is an error. (4) `-` alone rests a bar in any meter. (5) The brief says to escalate (a thing shown a
 third time must change) and to give the lead someone who minds. (6) TOOLBOX.md (every tool and licence), PROMPT.md.
+(7) `api.py` keeps signatures and docs only (2,362 -> 385 lines); bodies live with their ideas; importing the
+registry 0.80 -> 0.19 s; same 25 capabilities and 33 commands, compared by signature and help text.
 Why: the user heard "astronaut" cut to "as" in a film `review` had scored 100. That film's agent cut by hand, but our
 own `talk` was worse: on the same interview 13 of its 16 cuts were inside speech and "everybody" was gone. With
 the clock fixed the old cutter still made 4 such cuts; the new one makes none but at windows typed in unbroken

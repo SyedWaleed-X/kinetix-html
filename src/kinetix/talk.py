@@ -129,7 +129,7 @@ def without(ranges: list[Range], words: list[Word], quiet: np.ndarray) -> tuple[
 def heard(span: Range, quiet: np.ndarray) -> bool:
     """Is there enough sound in it to be a word?"""
     a, b = span
-    return np.count_nonzero(~quiet[round(a / HOP_S) : round(b / HOP_S)]) * HOP_S >= SOUND_S
+    return int((~quiet[round(a / HOP_S) : round(b / HOP_S)]).sum()) * HOP_S >= SOUND_S
 
 
 def segments(ranges: list[Range], fps: Fraction = Fraction(0), at: float = 0.0) -> list[Segment]:

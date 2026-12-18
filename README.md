@@ -211,6 +211,6 @@ captions). They expect a clip at `../wolf.mp4`: use any clip of your own.
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 3
 ```
 
-505 tests with real browser and GPU checks (about 3 minutes on 3 workers). Start with
+Over 740 tests with real browser and GPU checks (about 8 minutes on 3 workers). Start with
 [AGENTS.md](AGENTS.md); engine work also [ENGINE.md](ENGINE.md). Security notes:
 [SECURITY.md](SECURITY.md).
