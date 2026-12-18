@@ -76,11 +76,11 @@ the music's beats and drops in seconds. Press **Space** to play and **Export** f
 | 🥁 **Drafts that cut like an editor** | On beats and drops, speed ramps that hang on the hit, whips only where the footage moves, flow-warped slow motion, a spoken line with the music ducked under it, a title kept off faces. |
 | 🎯 **Type behind the subject** | Rotoscoping (SAM 2.1 + MatAnyone2) and depth (Video Depth Anything) as cached passes: click the subject in the Studio (**O**), get a matte, put the title behind it, pull focus through fog. |
 | 🎨 **Any look you can write** | Transitions, grades and impact frames are GLSL in the edit (the red-ink manga frame is 12 lines); type is HTML/CSS animated per frame. |
-| 🔊 **Sound design without samples** | Impacts, sub drops, risers, whooshes, glitches, braams and sword shings synthesised offline by name (`sfx:braam?seconds=3`). |
+| 🔊 **Sound made here** | 16 effects synthesised by name (`sfx:braam?seconds=3`), a score the agent writes and 128 sampled instruments play, an offline narrator placed to the second. |
 | ⏱️ **Web motion, frame-exact** | The runtime owns time: GSAP, CSS `@keyframes`, `element.animate()`, rAF loops and `Math.random` all follow the frame being rendered. Preview equals export. |
 | 🔍 **A review loop that looks at the real file** | `review` exports only what changed, lints the MP4 a viewer gets (rhythm, dead drops, frozen or black picture, flashes, type contrast, type over faces) and hands back one sheet of the frames that matter. |
 | 📱 **Vertical from horizontal** | 9:16 drafts follow faces (else the subject) shot by shot. |
-| 🆓 **Free stock, zero keys** | `kinetix fetch` searches Wikimedia Commons, the Internet Archive and Openverse: CC0 and public domain only, every file credited. |
+| 🆓 **Free stock, zero keys** | `kinetix fetch` searches Openverse, Wikimedia Commons and the Internet Archive, many things in one call (`gather`). Licences allow commercial use; every file goes into `CREDITS.txt`, and CC BY files must be credited where you publish. |
 | 🤝 **People and agents on one timeline** | One locked, revisioned change log: both can edit at once, nothing is lost, and each one's undo only undoes their own changes. |
 
 ## ⚡ Fast, measured
@@ -131,6 +131,9 @@ uv run kinetix start "what they asked for, in their words" my-edit --media-folde
 The reply is the whole brief: how to find an idea worth watching, the SDK by example, and the loop
 (`gather` what it needs, write `edit.html`, `render-frames`, `review`). `review` exports the film,
 watches every second of the file and says what is dead, repeated, off the beat or unreadable.
+**Never used it before?** Copy [PROMPT.md](PROMPT.md), write what you want in its last part, and send it to your agent.
+[TOOLBOX.md](TOOLBOX.md) lists every model, voice, effect and library inside, with licences.
+
 Every capability is an MCP tool too; errors come back as `{message, fix}` and pictures inline.
 
 ## 🧰 CLI cheat sheet
