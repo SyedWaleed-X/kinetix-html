@@ -53,7 +53,7 @@ def test_the_sdk_card_names_exactly_what_the_runtime_exports() -> None:
         k_methods |= {m.strip() for m in added.group(1).split(",") if m.strip()}
     big_k = {n.split(":")[0].strip() for n in exported.group(1).split(",") if n.strip()}
     big_k = {n.split("//")[0].strip() for n in big_k} - {"", "edit"}
-    internal = {"strict", "hash", "fonts", "declareFonts", "time"}  # not for edit code
+    internal = {"strict", "hash", "mulberry", "fonts", "declareFonts", "time"}  # not for edit code
     assert {m for m in k_methods if f"k.{m}(" not in card} == set(), "k.* missing from §2"
     assert {n for n in big_k - internal if f"K.{n}" not in card} == set(), "K.* missing"
     named = set(re.findall(r"\bK\.([a-zA-Z]+)", card))
