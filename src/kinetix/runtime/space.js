@@ -13,6 +13,7 @@
   const K = window.Kinetix;
   const made = K.edit;
   const rad = (d) => (d * Math.PI) / 180;
+  const seeded = (seed) => K.mulberry((seed * 2654435761) >>> 0);
   const num = (v, name, fallback) => {
     if (v === undefined) return fallback;
     if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${name}: expected a finite number, got ${JSON.stringify(v)}`);
@@ -254,6 +255,16 @@
         bokeh: { mode: 'stream', count: 70, speed: [4, 20], spread: 180, dir: [0, -1, 0], gravity: 0, drag: 0.1,
           life: [5, 9], size: [2.5, 6], streak: 0, hot: 0xffe2b0, cold: 0xffb070, intensity: 0.55, turbulence: 60, blur: 70, box: [W * 2.2, H * 1.6, 1800] },
       };
+      // Added as light: it brightens, never darkens, and leaves alpha alone.
+      const LIGHT = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+        blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+      const quad = (geometry) => { // the -1..1 square each instance places for itself
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
+        geometry.setIndex([0, 1, 2, 2, 1, 3]);
+      };
+      // mesh.time, mesh.progress: a uniform as a checked property.
+      const animated = (mesh, name, uniform, label) => Object.defineProperty(mesh, name,
+        { get: () => uniform.value, set: (v) => { uniform.value = num(v, label, 0); } });
       const rgbOf = (hex) => [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
       function particles(kind, o = {}) {
         const base = PRESETS[kind];
@@ -266,15 +277,13 @@
         const count = Math.round(num(p.count, 'particles count', 0));
         if (!(count > 0 && count <= 200000)) throw new Error(`world.particles count: 1..200000, got ${p.count}`);
         const at3 = at(...triple(p.at ?? [W / 2, H / 2, 0], 'at')), d = triple(p.dir, 'dir'), box = triple(p.box, 'box');
-        // Seeds from the particles' own generator (mulberry32 on `seed`), not Math.random:
+          // Seeds from the particles' own generator, not Math.random:
         // the same edit always throws the same sparks.
-        let s = (num(p.seed, 'particles seed', 1) * 2654435761) >>> 0;
-        const rand = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+        const rand = seeded(num(p.seed, 'particles seed', 1));
         const seeds = new Float32Array(count * 8);
         for (let i = 0; i < seeds.length; i++) seeds[i] = rand();
         const geometry = new THREE.InstancedBufferGeometry();
-        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
-        geometry.setIndex([0, 1, 2, 2, 1, 3]);
+        quad(geometry);
         geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.subarray(0, count * 4), 4));
         geometry.setAttribute('aSeed2', new THREE.InstancedBufferAttribute(seeds.subarray(count * 4), 4));
         geometry.instanceCount = count;
@@ -340,23 +349,17 @@
               vec3 c = mix(hot, cold, smoothstep(0.0, cooling, vU)); // white-hot, then its colour
               gl_FragColor = vec4(c * (a * fade * vEnergy * intensity), 0.0);
             }`,
-          transparent: true, depthWrite: false, depthTest: true,
-          blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-          blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+          ...LIGHT,
         });
         const mesh = new THREE.Mesh(geometry, material);
         mesh.frustumCulled = false; // instances move in the shader: the geometry's bounds mean nothing
-        Object.defineProperty(mesh, 'time', { get: () => material.uniforms.time.value, set: (t) => { material.uniforms.time.value = num(t, 'particles time', 0); } });
+        animated(mesh, 'time', material.uniforms.time, 'particles time');
         scene.add(mesh);
         return mesh;
       }
 
       // ---- forms: footage made 3D, shattered, light written, type by the letter --------------
       // All closed forms of their uniforms (time, progress): seekable like particles.
-      const mulberry = (seed) => {
-        let s = (seed * 2654435761) >>> 0;
-        return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-      };
       // A clip's picture covering a w x h card (uv scale + offset for a 'cover' fit).
       const coverOf = (entry, w, h) => {
         const n = entry.clip.naturalSize, a = n[0] / n[1], b = w / h;
@@ -470,7 +473,7 @@
         const step = num(o.step, 'dust step', 2), w = num(o.w, 'dust w', W), h = num(o.h, 'dust h', H);
         const cols = Math.round(w / step), rows = Math.round(h / step), n = cols * rows;
         if (!(n > 0 && n <= 2500000)) throw new Error(`world.dust: ${n} points; step ${step} is too fine (max 2.5M)`);
-        const rand = mulberry(Math.round(num(o.seed, 'dust seed', 1)));
+        const rand = seeded(Math.round(num(o.seed, 'dust seed', 1)));
         const grid = new Float32Array(n * 2), rnd = new Float32Array(n * 3);
         for (let j = 0, i = 0; j < rows; j++) for (let c = 0; c < cols; c++, i++) {
           grid[i * 2] = (c + 0.5) / cols; grid[i * 2 + 1] = 1 - (j + 0.5) / rows;
@@ -558,7 +561,7 @@
       function shatter(texture, o = {}) {
         const w = num(o.w, 'shatter w', W), h = num(o.h, 'shatter h', H), n = Math.round(num(o.pieces, 'shatter pieces', 120));
         if (!(n >= 2 && n <= 2000)) throw new Error(`world.shatter pieces: 2..2000, got ${o.pieces}`);
-        const rand = mulberry(num(o.seed, 'shatter seed', 7));
+        const rand = seeded(num(o.seed, 'shatter seed', 7));
         const hit = o.at ? [o.at[0] - W / 2, H / 2 - o.at[1]] : [0, 0]; // impact, in the card's plane
         // Seeds denser near the impact: small shards where it broke, big ones far away.
         const seeds = [];
@@ -647,7 +650,7 @@
         const mesh = new THREE.Mesh(geometry, material);
         mesh.frustumCulled = false;
         if (texture.userData.kxVideo) covers.push(() => material.uniforms.cover.value.copy(coverOf(texture.userData.kxVideo, w, h)));
-        Object.defineProperty(mesh, 'time', { get: () => material.uniforms.time.value, set: (t) => { material.uniforms.time.value = num(t, 'shatter time', 0); } });
+        animated(mesh, 'time', material.uniforms.time, 'shatter time');
         scene.add(mesh);
         return mesh;
       }
@@ -688,9 +691,7 @@
               vec3 c = mix(color, vec3(1.0), 0.35 * core + 0.65 * hot) * core * intensity * (1.0 + 2.0 * hot);
               gl_FragColor = vec4(c, 0.0);
             }`,
-          transparent: true, depthWrite: false,
-          blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-          blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+          ...LIGHT,
         });
         mesh.material = material;
         mesh.frustumCulled = false;
@@ -714,13 +715,12 @@
             run += l;
           }
           const g = mesh.geometry;
-          g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3));
-          g.setIndex([0, 1, 2, 2, 1, 3]);
+          quad(g);
           g.setAttribute('aSeg', new THREE.InstancedBufferAttribute(new Float32Array(segs.flatMap((s) => s.slice(0, 4))), 4));
           g.setAttribute('aArc', new THREE.InstancedBufferAttribute(new Float32Array(segs.flatMap((s) => s.slice(4))), 2));
           g.instanceCount = segs.length;
         }));
-        Object.defineProperty(mesh, 'progress', { get: () => material.uniforms.progress.value, set: (p) => { material.uniforms.progress.value = num(p, 'writeOn progress', 0); } });
+        animated(mesh, 'progress', material.uniforms.progress, 'writeOn progress');
         scene.add(mesh);
         return mesh;
       }
