@@ -9,7 +9,8 @@ import pytest
 
 from kinetix import doctor, paths, vendor
 from kinetix.doctor import Check
-from kinetix.vendor import ModelSpec
+from kinetix.proc import run
+from kinetix.vendor import ModelSpec, RepoSpec
 
 
 def test_manifest_pins_are_exact() -> None:
@@ -115,3 +116,22 @@ def test_an_absent_extra_does_not_turn_its_tier_off() -> None:
     assert doctor.tier_status([have, Check("audio", "whisper", "off", "")])["audio"] == "off"
     broken = Check("audio", "gemini hearing", "warn", "key not usable", extra=True)
     assert doctor.tier_status([have, broken])["audio"] == "warn"
+
+
+def test_an_interrupted_clone_is_finished_by_the_next_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Stopped mid-download it failed for ever after: "remote origin already exists"."""
+    upstream, home = tmp_path / "upstream", tmp_path / "vendor"
+    upstream.mkdir()
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    run(["git", "init", "--quiet"], cwd=upstream)
+    run(["git", *who, "commit", "--quiet", "--allow-empty", "-m", "one"], cwd=upstream)
+    sha = run(["git", "rev-parse", "HEAD"], cwd=upstream).stdout.strip()
+    repo = RepoSpec(name="lib", url=upstream.as_uri(), sha=sha, license="MIT", role="")
+    monkeypatch.setenv(paths.ENV_VENDOR, str(home))
+    (home / "lib").mkdir(parents=True)
+    run(["git", "init", "--quiet"], cwd=home / "lib")  # where the interruption left it
+    run(["git", "remote", "add", "origin", repo.url], cwd=home / "lib")
+    assert vendor.sync_repo(repo) == "cloned"
+    assert vendor.sync_repo(repo) == "already pinned"

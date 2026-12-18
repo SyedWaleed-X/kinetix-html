@@ -145,11 +145,10 @@ def sync_repo(repo: RepoSpec) -> str:
         return "already pinned"
     target = paths.vendor_dir() / repo.name
     target.mkdir(parents=True, exist_ok=True)
-    steps: list[list[str]] = []
-    if head is None:
-        steps += [["git", "init", "--quiet"], ["git", "remote", "add", "origin", repo.url]]
-    steps += [
-        ["git", "fetch", "--quiet", "--depth", "1", "origin", repo.sha],
+    # Every step may follow an interrupted run of itself: no named remote, which can exist already.
+    steps = [
+        ["git", "init", "--quiet"],
+        ["git", "fetch", "--quiet", "--depth", "1", repo.url, repo.sha],
         ["git", "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"],
     ]
     for step in steps:
