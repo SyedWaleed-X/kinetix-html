@@ -12,6 +12,7 @@ browser-touching call is submitted to it through `run`.
 
 from __future__ import annotations
 
+import functools
 import threading
 from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -182,6 +183,17 @@ class Session:
 
         self.run(shutdown)
         self._worker.shutdown(wait=True)
+
+
+def on_browser[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    """Decorates work that opens a page: it runs on the active session's browser thread, or
+    right here (in a one-shot browser) when there is none."""
+
+    @functools.wraps(fn)
+    def dispatched(*args: P.args, **kwargs: P.kwargs) -> R:
+        return ACTIVE.run(fn, *args, **kwargs) if ACTIVE is not None else fn(*args, **kwargs)
+
+    return dispatched
 
 
 @contextmanager

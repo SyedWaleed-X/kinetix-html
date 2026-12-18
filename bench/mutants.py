@@ -175,7 +175,7 @@ MUTANTS = [
            "not a function of its frame|assert"),
     Mutant("probed in the run's own order", "[...probe.keys()].sort((a, b) => b - a)", "[...probe.keys()].sort((a, b) => a - b)",
            f"{PURITY}::test_an_impure_scene_is_an_error_naming_it[css transition]", "DID NOT RAISE"),
-    Mutant("impure segments kept", "                    _forget(jobs)\n                raise", "                    pass\n                raise",
+    Mutant("impure segments kept", "            _forget(watching, missing)\n        raise", "            pass\n        raise",
            f"{PURITY}::test_an_impure_scene_is_an_error_naming_it[counter]", "must not stay in the cache",
            "kinetix/export.py"),
     # V11-12: words, time, names.

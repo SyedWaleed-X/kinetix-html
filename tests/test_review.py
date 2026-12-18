@@ -148,16 +148,15 @@ def test_an_unchanged_export_keeps_its_file_and_a_missing_one_is_spliced(edit: P
 
 
 def test_moments_put_findings_first_and_cap_each_rule() -> None:
-    picked = review.pick_moments(
+    marks = review.Marks(
         frames=3000,
-        window=(0, 3000),
         findings=[(f, "drop_mid_shot") for f in range(100, 1300, 100)] + [(2500, "strobe")],
         drops=[100, 200, 900],
         cuts=[50, 400, 800, 1600, 2400],
         cut_names=["#1", "#2", "#3", "#4", "#5"],
         type_spans=[(10, 90)],
-        cap=12,
     )
+    picked = review.pick_moments(marks, (0, 3000), cap=12)
     rules = [m.why for m in picked if m.flagged]
     assert rules.count("finding: drop_mid_shot") == review.PER_RULE
     assert "finding: strobe" in rules
@@ -220,10 +219,8 @@ def test_notes_come_first_and_notes_on_one_frame_share_a_tile() -> None:
     asked = [review.Directive(0, 400, 6, "bigger title", None),
              review.Directive(1, 400, 6, "bigger title", (0.1, 0.6, 0.6, 0.2)),
              review.Directive(2, 900, 9, "slower", None)]  # fmt: skip
-    picked = review.pick_moments(
-        frames=1200, window=(0, 1200), findings=[(401, "strobe")], drops=[], cuts=[],
-        cut_names=[], type_spans=[], directives=asked, cap=3,
-    )  # fmt: skip
+    marks = review.Marks(frames=1200, findings=[(401, "strobe")])
+    picked = review.pick_moments(marks, (0, 1200), asked, cap=3)
     notes = [(m.frame, m.why) for m in picked if m.why.startswith("note")]
     assert notes == [(400, "note #0 #1: bigger title"), (900, "note #2: slower")]
     assert all(m.frame != 401 for m in picked), "a finding a frame from a note adds no tile"
