@@ -235,7 +235,8 @@ def used(path: Path) -> None:
 
 def protected() -> set[Path]:
     """The segments of the current export of every output: the newest export memo per out
-    path names them. Pruning those would make the next one-change re-export a full one."""
+    path names them. Pruning those would make the next one-change re-export a full one. And
+    numba's compiled files (1 MB), which are only safe whole (`ears._librosa`)."""
     newest: dict[str, tuple[float, list[str]]] = {}
     for memo in (paths.cache_dir() / "exports").glob("*.json"):
         try:
@@ -246,7 +247,8 @@ def protected() -> set[Path]:
             continue  # a torn or foreign memo protects nothing (and is itself prunable)
         if when >= newest.get(out, (-1.0, []))[0]:
             newest[out] = (when, [str(s) for s in saved.get("segments", [])])
-    return {Path(s).resolve() for _, segments in newest.values() for s in segments}
+    compiled = (f.resolve() for f in (paths.cache_dir() / "numba").rglob("*") if f.is_file())
+    return {Path(s).resolve() for _, segments in newest.values() for s in segments}.union(compiled)
 
 
 @dataclass(frozen=True, slots=True)

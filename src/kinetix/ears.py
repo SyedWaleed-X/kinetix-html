@@ -9,10 +9,13 @@ from __future__ import annotations
 import gc
 import importlib
 import importlib.util
+import sys
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from importlib.metadata import version
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -20,11 +23,11 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from kinetix import vendor
+from kinetix import cache, vendor
 from kinetix.errors import KinetixError
 from kinetix.media import ffmpeg
 from kinetix.peaks import spaced_top
-from kinetix.proc import run_bytes
+from kinetix.proc import run_bytes, try_lock
 
 AUDIO_FIX = "uv sync --extra audio"
 SAMPLE_RATE = 22050  # librosa's native analysis rate; beat tracking gains nothing above it
@@ -122,7 +125,7 @@ def sub_drops(
     samples: Samples, downbeats: npt.NDArray[np.float64]
 ) -> tuple[list[float], list[float]]:
     """(firm, soft) drop times: downbeats where the sub band enters (see SUB_RISE_*)."""
-    librosa: Any = importlib.import_module("librosa")
+    librosa = _librosa()
     hop = 220
     spec = np.abs(librosa.stft(samples, n_fft=2048, hop_length=hop))
     freqs = librosa.fft_frequencies(sr=SAMPLE_RATE, n_fft=2048)
@@ -350,14 +353,8 @@ def _to_frames(times_s: npt.ArrayLike, fps: Fraction, frames: int) -> list[int]:
     return sorted({int(i) for i in indices if 0 <= i < frames})
 
 
-def listen(src: Path, fps: Fraction, frames: int) -> Ears:
-    """Beat/onset/energy analysis of ``src`` on the video frame grid."""
-    if not available():
-        raise KinetixError("audio tier is not installed", fix=AUDIO_FIX)
-    librosa: Any = importlib.import_module("librosa")
-    samples = decode_mono(src)
-    if samples.size == 0:
-        raise KinetixError(f"{src.name}: audio stream decoded to zero samples")
+def _tracked(librosa: Any, samples: Samples) -> tuple[Any, Any, float, Any]:  # noqa: ANN401
+    """librosa's onsets (s), how strong each is, the tempo, and the beats on it (s)."""
     strength = librosa.onset.onset_strength(y=samples, sr=SAMPLE_RATE)
     peaks = librosa.onset.onset_detect(onset_envelope=strength, sr=SAMPLE_RATE)
     onsets = librosa.frames_to_time(peaks, sr=SAMPLE_RATE)
@@ -372,6 +369,43 @@ def listen(src: Path, fps: Fraction, frames: int) -> Ears:
     _, beats = librosa.beat.beat_track(
         onset_envelope=pulse, sr=SAMPLE_RATE, bpm=tempo, tightness=400, units="time"
     )
+    return onsets, weights, tempo, beats
+
+
+def _librosa() -> Any:  # noqa: ANN401 (a module)
+    """librosa, its numba functions compiled once for this install, by one process.
+
+    numba saves what it compiles for the next process, and two processes saving at once leave a
+    file that crashes Python on every later run: four first uses in parallel broke a fresh
+    install 3 times of 3 (2026-12-18), and an agent's first calls are parallel. So the first
+    process to come compiles everything `_tracked` needs while the others wait."""
+    versions = [version(name) for name in ("librosa", "numba", "numpy")]
+    home = cache.folder("numba") / cache.key_of("numba", sys.prefix, versions)
+    numba: Any = importlib.import_module("numba")
+    numba.config.CACHE_DIR = str(home)  # read as librosa is first imported
+    librosa: Any = importlib.import_module("librosa")
+    ready = home / "ready"
+    if not ready.is_file():
+        home.mkdir(exist_ok=True)
+        with (home / "lock").open("a+b") as held:
+            while not try_lock(held.fileno()):
+                time.sleep(0.05)
+            if not ready.is_file():
+                clicks = np.zeros(8 * SAMPLE_RATE, np.float32)
+                clicks[:: SAMPLE_RATE // 2] = 1.0
+                _tracked(librosa, clicks)
+                ready.touch()
+    return librosa
+
+
+def listen(src: Path, fps: Fraction, frames: int) -> Ears:
+    """Beat/onset/energy analysis of ``src`` on the video frame grid."""
+    if not available():
+        raise KinetixError("audio tier is not installed", fix=AUDIO_FIX)
+    samples = decode_mono(src)
+    if samples.size == 0:
+        raise KinetixError(f"{src.name}: audio stream decoded to zero samples")
+    onsets, weights, tempo, beats = _tracked(_librosa(), samples)
     energy = frame_energy(samples, fps, frames)
     coarse = frame_energy(samples, DROP_GRID, max(1, round(samples.size / SAMPLE_RATE * DROP_GRID)))
 

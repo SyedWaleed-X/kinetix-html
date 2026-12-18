@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import sys
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -18,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from kinetix import cache
 from kinetix.errors import KinetixError, page_start_error
+from kinetix.proc import try_lock
 from kinetix.serve import serve
 
 if TYPE_CHECKING:
@@ -167,22 +167,6 @@ GPU_CACHES = frozenset(
 _PRUNE_WAIT_S = 2.0
 
 
-def _try_lock(handle: int) -> bool:
-    """An OS lock on an open file: released by the OS when its process dies, however it dies."""
-    try:
-        if sys.platform == "win32":
-            import msvcrt
-
-            msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
-    return True
-
-
 @contextmanager
 def profile_slot(*, skip: frozenset[int] = frozenset()) -> Generator[Path]:
     """The first profile folder no other process (or browser of this one) is using."""
@@ -191,7 +175,7 @@ def profile_slot(*, skip: frozenset[int] = frozenset()) -> Generator[Path]:
         if number in skip:
             continue
         with (root / f"{number}.lock").open("a+b") as held:
-            if not _try_lock(held.fileno()):
+            if not try_lock(held.fileno()):
                 continue
             yield root / str(number)
             return  # closing the file releases the lock

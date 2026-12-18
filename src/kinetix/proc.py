@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
@@ -160,3 +161,19 @@ def feed(cmd: Sequence[str], chunks: Iterable[bytes], *, timeout: float = 1800.0
             return Result(EXIT_TIMEOUT, "", f"timed out after {timeout:.0f}s: {cmd[0]}")
         errlog.seek(0)
         return Result(code, "", errlog.read().decode("utf-8", errors="replace"))
+
+
+def try_lock(handle: int) -> bool:
+    """An OS lock on an open file: released by the OS when its process dies, however it dies."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True

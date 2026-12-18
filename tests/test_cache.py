@@ -1,6 +1,7 @@
 """V11-14b: the content cache across processes, torn files and a budget (F-17, F-18)."""
 
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -106,3 +107,25 @@ def test_pictures_survive_a_non_ascii_folder(tmp_path: Path) -> None:
     sheet.write_image(target, picture)
     back = sheet.read_image(target)
     assert back is not None and np.array_equal(back, picture)
+
+
+LISTENER = """
+from kinetix import ears
+librosa = ears._librosa()
+import numpy as np
+clicks = np.zeros(8 * ears.SAMPLE_RATE, np.float32); clicks[:: ears.SAMPLE_RATE // 2] = 1
+print(len(ears._tracked(librosa, clicks)[3]))
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(importlib.util.find_spec("librosa") is None, reason="uv sync --extra audio")
+def test_the_first_four_listeners_of_a_fresh_install_leave_it_working(tmp_path: Path) -> None:
+    """Compiling at the same moment, they left numba files that crash Python ever after."""
+    env = os.environ | {paths.ENV_HOME: str(tmp_path)}
+    run = [sys.executable, "-c", LISTENER]
+    first = [subprocess.Popen(run, env=env, stdout=subprocess.PIPE, text=True) for _ in range(4)]
+    heard = [(p.communicate()[0].strip(), p.returncode) for p in first]
+    later = subprocess.run(run, env=env, capture_output=True, text=True, check=False)
+    assert heard == [("15", 0)] * 4  # a beat per click after the first
+    assert (later.stdout.strip(), later.returncode) == ("15", 0)

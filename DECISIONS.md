@@ -1263,6 +1263,10 @@ undefined seed is an error. (4) `-` alone rests a bar in any meter. (5) The brie
 third time must change) and to give the lead someone who minds. (6) TOOLBOX.md (every tool and licence), PROMPT.md.
 (7) `api.py` keeps signatures and docs only (2,362 -> 385 lines); bodies live with their ideas; importing the
 registry 0.80 -> 0.19 s; same 25 capabilities and 33 commands, compared by signature and help text.
+(8) A fresh install is a first-class case: a `beats` tier (Beat This! had been installed by hand on one machine), the
+README's three setup commands, NVIDIA named where it is needed, sam3 and SAM2Matting no longer cloned (unused).
+(9) One process compiles librosa's numba functions, into our cache, while others wait (`ears._librosa`): four first
+uses at once left files that crashed Python on every later run, 3 times of 3, and an agent's first calls are parallel.
 Why: the user heard "astronaut" cut to "as" in a film `review` had scored 100. That film's agent cut by hand, but our
 own `talk` was worse: on the same interview 13 of its 16 cuts were inside speech and "everybody" was gone. With
 the clock fixed the old cutter still made 4 such cuts; the new one makes none but at windows typed in unbroken
