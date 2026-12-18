@@ -154,7 +154,7 @@ uv run kinetix --help                              # everything else
 The core editor needs no models. Add them for the bigger looks:
 
 ```bash
-uv sync --extra all                  # + torch (CUDA / MPS / CPU): rotoscoping, depth, lyrics
+uv sync --extra all                  # + torch (CUDA / MPS / CPU): rotoscoping, depth, lyrics, voice
 uv run kinetix models --download     # model weights, sha256-verified
 ```
 

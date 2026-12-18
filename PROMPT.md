@@ -3,6 +3,9 @@
 Copy the block, fill in the last part, send it to any agent that can run commands on this computer. Anything left blank
 is the agent's to decide. One sloppy sentence is enough.
 
+First time on this computer? Set it up once (README, Quick start), then get the voices, instruments and AI models:
+`uv sync --extra all`, `uv run kinetix setup-vendor` and `uv run kinetix models --download`. `uv run kinetix doctor` says what is still missing.
+
 ```text
 Make me a video with KinetixHTML. The editor is in: <PATH TO kinetix-html>
 
