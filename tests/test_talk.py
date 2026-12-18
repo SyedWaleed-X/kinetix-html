@@ -1,6 +1,6 @@
-"""Talk made tight (ADR-126): fillers and stutters dropped, pauses cut, each cut in the quietest
-10 ms near the word edge, words re-timed to the edit; and end to end on real speech with known
-pauses (Kokoro lines 1 s apart: the cut edit must lose ~that air and keep every word)."""
+"""Talk made tight (ADR-126, ADR-128): fillers and stutters dropped, pauses cut, no cut ever inside
+a word however wrong the transcript is, words re-timed to the edit; and end to end on real speech
+with known pauses (Kokoro lines 1 s apart: the cut edit loses that air and no word)."""
 
 from __future__ import annotations
 
@@ -20,25 +20,76 @@ from kinetix.errors import KinetixError
 def test_fillers_and_a_stutters_first_copy_go() -> None:
     words = [("So", 0.0, 0.2), ("um,", 0.3, 0.5), ("I", 0.6, 0.7), ("I", 0.8, 0.9),
              ("think", 1.0, 1.3), ("Uh.", 1.4, 1.5), ("I", 3.0, 3.1)]  # fmt: skip
-    kept, dropped = talk.kept_words(words)
-    assert [w[0] for w in kept] == ["So", "I", "think", "I"] and dropped == 3
+    kept, cut = talk.kept_words(words)
+    assert [w[0] for w in kept] == ["So", "I", "think", "I"]
+    assert [w[:2] for w in cut] == [("um,", 0.3), ("I", 0.6), ("Uh.", 1.4)]
     # a repeat after a real pause is not a stutter
-    assert talk.kept_words([("no", 0, 0.2), ("no", 1.0, 1.2)])[1] == 0
+    assert talk.kept_words([("no", 0, 0.2), ("no", 1.0, 1.2)])[1] == []
 
 
-def test_runs_join_close_words_pad_and_clamp() -> None:
-    words = [("a", 1.0, 1.2), ("b", 1.4, 1.6), ("c", 3.0, 3.3), ("d", 3.35, 3.5)]
-    assert talk.runs(words, max_gap=0.3, pad=0.1, lo=0.95, hi=3.55) == [(0.95, 1.7), (2.9, 3.55)]
-    # padding that would overlap merges the ranges rather than playing audio twice
-    assert talk.runs(words[:3], max_gap=0.1, pad=0.8, lo=0, hi=9) == [(0.2, 3.3 + 0.8)]
+def _recording(seconds: float, sounds: list[tuple[float, float]], rate: int = 22_050) -> np.ndarray:
+    """Room noise at -50 dB with speech-loud sound at the given times."""
+    rng = np.random.default_rng(1)
+    level = np.full(int(seconds * rate), 0.003)
+    for a, b in sounds:
+        level[round(a * rate) : round(b * rate)] = 0.1
+    return (level * rng.standard_normal(len(level))).astype(np.float32)
 
 
-def test_snap_moves_an_edge_into_the_silence_never_past_its_end() -> None:
-    rms = np.ones(400)
-    rms[95:98] = 0.0  # silence at 0.95-0.97 s: the cut takes the quiet step nearest the edge
-    rms[205] = 0.0  # and at 2.05 s
-    assert talk.snap([(1.0, 2.0)], rms, pad=0.08) == [(0.97, 2.05)]
-    assert talk.snap([(1.0, 1.5)], np.ones(400), pad=0.08) == [(1.0, 1.5)]  # flat: edges stay
+def test_the_loudness_clock_does_not_drift() -> None:
+    """10 ms of 22,050 Hz is 220.5 samples: stepping 220 put a sound at 180 s 0.4 s early."""
+    curve = talk.rms_curve(_recording(200, [(180.0, 180.5)]), 22_050)
+    loud = np.flatnonzero(curve > 0.05)
+    assert loud[0] * talk.HOP_S == pytest.approx(180.0, abs=0.011)
+    assert loud[-1] * talk.HOP_S == pytest.approx(180.49, abs=0.011)
+
+
+def test_no_cut_lands_in_a_word_however_wrong_its_times_are() -> None:
+    """Four minutes of words with known edges, their transcript times up to 0.3 s off."""
+    rng = np.random.default_rng(7)
+    words, t = [], 1.0
+    while t < 238:
+        length = float(rng.uniform(0.12, 0.5))
+        words.append((t, t + length))
+        t += length + float(rng.choice([0.04, 0.12, 0.6, 1.2]))
+    rms = talk.rms_curve(_recording(240, words), 22_050)
+    said = []
+    for i, (a, b) in enumerate(words):
+        off = rng.uniform(-0.3, 0.3, 2)
+        said.append((f"w{i}", a + off[0], max(a + off[0] + 0.05, b + off[1])))
+    segs, _, _ = talk.tighten(said, rms, [(0.5, 60.2), (100, 239)], 0.3, 0.08, Fraction(60))
+    edges = [t for s in segs for t in (s.src, s.end)]
+    inside = [t for t in edges for a, b in words if a + 0.01 < t < b - 0.01]
+    assert len(segs) > 50 and inside == []
+    asked = [w for w in words if 0.5 < w[0] < 60 or 100 < w[0] < 238]
+    lost = [
+        w for w in asked if not any(s.src <= w[0] + 0.01 and w[1] - 0.01 <= s.end for s in segs)
+    ]
+    assert lost == []
+
+
+def test_a_window_typed_mid_word_grows_to_keep_the_word_whole() -> None:
+    rms = talk.rms_curve(_recording(10, [(2.0, 2.6), (2.7, 3.4), (5.0, 5.5)]), 22_050)
+    said = [("one", 2.0, 2.6), ("two", 2.7, 3.4), ("three", 5.0, 5.5)]
+    segs, moved, _ = talk.tighten(said, rms, [(2.2, 3.2)], 0.3, 0.08, Fraction(100))
+    assert [w[0] for w in moved] == ["one", "two"] and len(segs) == 1
+    assert segs[0].src < 2.01 and segs[0].end > 3.39
+
+
+def test_a_filler_goes_whole_or_stays() -> None:
+    sounds = [(1.0, 1.5), (1.6, 1.9), (2.0, 2.5), (2.5, 2.8), (2.8, 3.3)]
+    rms = talk.rms_curve(_recording(5, sounds), 22_050)
+    said = [
+        ("so", 1.0, 1.5),
+        ("um", 1.55, 1.95),
+        ("we", 2.0, 2.5),
+        ("uh", 2.5, 2.8),
+        ("go", 2.8, 3.3),
+    ]
+    segs, _, cut = talk.tighten(said, rms, [(0.5, 4.0)], 0.3, 0.08, Fraction(1000))
+    # "um" stands between two silences and goes; "uh" runs into both neighbours and stays
+    assert cut == 1 and len(segs) == 2
+    assert 1.5 <= segs[0].end <= 1.6 and 1.9 <= segs[1].src <= 2.0 and segs[1].end > 3.29
 
 
 def test_segments_lay_ranges_end_to_end_and_map_times() -> None:
@@ -83,20 +134,17 @@ def test_real_speech_loses_its_pauses_and_keeps_its_words(tmp_path: Path) -> Non
 
 
 def test_a_pause_whisper_hid_inside_a_word_is_cut_from_the_audio() -> None:
-    rms = np.ones(600)  # 6 s of speech...
-    rms[200:320] = 0.0  # ...with 1.2 s of silence at 2.0-3.2 s that whisper's words cover
-    got = talk.silences([(0.5, 5.5)], rms, max_gap=0.3, pad=0.08)
-    assert got == [(0.5, 2.1), (3.1, 5.5)]  # the 50 ms smoothing narrows the pause by 20 ms a side
-    assert talk.silences([(0.5, 5.5)], np.ones(600), 0.3, 0.08) == [(0.5, 5.5)]  # none: kept
-    short = np.ones(600)
-    short[200:220] = 0.0  # 0.2 s: a breath, under max_gap: kept
-    assert talk.silences([(0.5, 5.5)], short, 0.3, 0.08) == [(0.5, 5.5)]
+    quiet = np.zeros(600, bool)  # 6 s of speech...
+    quiet[200:320] = True  # ...with 1.2 s of silence at 2.0-3.2 s that whisper's words cover
+    got = [x for r in talk.speech(quiet, 0.5, 5.5, 0.3, 0.08) for x in r]
+    assert got == pytest.approx([0.5, 2.08, 3.12, 5.5])
+    quiet[220:] = False  # 0.2 s: a breath, under max_gap: kept
+    assert talk.speech(quiet, 0.5, 5.5, 0.3, 0.08) == [(0.5, 5.5)]
     # the floor is the window's: digital silence elsewhere in the file must not hide its pauses
     noisy = np.full(3000, 1.0)
-    noisy[:2000] = 1e-6  # a silent minute before the talk
-    noisy[2500 : 2500 + 600] = 1.0
-    noisy[2700:2740] = 0.1  # a 0.4 s pause 20 dB under the talk, over a room-noise floor
-    assert len(talk.silences([(25.0, 29.9)], noisy, 0.3, 0.08)) == 2
+    noisy[:2000] = 1e-6  # a silent stretch before the talk
+    noisy[2700:2760] = 0.1  # a 0.6 s pause 20 dB under the talk, over a room-noise floor
+    assert np.flatnonzero(talk.quiet_steps(noisy, 25.0, 29.9)[2000:]).tolist() == [*range(700, 760)]
     # the word spanning the cut keeps its start's segment
     segs = talk.segments([(0.5, 2.1), (3.1, 5.5)])
     assert talk.word_in_edit(segs, 1.9, 3.0) == (1.4, 1.6)
@@ -113,15 +161,17 @@ def test_windows_are_read_in_playing_order_and_a_bad_one_is_named() -> None:
 
 def test_a_later_moment_can_open_the_clip_and_its_words_follow_it() -> None:
     words = [("early", 1.0, 1.4), ("um", 1.5, 1.6), ("line", 1.71, 2.0), ("hook", 8.0, 8.5)]
-    rms = np.ones(1000)
+    rms = talk.rms_curve(_recording(10, [w[1:] for w in words]), 22_050)
     segs, moved, dropped = talk.tighten(
-        words, rms, [(7.0, 9.0), (0.5, 3.0)], 0.3, 0.1, Fraction(10)
+        words, rms, [(7.0, 9.0), (0.5, 3.0)], 0.3, 0.1, Fraction(100)
     )
     # the hook first, then the early line with its "um" (1.5-1.6 s) cut out of the sound
-    assert [(s.src, s.end) for s in segs] == [(7.9, 8.6), (0.9, 1.5), (1.6, 2.1)]
-    assert [s.at for s in segs] == pytest.approx([0.0, 0.7, 1.3])
+    assert [x for s in segs for x in (s.src, s.end)] == pytest.approx(
+        [7.9, 8.6, 0.9, 1.49, 1.61, 2.1], abs=0.021
+    )
     assert [w for w, _, _ in moved] == ["hook", "early", "line"] and dropped == 1
-    assert moved[0][1] == pytest.approx(0.1) and moved[1][1] == pytest.approx(0.8)
+    assert moved[0][1] == pytest.approx(0.1, abs=0.02)
+    assert moved[1][1] == pytest.approx(0.8, abs=0.02)
     with pytest.raises(KinetixError, match="no words between 4 and 6 s"):
         talk.tighten(words, rms, [(4.0, 6.0)], 0.3, 0.1, Fraction(10))
 
