@@ -13,6 +13,13 @@ from kinetix.errors import KinetixError
 from kinetix.proc import require, run
 
 FFMPEG_FIX = "install ffmpeg, then check with: uv run kinetix doctor"
+
+
+def ffmpeg(*arguments: str) -> list[str]:
+    """An ffmpeg command line that prints nothing but errors."""
+    return [require("ffmpeg", fix=FFMPEG_FIX), "-v", "error", *arguments]
+
+
 # r_frame_rate (the stream's base rate) and avg_frame_rate disagreeing by more than this
 # means timestamps are irregular: the file is variable-frame-rate and needs a CFR conform.
 _VFR_TOLERANCE = 0.005
@@ -63,6 +70,13 @@ class MediaInfo:
     size_bytes: int
     video: VideoStream | None
     audio: AudioStream | None
+
+    def picture(self) -> VideoStream:
+        """The video stream, or an error naming the file that has none."""
+        if self.video is None:
+            name = Path(self.path).name
+            raise KinetixError(f"{name} has no video stream", fix="pass a video file")
+        return self.video
 
 
 def _rate(text: object) -> Fraction | None:

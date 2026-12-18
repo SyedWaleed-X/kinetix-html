@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import gc
 import itertools
-import json
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -31,8 +30,8 @@ import numpy as np
 
 from kinetix import cache, media, paths, proxy, vendor
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import feed, require, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import feed, run_bytes
 
 if TYPE_CHECKING:
     import torch
@@ -288,10 +287,9 @@ def levels(video: Path, start: int, frames: int, size: tuple[int, int]) -> list[
     width = LEVEL_WIDTH
     height = max(2, round(width * size[1] / size[0] / 2) * 2)
     chosen = "+".join(rf"eq(n\,{k})" for k in picks)  # a filtergraph comma, escaped
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video), "-vf",
+    cmd = ffmpeg("-i", str(video), "-vf",
            f"select={chosen},scale={width}:{height}:flags=area", "-fps_mode", "passthrough",
-           "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]  # fmt: skip
+           "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1")  # fmt: skip
     raw = run_bytes(cmd, timeout=120.0)
     if len(raw) != len(picks) * width * height:
         raise KinetixError(f"decoded {len(raw)} bytes of {video.name}, wanted {len(picks)} frames")
@@ -308,14 +306,8 @@ def levels(video: Path, start: int, frames: int, size: tuple[int, int]) -> list[
 def depth(src: Path, start: int, end: int, cuts: list[int]) -> Depth:
     """Depth video for clip frames [start, end) of ``src``; ``cuts`` from the analysis."""
     info = media.probe(src)
-    if info.video is None:
-        raise KinetixError(f"{src.name} has no video stream", fix="pass a video file")
     built = proxy.build_proxy(info)
-    end = built.frames if end <= 0 else min(end, built.frames)
-    if not 0 <= start < end:
-        raise KinetixError(
-            f"empty range {start}..{end}", fix=f"use 0 <= start < end <= {built.frames}"
-        )
+    start, end = built.span(start, end)
     spans = shot_spans(start, end, cuts)
     size = model_size(built.width, built.height)
     manifest = vendor.load_manifest()
@@ -323,10 +315,10 @@ def depth(src: Path, start: int, end: int, cuts: list[int]) -> Depth:
     key = cache.key_of("depth", DEPTH_VERSION, info.sha256, built.height, spans, size, weights)
     out, meta = cache.entry("depth", key, ".mp4"), cache.entry("depth", key, ".json")
     if out.is_file() and meta.is_file():
-        saved = json.loads(meta.read_text(encoding="utf-8"))
-        saved.pop("levels", None)  # always read back from the video itself
+        # levels: always read back from the video itself
         found = levels(out, start, end - start, (built.width, built.height))
-        return replace(Depth(**saved, cache_hit=False), cache_hit=True, levels=found)
+        saved = cache.read_json(meta)
+        return Depth(**(saved | {"cache_hit": True, "levels": found}))
 
     vendor.require_tier(REPOS, MODEL_FILES, DEPTH_FIX)
     import torch
@@ -364,8 +356,6 @@ def depth(src: Path, start: int, end: int, cuts: list[int]) -> Depth:
         peak_vram_mb=int(stats.get("peak_vram_mb", 0)),
         cache_hit=False,
     )
-    with cache.atomic_output(meta) as tmp_meta:
-        saved = {k: v for k, v in asdict(result_depth).items() if k != "cache_hit"}
-        tmp_meta.write_text(json.dumps(saved), encoding="utf-8")
+    cache.write_json(meta, asdict(result_depth))
     found = levels(out, start, end - start, (built.width, built.height))
     return replace(result_depth, levels=found)

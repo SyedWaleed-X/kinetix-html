@@ -16,7 +16,6 @@ after the subject frame by frame lags it and drifts inside the shot (bench/refra
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -25,10 +24,9 @@ import numpy as np
 
 from kinetix import cache, director, faces, media, timeline
 from kinetix import proxy as proxies
-from kinetix.errors import KinetixError
 from kinetix.eyes import gray_frames
-from kinetix.media import FFMPEG_FIX, MediaInfo
-from kinetix.proc import require, stream_stdout
+from kinetix.media import MediaInfo, ffmpeg
+from kinetix.proc import stream_stdout
 from kinetix.timeline import Json
 
 REFRAME_VERSION = 6  # cache key: 2 = faces sized to the subject, 3 = mass, 6 = light only
@@ -84,10 +82,9 @@ def follow(samples: Sequence[Sequence[tuple[float, float]]], window: float) -> l
 
 
 def _face_samples(source: Path, step: int) -> list[list[tuple[float, float]]]:
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     w, h = DECODE
     # select keeps every step-th source frame by its number; passthrough keeps them unique.
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(source)]
+    cmd = ffmpeg("-i", str(source))
     cmd += ["-vf", f"select='not(mod(n\\,{step}))',scale={w}:{h}", "-fps_mode", "passthrough"]
     cmd += ["-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     samples = []
@@ -169,13 +166,11 @@ def thumb_centres(thumb: Path) -> tuple[list[float | None], list[float | None]]:
 
 def subject_path(info: MediaInfo, thumb: Path, window: float) -> list[float]:
     """The subject's centre x (0..1 of the frame) on every frame of the clip, cached."""
-    if info.video is None:
-        raise KinetixError(f"{Path(info.path).name} has no video to reframe")
     key = cache.key_of("reframe", REFRAME_VERSION, info.sha256, round(window, 4))
     entry = cache.entry("reframe", key, ".json")
     if entry.is_file():
-        return json.loads(entry.read_text(encoding="utf-8"))
-    step = max(1, round(float(info.video.fps) / REFRAME_HZ))
+        return cache.read_json(entry)
+    step = max(1, round(float(info.picture().fps) / REFRAME_HZ))
     mass, motion = thumb_centres(thumb)
     followed = follow(_face_samples(Path(info.path), step), window)
     path: list[float] = []
@@ -186,8 +181,7 @@ def subject_path(info: MediaInfo, thumb: Path, window: float) -> list[float]:
         x = face if face is not None else mass[frame] if mass[frame] is not None else moved
         last = x if x is not None else last
         path.append(round(last, 4))
-    with cache.atomic_output(entry) as tmp:
-        tmp.write_text(json.dumps(path), encoding="utf-8")
+    cache.write_json(entry, path)
     return path
 
 

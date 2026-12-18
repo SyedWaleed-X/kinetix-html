@@ -259,9 +259,8 @@ def speak(text: str, voice: str = "af_heart", speed: float = 1.0, gap: float = 0
         }
         with cache.atomic_output(wav) as tmp:
             _write_wav(tmp, mono)
-        with cache.atomic_output(meta) as tmp:
-            tmp.write_text(json.dumps(record), "utf-8")
-    record = json.loads(meta.read_text("utf-8"))
+        cache.write_json(meta, record)
+    record = cache.read_json(meta)
     return Spoken(
         wav=wav,
         words=[(t, a, b) for t, a, b in record["words"]],
@@ -295,8 +294,7 @@ def voice(
         )
     path = cache.copied(str(spoken.wav), out)
     side = target.with_suffix(".captions.json")
-    with cache.atomic_output(side) as tmp:
-        tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")
+    cache.write_json(side, [asdict(p) for p in found])
     speaking = sum(line.end_s - line.start_s for line in spoken.lines)  # placed lines leave gaps
     count = len(spoken.words)
     pace = f"{count / max(speaking, 1e-6):.1f} words/s; 2.5-3.2 reads best"

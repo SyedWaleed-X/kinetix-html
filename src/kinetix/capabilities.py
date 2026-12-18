@@ -122,12 +122,16 @@ def mirror_signature(
 
     Typer and the MCP SDK both derive their interface (options / JSON schema) by inspecting
     a function's signature. The generated wrappers take **kwargs, so without this they
-    would expose no parameters at all. Annotations are still text (`kinetix.api` postpones them)
-    and name primitives only: anything else is a KeyError here.
+    would expose no parameters at all. `kinetix.api` postpones its annotations, so they are
+    text: they name primitives, and anything else is a KeyError here.
     """
+
+    def typed(parameter: inspect.Parameter) -> inspect.Parameter:
+        kind = parameter.annotation
+        return parameter.replace(annotation=PRIMITIVES[kind] if isinstance(kind, str) else kind)
+
     signature = inspect.signature(capability.func)
-    own = [p.replace(annotation=PRIMITIVES[p.annotation]) for p in signature.parameters.values()]
-    parameters = [*own, *extra]
+    parameters = [*map(typed, signature.parameters.values()), *extra]
     mirrored = signature.replace(parameters=parameters, return_annotation=returns)
     # setattr: these dunders exist on every function object but not on the Callable protocol.
     setattr(wrapper, "__signature__", mirrored)  # noqa: B010

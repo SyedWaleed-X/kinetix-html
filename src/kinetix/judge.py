@@ -3,7 +3,6 @@ itself, judged by the rules in `taste` from what the MP4 really holds."""
 
 from __future__ import annotations
 
-import json
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -101,11 +100,10 @@ def _type_samples(source: Path, plan: export.Plan) -> list[dict[str, Any]]:
             (paths.cache_dir() / plate).unlink()  # measured: the plate has done its job
         for i in missing:
             mine = [m for m in measured if m["frame"] // per == i]
-            with cache.atomic_output(entries[i]) as tmp:
-                tmp.write_text(json.dumps(mine), encoding="utf-8")
+            cache.write_json(entries[i], mine)
     samples: list[dict[str, Any]] = []
     for i in sorted(entries):
-        samples += json.loads(entries[i].read_text(encoding="utf-8"))
+        samples += cache.read_json(entries[i])
     return samples
 
 

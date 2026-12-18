@@ -10,7 +10,6 @@ them as one clip, because a matte, a depth pass and a face track all want one co
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from dataclasses import asdict, dataclass
@@ -292,7 +291,7 @@ def talk(
         raise KinetixError(f"talk: out must be a {wanted} path, not {out!r}",
                            fix=f"out='my-edit/talk{wanted}'")  # fmt: skip
     seen = analyze(src, words=True)
-    full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+    full = cache.read_json(Path(seen.path))
     fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
     words = [(w["text"], float(w["start_frame"] / fps), float(w["end_frame"] / fps))
              for w in full.get("words") or []]  # fmt: skip
@@ -302,8 +301,7 @@ def talk(
     phrases = captions.phrases_of(moved, max_chars)
     record = {"segments": [asdict(s) for s in segs], "captions": [asdict(p) for p in phrases]}
     plan = target.with_suffix(".json")
-    with cache.atomic_output(plan) as tmp:
-        tmp.write_text(json.dumps(record, separators=(",", ":")), "utf-8")
+    cache.write_json(plan, record)
     with cache.atomic_output(target) as tmp:
         bake(Path(src), segs, tmp, picture)
     source_s = round(sum(b - a for a, b in asked), 3)

@@ -13,12 +13,11 @@ Models are loaded one at a time and released before returning.
 from __future__ import annotations
 
 import gc
-import json
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -249,14 +248,8 @@ def rotoscope(
 ) -> Matte:
     """Alpha matte for clip frames [start, end) of ``src``, seeded by clicks on frame ``start``."""
     info = media.probe(src)
-    if info.video is None:
-        raise KinetixError(f"{src.name} has no video stream", fix="pass a video file")
     built = proxy.build_proxy(info)
-    end = built.frames if end <= 0 else min(end, built.frames)
-    if not 0 <= start < end:
-        raise KinetixError(
-            f"empty range {start}..{end}", fix=f"use 0 <= start < end <= {built.frames}"
-        )
+    start, end = built.span(start, end)
     if not include:
         raise KinetixError(
             "no points on the subject", fix="pass include='x,y' (0..1) on the subject"
@@ -266,8 +259,8 @@ def rotoscope(
     key = cache.key_of("matte", ROTO_VERSION, info.sha256, start, end, include, exclude, weights)
     out, meta = cache.entry("mattes", key, ".mp4"), cache.entry("mattes", key, ".json")
     if out.is_file() and meta.is_file():
-        saved = json.loads(meta.read_text(encoding="utf-8"))
-        return replace(Matte(**saved, cache_hit=False), cache_hit=True)
+        saved = cache.read_json(meta)
+        return Matte(**(saved | {"cache_hit": True}))
 
     vendor.require_tier(REPOS, MODEL_FILES, ROTO_FIX)
     release_clicks()  # one CUDA model at a time: a Studio's click model goes first
@@ -300,7 +293,5 @@ def rotoscope(
         peak_vram_mb=int(stats.get("peak_vram_mb", 0)),
         cache_hit=False,
     )
-    with cache.atomic_output(meta) as tmp_meta:
-        saved = {k: v for k, v in asdict(matte).items() if k != "cache_hit"}
-        tmp_meta.write_text(json.dumps(saved), encoding="utf-8")
+    cache.write_json(meta, asdict(matte))
     return matte

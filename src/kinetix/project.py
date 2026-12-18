@@ -360,11 +360,9 @@ def proxy_height(edit_height: int) -> int:
 def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
     """What the runtime needs to decode ``source`` frame by frame, for an edit this tall."""
     info = media.probe(source)
-    if info.video is None:
-        raise KinetixError(f"{source.name} has no video stream", fix="pass a video file")
     proxy = build_proxy(info, height=proxy_height(edit_height))
     stream = Path(proxy.path)
-    matrix, primaries, transfer, full = info.video.color
+    matrix, primaries, transfer, full = info.picture().color
     return {
         # Content key: changes exactly when footage, format or colour reading changes (a
         # segment rendered under the old colour reading must not be reused).
@@ -383,7 +381,7 @@ def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
         "fps": [proxy.fps_num, proxy.fps_den],
         "size": stream.stat().st_size,
         # offsets: byte offset of each frame; keys: frames decoding can start at.
-        **json.loads(Path(proxy.index).read_text(encoding="utf-8")),
+        **cache.read_json(Path(proxy.index)),
     }
 
 

@@ -21,8 +21,8 @@ import numpy as np
 from kinetix import cache
 from kinetix.errors import KinetixError
 from kinetix.eyes import Shot
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import run_bytes
 from kinetix.proxy import Proxy, decodable
 
 SHEET_VERSION = 3  # 2: labels on a dimmed strip
@@ -106,8 +106,7 @@ def proxy_tiles(proxy: Proxy, frames: list[int], width: int = 0) -> np.ndarray:
         decoded += skip + 1
     width = width or TILE_WIDTH
     height = round(width * proxy.height / proxy.width / 2) * 2
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
+    cmd = ffmpeg("-f", "h264", "-i", "pipe:0")
     cmd += ["-vf", f"scale={width}:{height}:flags=area", "-f", "rawvideo", "-pix_fmt", "bgr24"]
     raw = run_bytes([*cmd, "pipe:1"], stdin=b"".join(parts), timeout=300.0)
     count = len(raw) // (width * height * 3)
@@ -125,9 +124,8 @@ def seek_time(frame: int, fps: Fraction) -> float:
 
 
 def seek_command(path: Path, frame: int, fps: Fraction) -> list[str]:
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     start = f"{seek_time(frame, fps):.6f}"
-    return [ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", start, "-i", str(path)]
+    return ffmpeg("-ss", start, "-i", str(path))
 
 
 def seek_tiles(

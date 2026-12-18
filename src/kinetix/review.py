@@ -453,10 +453,9 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     memo = _review_key(source)
     before: list[str] = []
     if memo.is_file():
-        before = list(json.loads(memo.read_text(encoding="utf-8")))
+        before = list(cache.read_json(memo))
     changed = changed_ranges(before, plan.segments, plan.segment_frames, frames)
-    with cache.atomic_output(memo) as tmp:
-        tmp.write_text(json.dumps(plan.segments), encoding="utf-8")
+    cache.write_json(memo, plan.segments)
 
     picture_key = cache.key_of("export-picture", plan.segments)
     columns = 4 if plan.width >= plan.height else 6
@@ -521,8 +520,7 @@ def review(edit: str, start: int = 0, end: int = 0) -> Review:
     boxes = judge.type_boxes(judged.samples, fps)
     type_path = cache.entry("lint", cache.key_of("type-boxes", boxes), ".json")
     if not type_path.is_file():
-        with cache.atomic_output(type_path) as tmp:
-            tmp.write_text(json.dumps(boxes, separators=(",", ":")), encoding="utf-8")
+        cache.write_json(type_path, boxes)
     plan_file = source.parent / PLAN_FILE
     intent = plan_file.read_text(encoding="utf-8") if plan_file.is_file() else ""
     return Review(

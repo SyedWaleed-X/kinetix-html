@@ -12,7 +12,6 @@ decision; the agent makes it and styles it by word (K.captionInto writes data-w)
 
 from __future__ import annotations
 
-import json
 import math
 import time
 from collections.abc import Iterable
@@ -196,7 +195,7 @@ def captions(
         notes.append(f"heard by {heard.heard_by}{sent}: confirm the words before painting them")
     else:
         seen = analyze(src, words=True)
-        full = json.loads(Path(seen.path).read_text(encoding="utf-8"))
+        full = cache.read_json(Path(seen.path))
         fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
         words = [Word(**w) for w in full.get("words") or []]
         frames, stamp = seen.frames, seen.path
@@ -209,8 +208,7 @@ def captions(
     found = phrases(window, fps, max_chars=max_chars)
     key = cache.key_of("captions", stamp, first, last, max_chars)
     path = cache.entry("captions", key, ".json")
-    with cache.atomic_output(path) as tmp:
-        tmp.write_text(json.dumps([asdict(p) for p in found], separators=(",", ":")), "utf-8")
+    cache.write_json(path, [asdict(p) for p in found])
     return Captions(
         path=cache.copied(str(path), out) if out else str(path),
         phrase_count=len(found),

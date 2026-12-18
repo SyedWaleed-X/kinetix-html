@@ -16,7 +16,6 @@ Every threshold was set on sounds broken on purpose (bench/ear_breaks.py: 13 fil
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import wave
@@ -33,8 +32,8 @@ from scipy.sparse import csr_array
 from kinetix import cache, media, sfx, watch
 from kinetix.errors import KinetixError
 from kinetix.export import EDGE_FADE_S
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import run_bytes
 
 RATE = 48_000
 Word = tuple[float, float, str]  # start s, end s, text (lyrics.Heard.words)
@@ -96,7 +95,7 @@ def spoken(placed: Sequence[Placed]) -> list[Word]:
     words: list[Word] = []
     for p in placed:
         beside = (p.path.with_suffix(".captions.json"), p.path.with_suffix(".json"))
-        said = next((json.loads(f.read_text("utf-8")) for f in beside if f.is_file()), [])
+        said = next((cache.read_json(f) for f in beside if f.is_file()), [])
         phrases = said.get("captions", []) if isinstance(said, dict) else said
         last = p.start + (p.length if p.length is not None else math.inf)
         words += [
@@ -116,7 +115,7 @@ def decode(src: Path, seconds: float = 0.0) -> np.ndarray:
             if (file.getframerate(), file.getsampwidth(), file.getnchannels()) == (RATE, 2, 2):
                 raw = file.readframes(file.getnframes())
                 return np.frombuffer(raw, "<i2").reshape(-1, 2).T.astype(np.float32) / 32768
-    cmd = [require("ffmpeg", fix=FFMPEG_FIX), "-v", "error"]
+    cmd = ffmpeg()
     cmd += ["-t", f"{seconds:.3f}"] if seconds else []
     cmd += ["-i", str(src), "-vn", "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"]
     return np.frombuffer(run_bytes(cmd), np.float32).reshape(-1, 2).T.copy()

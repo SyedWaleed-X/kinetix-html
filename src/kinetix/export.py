@@ -28,8 +28,8 @@ from typing import TYPE_CHECKING, Any
 from kinetix import artefact, cache, mp4, paths, project, session, sfx
 from kinetix import proxy as proxy_pass
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import feed, require, run, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import feed, run, run_bytes
 
 if TYPE_CHECKING:  # playwright costs ~0.3 s to import: only pay for it when a page opens
     import numpy as np
@@ -302,7 +302,7 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pa
     memo = _memo(project.fingerprint(edit, exclude=out), bitrate)
     earlier_notes: list[str] = []
     if memo.is_file():
-        saved: dict[str, Any] = json.loads(memo.read_text(encoding="utf-8"))
+        saved: dict[str, Any] = cache.read_json(memo)
         earlier_notes = list(saved.get("notes", []))
         unchanged = saved["media"] == _file_states(edit, saved["sources"])
         if unchanged and all(Path(p).is_file() for p in saved["segments"]):
@@ -328,8 +328,7 @@ def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pa
         # Advice comes from rendering; an all-cached export keeps what the last render said.
         "notes": [*resumed, *made.hints] if rendered else earlier_notes,
     }
-    with cache.atomic_output(memo) as tmp:
-        tmp.write_text(json.dumps(plan), encoding="utf-8")
+    cache.write_json(memo, plan)
     for used in plan["segments"]:
         cache.used(Path(used))  # reused ones too: in use now, whatever their age
     return plan, rendered, made, memo
@@ -380,7 +379,7 @@ def auto_bitrate(width: int, height: int, fps: float) -> int:
 def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
     cache.folder("segments")  # the page uploads into it by name
     late_memo = _late(edit)
-    late = json.loads(late_memo.read_text(encoding="utf-8")) if late_memo.is_file() else []
+    late = cache.read_json(late_memo) if late_memo.is_file() else []
     with served(edit) as (page, browser, info, server):
         described = _page_call(page, "n => window.__kinetix.plan(n)", _segment_frames(info))
         closure = project.closure(edit, server, described, late, out)
@@ -440,8 +439,7 @@ def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
             finally:
                 done.set()
             if report.get("colorSpace"):
-                with cache.atomic_output(made_by) as tmp:
-                    tmp.write_text(json.dumps(report["colorSpace"]), encoding="utf-8")
+                cache.write_json(made_by, report["colorSpace"])
             if report.get("lost"):
                 return _Pass({}, len(jobs), str(report["lost"]["message"]), browser)
             if not report.get("colorSpace"):
@@ -464,8 +462,7 @@ def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
         # plan is (it knows the path from here).
         after = [p for p in server.record.files if p not in planned and not p.startswith("/__")]
         if set(after) - set(late):
-            with cache.atomic_output(late_memo) as tmp:
-                tmp.write_text(json.dumps(sorted({*late, *after})), encoding="utf-8")
+            cache.write_json(late_memo, sorted({*late, *after}))
         changed = list(server.record.changed)
     if changed:  # frames drawn before and after it hold different bytes
         if ran:
@@ -483,7 +480,7 @@ def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
         "moved": described["moved"],
         "sources": assets,
         "media": _file_states(edit, assets),
-        "full_range": bool(json.loads(made_by.read_text(encoding="utf-8")).get("fullRange")),
+        "full_range": bool(cache.read_json(made_by).get("fullRange")),
     }
     return _Pass(plan, len(jobs), "", browser, **ran)
 
@@ -573,8 +570,7 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     limiter += f",afade=t=out:st={max(0.0, last - EDGE_FADE_S):.6f}:d={EDGE_FADE_S}"
     mixed = f"{labels}amix=inputs={len(tracks)}:normalize=0,{limiter}[mix]"
     graph = ";".join([*chains, mixed])
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph]
+    cmd = ffmpeg("-y", *inputs, "-filter_complex", graph)
     # -t: audio longer than the picture is cut at the last frame.
     cmd += ["-map", "[mix]", "-c:a", "aac", "-b:a", "192k", "-t", f"{info['frames'] / rate:.6f}"]
     with cache.atomic_output(out) as tmp:
@@ -594,10 +590,9 @@ def _segment_bytes(segments: list[str]) -> Iterator[bytes]:
 def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
     """Segments -> one MP4. Video bytes are streamed into ffmpeg's stdin (no joined temp
     file); audio, if any, is the cached mix. Both streams are copied, never re-encoded."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     info = plan["info"]
     # A raw H.264 stream carries no timestamps; -framerate tells the demuxer the grid.
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "h264"]
+    cmd = ffmpeg("-y", "-f", "h264")
     cmd += ["-framerate", f"{info['fps'][0]}/{info['fps'][1]}", "-i", "pipe:0"]
     if plan["audio"]:
         cmd += [
@@ -644,7 +639,7 @@ def check_written(path: Path) -> None:
     record = written(path)
     if not record.is_file():
         return
-    expected = json.loads(record.read_text(encoding="utf-8"))
+    expected = cache.read_json(record)
     fps = Fraction(expected["fps"][0], expected["fps"][1])
     fix = f"export the edit again (the file changed since it was exported): {path}"
     mp4.check_grid(path, int(expected["frames"]), fps, fix=fix)
@@ -704,11 +699,9 @@ def finish(done: Rendered) -> Export:
             mp4.check_grid(done.out, info["frames"], fps, fix="uv run kinetix doctor")
             flaws = _flaws(done, plan, watching.result())
         plan |= {"out": _out_state(done.out), "flaws": [asdict(flaw) for flaw in flaws]}
-        with cache.atomic_output(done.memo) as tmp:
-            tmp.write_text(json.dumps(plan), encoding="utf-8")
+        cache.write_json(done.memo, plan)
         # inspect_frames holds this file to the same check later (by its path).
-        with cache.atomic_output(written(done.out)) as tmp:
-            tmp.write_text(json.dumps({"frames": info["frames"], "fps": info["fps"]}), "utf-8")
+        cache.write_json(written(done.out), {"frames": info["frames"], "fps": info["fps"]})
     else:  # never reuse an out.mp4 unchecked: the index read costs milliseconds
         fix = f'delete "{done.out}" and export again'
         mp4.check_grid(done.out, info["frames"], fps, fix=fix)
@@ -796,8 +789,7 @@ def _check_swatches(out: Path, size: tuple[int, int]) -> None:
     """Known pixels of the canary, read from its MP4."""
     import numpy as np
 
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-v", "error", "-i", str(out), "-vf", "select=eq(n\\,30)"]
+    cmd = ffmpeg("-i", str(out), "-vf", "select=eq(n\\,30)")
     raw = run_bytes([*cmd, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
     image = np.frombuffer(raw, np.uint8).reshape(size[1], size[0], 3)
     for name, x, y, want in _SWATCHES:

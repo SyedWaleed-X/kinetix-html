@@ -77,7 +77,7 @@ GENERIC_FOLDER_NAMES = frozenset({"clips", "footage", "media", "video", "videos"
 
 
 def _footage(summary: ClipSummary) -> director.Footage:
-    full = json.loads(Path(summary.analysis).read_text(encoding="utf-8"))
+    full = cache.read_json(Path(summary.analysis))
     return director.Footage(
         name=summary.name,
         fps=Fraction(int(full["fps"][0]), int(full["fps"][1])),
@@ -96,7 +96,7 @@ def _music(clips: list[ClipSummary]) -> director.Music | None:
     tracks = [c for c in clips if c.kind == "audio" and c.analysis and c.beat_count]
     if tracks:
         clip = max(tracks, key=lambda c: c.duration_s)
-        full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+        full = cache.read_json(Path(clip.analysis))
         beats, drops = tuple(full["beats_s"]), tuple(full["drops_s"])
         rises = director.drop_rises(full["energy"], float(full["grid_hz"]), drops)
         return director.Music(clip.name, clip.duration_s, beats, drops, rises)
@@ -106,7 +106,7 @@ def _music(clips: list[ClipSummary]) -> director.Music | None:
     if not videos:
         return None
     clip = videos[0]
-    full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+    full = cache.read_json(Path(clip.analysis))
     rate = float(Fraction(int(full["fps"][0]), int(full["fps"][1])))
     audio = full["audio"]
     beats = tuple(b / rate for b in audio["beat_frames"])
@@ -149,11 +149,10 @@ def palette(sources: list[Path]) -> tuple[Rgb, Rgb]:
     memo = cache.entry("palette", cache.key_of("palette", 1, PALETTE_FRAMES,
                                                [b.path for b in built]), ".json")  # fmt: skip
     if memo.is_file():
-        (r0, g0, b0), (r1, g1, b1) = json.loads(memo.read_text(encoding="utf-8"))
+        (r0, g0, b0), (r1, g1, b1) = cache.read_json(memo)
         return (r0, g0, b0), (r1, g1, b1)
     found = style.palette_of(_samples(sources))
-    with cache.atomic_output(memo) as tmp:
-        tmp.write_text(json.dumps(found), encoding="utf-8")
+    cache.write_json(memo, found)
     return found
 
 
@@ -234,7 +233,7 @@ def _voice(
     if best is None or best[0] < MIN_VOICE_WORDS:
         return None, [], ""
     _, clip, heard = best
-    full = json.loads(Path(heard.path).read_text(encoding="utf-8"))
+    full = cache.read_json(Path(heard.path))
     fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
     said = captions.phrases([ears.Word(**w) for w in full["words"]], fps)
     shots = [(s["start"] / float(fps), s["end"] / float(fps)) for s in full["shots"]]
@@ -355,7 +354,7 @@ def draft(
 
 
 def _shot_lengths(edit_dir: Path) -> list[float]:
-    doc = json.loads((edit_dir / DATA_FILE).read_text(encoding="utf-8"))
+    doc = cache.read_json(edit_dir / DATA_FILE)
     starts = [*sorted(float(c["at"]) for c in doc["cuts"]), doc["frames"] / director.EDIT_FPS]
     return [b - a for a, b in itertools.pairwise(starts)]
 
@@ -363,7 +362,7 @@ def _shot_lengths(edit_dir: Path) -> list[float]:
 def _compare_takes(pages: list[Path], target: Path) -> Path:
     """One sheet for choosing: per take, a strip of its cuts over the whole edit (the rhythm
     at a glance) above its frames at the same edit seconds (what each take shows there)."""
-    docs = [json.loads((p.parent / DATA_FILE).read_text(encoding="utf-8")) for p in pages]
+    docs = [cache.read_json(p.parent / DATA_FILE) for p in pages]
     frames = min(int(d["frames"]) for d in docs)
     moments = [round(frames * (k + 0.5) / COMPARE_MOMENTS) for k in range(COMPARE_MOMENTS)]
     spec = ",".join(str(f) for f in moments)

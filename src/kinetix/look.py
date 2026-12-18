@@ -3,7 +3,6 @@ grid, and where the faces are in them."""
 
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -12,8 +11,8 @@ from kinetix import cache, export, media, project, sheet
 from kinetix import proxy as proxies
 from kinetix.errors import KinetixError
 from kinetix.faces import MODEL, Face, detect
-from kinetix.media import FFMPEG_FIX, MediaInfo, VideoStream
-from kinetix.proc import require, run_bytes
+from kinetix.media import MediaInfo, VideoStream, ffmpeg
+from kinetix.proc import run_bytes
 from kinetix.proxy import Proxy
 
 
@@ -40,12 +39,11 @@ def _look_source(src: str, height: int = 720) -> tuple[MediaInfo, VideoStream, P
     directly by seeking (a fresh export: proxying 20 minutes to look at 9 frames took 58 s);
     otherwise build the proxy, whose CFR conform is what makes VFR frame indices exact."""
     info = media.probe(Path(src))
-    if info.video is None:
-        raise KinetixError(f"{Path(src).name} has no video stream", fix="pass a video file")
+    video = info.picture()
     proxy = proxies.cached_proxy(info, height=height)
-    if proxy is None and info.video.vfr:
+    if proxy is None and video.vfr:
         proxy = proxies.build_proxy(info, height=height)
-    return info, info.video, proxy
+    return info, video, proxy
 
 
 def _frame_png(src: str, frame: int, height: int = 720) -> FrameImage:
@@ -76,11 +74,10 @@ def _frame_png(src: str, frame: int, height: int = 720) -> FrameImage:
         )
     out = cache.entry("inspect", cache.key_of("inspect", proxy.path, frame), ".png")
     if not out.is_file():
-        ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
         # The bytes from the frame's keyframe through the frame, decoded in order; the
         # frame is the `skip`-th one out. No seeking, so no off-by-one from timestamps.
         data, skip = proxies.decodable(proxy, frame, frame + 1)
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
+        cmd = ffmpeg("-f", "h264", "-i", "pipe:0")
         cmd += ["-vf", f"select=eq(n\\,{skip})", "-fps_mode", "passthrough", "-frames:v", "1"]
         png = run_bytes(
             [*cmd, "-f", "image2pipe", "-c:v", "png", "pipe:1"], stdin=data, timeout=60.0
@@ -172,14 +169,13 @@ def faces(src: str, frames: str) -> Faces:
         key = cache.key_of("faces", MODEL, info.sha256, proxy.path if proxy else "", frame)
         memo = cache.entry("faces", key, ".json")
         if memo.is_file():
-            boxes = [Face(**f) for f in json.loads(memo.read_text(encoding="utf-8"))]
+            boxes = [Face(**f) for f in cache.read_json(memo)]
         else:
             shot = _frame_png(src, frame)
             image = sheet.read_image(Path(shot.path))
             if image is None:
                 raise KinetixError(f"cannot read frame {frame} of {Path(src).name}")
             boxes = detect(image)
-            with cache.atomic_output(memo) as tmp:
-                tmp.write_text(json.dumps([asdict(b) for b in boxes]), encoding="utf-8")
+            cache.write_json(memo, [asdict(b) for b in boxes])
         found.append(FrameFaces(frame, round(frame / float(video.fps), 4), boxes))
     return Faces(found, round(time.perf_counter() - started, 3))

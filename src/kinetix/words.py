@@ -46,13 +46,10 @@ def _heard(src: Path, model_name: str) -> list[tuple[float, float, str]]:
     key = cache.key_of("studio-words", WORDS_VERSION, info.sha256, model_name)
     out = cache.entry("analysis", key, ".words.json")
     if out.is_file():
-        return [
-            (float(a), float(b), str(w)) for a, b, w in json.loads(out.read_text(encoding="utf-8"))
-        ]
+        return [(float(a), float(b), str(w)) for a, b, w in cache.read_json(out)]
     said = ears.transcribe(src, GRID, model_name=model_name)
     found = [(w.start_frame / 100, w.end_frame / 100, w.text.strip()) for w in said.words]
-    with cache.atomic_output(out) as tmp:
-        tmp.write_text(json.dumps(found), encoding="utf-8")
+    cache.write_json(out, found)
     return found
 
 
@@ -144,7 +141,7 @@ def load(folder: Path) -> dict:
     path = folder / WORDS_FILE
     if not path.is_file():
         return {"source": "", "words": []}
-    return json.loads(path.read_text(encoding="utf-8"))
+    return cache.read_json(path)
 
 
 def _stamp(t: float) -> str:

@@ -25,8 +25,8 @@ import numpy as np
 
 from kinetix import cache, mp4
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run_bytes, stream_stdout
+from kinetix.media import ffmpeg
+from kinetix.proc import run_bytes, stream_stdout
 
 WIDTH, HEIGHT = 160, 90
 BATCH = 64  # frames per read: 0.9 MB
@@ -71,10 +71,9 @@ class BrokenPicture(KinetixError):
 
 def _decoder(source: list[str], width: int, height: int) -> list[str]:
     """ffmpeg turning ``source`` (its input arguments) into small gray frames on stdout."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     # No deblocking and a cheap scaler: the same verdicts for 1.4 s instead of 2.0 s on 2,700
     # 1080p frames. Hardware decode is slower here (NVDEC 3.4-4.2 s: one engine, read back).
-    cmd = [ffmpeg, "-v", "error", "-skip_loop_filter", "all", *source, "-map", "0:v:0"]
+    cmd = ffmpeg("-skip_loop_filter", "all", *source, "-map", "0:v:0")
     cmd += ["-vf", f"scale={width}:{height}:flags=fast_bilinear,format=gray"]
     return [*cmd, "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
 
@@ -347,8 +346,7 @@ def _picture(
 
 
 def _sound(path: Path) -> list[Flaw]:
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-v", "error", "-vn", "-i", str(path), "-map", "0:a:0", "-ac", "2"]
+    cmd = ffmpeg("-vn", "-i", str(path), "-map", "0:a:0", "-ac", "2")
     peak = np.zeros(2)
     with stream_stdout([*cmd, "-f", "s16le", "pipe:1"]) as pipe:
         while raw := pipe.read(1 << 20):

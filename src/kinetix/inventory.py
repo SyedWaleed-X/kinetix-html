@@ -71,7 +71,7 @@ def audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
     key = cache.key_of("audio-analysis", ANALYZER_VERSION, "sections", info.sha256)
     out = cache.entry("analysis", key, ".json")
     if out.is_file():
-        full = json.loads(out.read_text(encoding="utf-8"))
+        full = cache.read_json(out)
     elif ears.available():
         steps = max(1, round(info.duration_s * AUDIO_GRID))
         heard = ears.listen(source, AUDIO_GRID, steps)
@@ -87,8 +87,7 @@ def audio_summary(source: Path, name: str, notes: list[str]) -> ClipSummary:
             "drops_s": [b / AUDIO_GRID.numerator for b in heard.drop_frames],
             "energy": heard.energy,
         }
-        with cache.atomic_output(out) as tmp:
-            tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
+        cache.write_json(out, full)
     else:
         notes.append(f"{name}: audio tier not installed, beats skipped (fix: {ears.AUDIO_FIX})")
     beats: list[float] = full["beats_s"] if full else []
@@ -202,7 +201,7 @@ def music_beats(file: Path) -> tuple[list[float], list[float], float]:
     clip = audio_summary(file, file.name, [])
     if not clip.analysis:
         return [], [], 1.0
-    full = json.loads(Path(clip.analysis).read_text(encoding="utf-8"))
+    full = cache.read_json(Path(clip.analysis))
     return [round(b, 4) for b in full["beats_s"]], list(full["energy"]), float(full["grid_hz"])
 
 

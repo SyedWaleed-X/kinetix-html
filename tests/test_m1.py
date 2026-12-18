@@ -44,8 +44,8 @@ def test_proxy_keyframes_are_where_the_index_says_and_it_is_cached(
     from kinetix.proxy import build_proxy, read_index
 
     cpu = next(spec for spec in hardware.CANDIDATES if spec.name == "libx264")
-    first = build_proxy(media.probe(clip), height=180, encoder=cpu if software else None)
-    assert not first.cache_hit and first.frames == CLIP_FRAMES and first.height == 180
+    first = build_proxy(media.probe(clip), height=178, encoder=cpu if software else None)
+    assert not first.cache_hit and first.frames == CLIP_FRAMES and first.height == 178
     ffprobe = which("ffprobe")
     assert ffprobe
     shown = ["-show_entries", "packet=flags", "-of", "csv=p=0"]
@@ -59,7 +59,7 @@ def test_proxy_keyframes_are_where_the_index_says_and_it_is_cached(
     gaps = [b - a for a, b in zip([*keys], [*keys[1:], CLIP_FRAMES], strict=True)]
     assert index.keys == keys and keys[0] == 0 and max(gaps) <= hardware.PROXY_GOP, keys
     assert len(index.offsets) == CLIP_FRAMES
-    again = build_proxy(media.probe(clip), height=180, encoder=cpu if software else None)
+    again = build_proxy(media.probe(clip), height=178, encoder=cpu if software else None)
     assert again.cache_hit and again.path == first.path
 
 

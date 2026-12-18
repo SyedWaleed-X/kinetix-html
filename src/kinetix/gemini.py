@@ -235,7 +235,6 @@ def hear(audio: Path, audio_sha: str, models: tuple[str, ...] = ()) -> Heard:
             status = err.status
             continue
         memo = _memo(audio_sha, model)
-        with cache.atomic_output(memo) as tmp:
-            tmp.write_text(json.dumps(words), encoding="utf-8")
+        cache.write_json(memo, words)
         return Heard(words, model, round(time.perf_counter() - started, 2), tried)
     raise GeminiError("every model", status, "; ".join(tried) or "no models listed")

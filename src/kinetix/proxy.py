@@ -16,20 +16,20 @@ from __future__ import annotations
 import bisect
 import functools
 import itertools
-import json
 import mmap
 import re
 import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 
 from kinetix import cache, hardware
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX, MediaInfo
+from kinetix.media import FFMPEG_FIX, MediaInfo, ffmpeg
 from kinetix.proc import require, run, run_bytes
 
 PROXY_VERSION = 6  # bump when the format or encode settings change: part of the cache key
@@ -71,6 +71,18 @@ class Proxy:
     note: str  # why a fallback was taken; empty on the fast path
     cache_hit: bool
 
+    @property
+    def fps(self) -> Fraction:
+        return Fraction(self.fps_num, self.fps_den)
+
+    def span(self, start: int, end: int) -> tuple[int, int]:
+        """A caller's frames [start, end), held to the clip: end <= 0 means its last frame."""
+        end = self.frames if end <= 0 else min(end, self.frames)
+        if not 0 <= start < end:
+            fix = f"use 0 <= start < end <= {self.frames}"
+            raise KinetixError(f"empty range {start}..{end}", fix=fix)
+        return start, end
+
 
 @functools.cache
 def _detected_encoder(ffmpeg: str) -> hardware.EncoderSpec:
@@ -84,30 +96,40 @@ def _even(value: int) -> int:
     return value - value % 2  # 4:2:0 chroma needs even dimensions
 
 
+@dataclass(frozen=True, slots=True)
+class _Files:
+    """One proxy on disk."""
+
+    stream: Path
+    index: Path
+    thumb: Path
+    audio: Path  # empty when the source has no sound
+    meta: Path  # the Proxy itself, as JSON: written last
+
+    def cached(self) -> tuple[Proxy | None, str]:
+        """The proxy these files hold, or None and what is wrong with them ("": not built)."""
+        if not all(file.is_file() for file in (self.stream, self.index, self.thumb, self.meta)):
+            return None, ""
+        damage = _damage(self)
+        return (None, damage) if damage else (Proxy(**cache.read_json(self.meta)), "")
+
+
+def _files(key: str) -> _Files:
+    suffixes = (".h264", ".idx.json", ".thumb.mp4", ".m4a", ".json")
+    return _Files(*(cache.entry("proxy", key, suffix) for suffix in suffixes))
+
+
 def _command(
-    ffmpeg: str,
-    info: MediaInfo,
-    spec: hardware.EncoderSpec,
-    size: tuple[int, int],
-    outputs: tuple[Path, Path, Path],
-    *,
-    gpu_decode: bool,
+    info: MediaInfo, spec: hardware.EncoderSpec, size: tuple[int, int], out: _Files, *, gpu: bool
 ) -> list[str]:
-    video = info.video
-    if video is None:
-        raise KinetixError(f"{Path(info.path).name} has no video stream")
-    width, height = size
-    thumb_w, thumb_h = THUMB
-    stream, thumb, audio = outputs
-    head = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
-    # CFR conform on both video outputs: duplicates/drops frames so VFR sources land on an
-    # exact frame grid, the same grid for the proxy and its thumb.
-    cfr = ["-fps_mode", "cfr", "-r", f"{video.fps_num}/{video.fps_den}"]
-    if gpu_decode:
+    """One ffmpeg pass writing stream, thumb and audio; ``gpu``: decode and scale there too."""
+    video = info.picture()
+    (width, height), (thumb_w, thumb_h) = size, THUMB
+    if gpu:
         # -threads 1: the hardware decodes, so CPU frame threads add nothing, but each one
         # reserves NVDEC surfaces. On a 16-thread CPU a 1080p H.264 stream asks for 39 > the
         # 32-surface limit and cuvidCreateDecoder fails with CUDA_ERROR_INVALID_VALUE.
-        head += ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-threads", "1"]
+        decode = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-threads", "1"]
         # Frames stay in VRAM from NVDEC through scale_cuda into NVENC; only the tiny thumb
         # is downloaded.
         graph = (
@@ -116,19 +138,23 @@ def _command(
         )
         encode = ["-c:v", spec.name, *spec.proxy_args]  # no -pix_fmt: CUDA nv12 surfaces
     else:
+        decode = []
         graph = (
             f"[0:v:0]split=2[a][b];[a]scale={width}:{height}:flags=bicubic[p];"
             f"[b]scale={thumb_w}:{thumb_h}:flags=area,format=gray[t]"
         )
         encode = spec.proxy_ffmpeg_args()
-    head += ["-i", info.path, "-filter_complex", graph]
+    # CFR conform on both video outputs: duplicates/drops frames so VFR sources land on an
+    # exact frame grid, the same grid for the proxy and its thumb.
+    cfr = ["-fps_mode", "cfr", "-r", f"{video.fps_num}/{video.fps_den}"]
     aud = ["-bsf:v", "h264_metadata=aud=insert"]
-    head += ["-map", "[p]", *encode, *cfr, *aud, "-f", "h264", str(stream)]
     lossless = ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"]
-    head += ["-map", "[t]", *lossless, *cfr, str(thumb)]
+    command = ffmpeg("-y", *decode, "-i", info.path, "-filter_complex", graph)
+    command += ["-map", "[p]", *encode, *cfr, *aud, "-f", "h264", str(out.stream)]
+    command += ["-map", "[t]", *lossless, *cfr, str(out.thumb)]
     if info.audio is not None:
-        head += ["-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "160k", str(audio)]
-    return head
+        command += ["-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "160k", str(out.audio)]
+    return command
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +198,7 @@ def scan(stream: Path) -> tuple[FrameIndex, str]:
 
 
 def read_index(proxy: Proxy) -> FrameIndex:
-    saved = json.loads(Path(proxy.index).read_text(encoding="utf-8"))
+    saved = cache.read_json(Path(proxy.index))
     return FrameIndex(saved["offsets"], saved["keys"], Path(proxy.path).stat().st_size)
 
 
@@ -187,41 +213,30 @@ def decodable(proxy: Proxy, first: int, last: int) -> tuple[bytes, int]:
 
 
 def _key(info: MediaInfo, height: int, forced: str) -> str:
-    video = info.video
-    if video is None:
-        raise KinetixError(f"{Path(info.path).name} has no video stream")
     return cache.key_of(
-        "proxy", PROXY_VERSION, info.sha256, _even(min(height, video.height)), forced
+        "proxy", PROXY_VERSION, info.sha256, _even(min(height, info.picture().height)), forced
     )
 
 
-def _damage(stream: Path, index: Path, thumb: Path, meta: Path) -> str:
+def _damage(files: _Files) -> str:
     """Why a cached proxy cannot be trusted ("" when it can). A crash or a full disk can
     leave a truncated stream: served as-is, an export "succeeded" over frames that were no
     longer there. The stream must reach past its last indexed frame start."""
     try:
-        offsets: list[int] = json.loads(index.read_text(encoding="utf-8"))["offsets"]
-        json.loads(meta.read_text(encoding="utf-8"))
+        offsets: list[int] = cache.read_json(files.index)["offsets"]
+        cache.read_json(files.meta)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return f"unreadable index or metadata ({type(exc).__name__})"
-    size = stream.stat().st_size
-    if not offsets or size <= offsets[-1]:
-        return (
-            f"stream is {size} bytes, its last frame starts at byte {offsets[-1] if offsets else 0}"
-        )
-    if thumb.stat().st_size == 0:
-        return "empty motion thumb"
-    return ""
+    size, last = files.stream.stat().st_size, offsets[-1] if offsets else 0
+    if not offsets or size <= last:
+        return f"stream is {size} bytes, its last frame starts at byte {last}"
+    return "" if files.thumb.stat().st_size else "empty motion thumb"
 
 
 def cached_proxy(info: MediaInfo, *, height: int = 720) -> Proxy | None:
     """The proxy for ``info`` if one is already built, without building it."""
-    key = _key(info, height, "")
-    paths = [cache.entry("proxy", key, s) for s in (".h264", ".idx.json", ".thumb.mp4")]
-    meta = cache.entry("proxy", key, ".json")
-    if all(p.is_file() for p in paths) and meta.is_file() and not _damage(*paths, meta):
-        return replace(Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True)
-    return None
+    found, _ = _files(_key(info, height, "")).cached()
+    return replace(found, cache_hit=True) if found else None
 
 
 # Proxies being built right now, by name: a page waiting on one is making progress, not
@@ -239,6 +254,44 @@ def _building(key: str, what: str) -> Generator[None]:
         BUILDING.pop(key, None)
 
 
+def _encode(
+    info: MediaInfo, spec: hardware.EncoderSpec, size: tuple[int, int], out: _Files
+) -> tuple[str, str]:
+    """Run the pass, on the GPU when it can: (who decoded, why it was not the GPU)."""
+    note = ""
+    if rotation := info.picture().rotation:
+        note = (
+            f"rotated {rotation} deg: software decode, so the display rotation is "
+            "applied (CUDA frames cannot be rotated on the way in)"
+        )
+    elif spec.kind == "nvenc":
+        done = run(_command(info, spec, size, out, gpu=True), timeout=_ENCODE_TIMEOUT_S)
+        if done.ok:
+            return "gpu", ""
+        # Expected for streams NVDEC cannot decode (e.g. 10-bit H.264, common in anime).
+        note = f"GPU decode unavailable ({done.error_line}); used software decode"
+    done = run(_command(info, spec, size, out, gpu=False), timeout=_ENCODE_TIMEOUT_S)
+    if not done.ok:
+        raise KinetixError(f"proxy encode failed: {done.error_line}")
+    return "software", note
+
+
+def _check_index(index: FrameIndex, expected: int) -> str:
+    """Hold a new proxy's index to its source; a note when its seeks will be slow."""
+    count = len(index.offsets)
+    if abs(count - expected) > max(2, expected // 100):  # frames not delimited (no AUDs)
+        raise KinetixError(
+            f"proxy has {count} indexable frames, source has {expected}",
+            fix="uv run kinetix doctor",
+        )
+    if index.keys[0] != 0:
+        raise KinetixError("proxy does not start with a keyframe", fix="uv run kinetix doctor")
+    gap = max(b - a for a, b in itertools.pairwise([*index.keys, count]))
+    if gap <= 4 * hardware.PROXY_GOP:
+        return ""
+    return f"keyframes up to {gap} frames apart (expected {hardware.PROXY_GOP})"
+
+
 def build_proxy(
     info: MediaInfo, *, height: int = 720, encoder: hardware.EncoderSpec | None = None
 ) -> Proxy:
@@ -247,119 +300,67 @@ def build_proxy(
     ``encoder`` overrides hardware detection; it exists so the CPU fallback can be tested
     on a machine that has a GPU.
     """
-    video = info.video
-    if video is None:
-        raise KinetixError(f"{Path(info.path).name} has no video stream")
-    target_h = _even(min(height, video.height))
-    target_w = _even(round(video.width * target_h / video.height))
+    video = info.picture()
+    size_h = _even(min(height, video.height))
+    size = _even(round(video.width * size_h / video.height)), size_h
     key = _key(info, height, encoder.name if encoder else "")
-    stream = cache.entry("proxy", key, ".h264")
-    index, audio = cache.entry("proxy", key, ".idx.json"), cache.entry("proxy", key, ".m4a")
-    thumb = cache.entry("proxy", key, ".thumb.mp4")
-    meta = cache.entry("proxy", key, ".json")
+    files = _files(key)
     with cache.lock(f"proxy:{key}"):
-        damaged = ""
-        if stream.is_file() and index.is_file() and thumb.is_file() and meta.is_file():
-            damaged = _damage(stream, index, thumb, meta)
-            if not damaged:
-                return replace(
-                    Proxy(**json.loads(meta.read_text(encoding="utf-8"))), cache_hit=True
-                )
-
+        found, damage = files.cached()
+        if found:
+            return replace(found, cache_hit=True)
         # A build killed mid-way (its process ended) leaves temps no one will rename: we hold
         # this key's lock, so every temp of it is an orphan.
         for orphan in cache.folder("proxy").glob(f".{key}.*.tmp*"):
             orphan.unlink(missing_ok=True)
+        spec = encoder or _detected_encoder(require("ffmpeg", fix=FFMPEG_FIX))
         minutes = info.duration_s / 60
-        what = f"a {target_h}p proxy of {Path(info.path).name} ({minutes:.1f} min)"
-        ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-        spec = encoder or _detected_encoder(ffmpeg)
-        note, decode = "", "software"
         started = time.perf_counter()
         with (
-            _building(key, what),
-            cache.atomic_output(stream) as tmp_stream,
-            cache.atomic_output(thumb) as tmp_thumb,
-            cache.atomic_output(audio) as tmp_audio,
+            _building(key, f"a {size_h}p proxy of {Path(info.path).name} ({minutes:.1f} min)"),
+            cache.atomic_output(files.stream) as stream,
+            cache.atomic_output(files.thumb) as thumb,
+            cache.atomic_output(files.audio) as audio,
         ):
-            outputs = (tmp_stream, tmp_thumb, tmp_audio)
-            result = None
-            if video.rotation:
-                note = (
-                    f"rotated {video.rotation} deg: software decode, so the display rotation is "
-                    "applied (CUDA frames cannot be rotated on the way in)"
-                )
-            elif spec.kind == "nvenc":
-                command = _command(
-                    ffmpeg, info, spec, (target_w, target_h), outputs, gpu_decode=True
-                )
-                result, decode = run(command, timeout=_ENCODE_TIMEOUT_S), "gpu"
-                if not result.ok:
-                    # Expected for streams NVDEC cannot decode (e.g. 10-bit H.264, common in anime).
-                    note = f"GPU decode unavailable ({result.error_line}); used software decode"
-                    result, decode = None, "software"
-            if result is None:
-                command = _command(
-                    ffmpeg, info, spec, (target_w, target_h), outputs, gpu_decode=False
-                )
-                result = run(command, timeout=_ENCODE_TIMEOUT_S)
-            if not result.ok:
-                raise KinetixError(f"proxy encode failed: {result.error_line}")
+            out = replace(files, stream=stream, thumb=thumb, audio=audio)
+            decode, fallback = _encode(info, spec, size, out)
             seconds = time.perf_counter() - started
-            frame_index, codec = scan(tmp_stream)
-            offsets = frame_index.offsets
+            index, codec = scan(stream)
+            sparse = _check_index(index, video.frames)
             if info.audio is None:
-                tmp_audio.touch()  # atomic_output renames its temp; an empty file marks "no audio"
-        if abs(len(offsets) - video.frames) > max(2, video.frames // 100):
-            # A count far from the source's means frames are not delimited (no AUDs).
-            stream.unlink(missing_ok=True)
-            raise KinetixError(
-                f"proxy has {len(offsets)} indexable frames, source has {video.frames}",
-                fix="uv run kinetix doctor",
-            )
-        if frame_index.keys[0] != 0:
-            stream.unlink(missing_ok=True)
-            raise KinetixError("proxy does not start with a keyframe", fix="uv run kinetix doctor")
-        gaps = [b - a for a, b in itertools.pairwise([*frame_index.keys, len(offsets)])]
-        if max(gaps) > 4 * hardware.PROXY_GOP:
-            # Still correct (decoding starts at the key before a frame); only seeks get slower.
-            sparse = f"keyframes up to {max(gaps)} frames apart (expected {hardware.PROXY_GOP})"
-            note = f"{note}; {sparse}" if note else sparse
-        with cache.atomic_output(index) as tmp_index:
-            saved = {"offsets": offsets, "keys": frame_index.keys}
-            tmp_index.write_text(json.dumps(saved, separators=(",", ":")), encoding="utf-8")
+                audio.touch()  # atomic_output renames its temp; an empty file marks "no audio"
+        cache.write_json(files.index, {"offsets": index.offsets, "keys": index.keys})
         proxy = Proxy(
-            path=str(stream),
-            index=str(index),
-            thumb=str(thumb),
-            audio=str(audio) if info.audio is not None else "",
+            path=str(files.stream),
+            index=str(files.index),
+            thumb=str(files.thumb),
+            audio=str(files.audio) if info.audio is not None else "",
             codec=codec,
-            width=target_w,
-            height=target_h,
+            width=size[0],
+            height=size[1],
             fps_num=video.fps_num,
             fps_den=video.fps_den,
-            frames=len(offsets),
+            frames=len(index.offsets),
             encoder=spec.name,
             decode=decode,
             seconds=round(seconds, 3),
             speed_x=round(info.duration_s / seconds, 1) if seconds > 0 else 0.0,
-            note=note,
+            note="; ".join(filter(None, (fallback, sparse))),
             cache_hit=False,
         )
-        with cache.atomic_output(meta) as tmp_meta:
-            tmp_meta.write_text(json.dumps(asdict(proxy), indent=2), encoding="utf-8")
-        if damaged:  # said once, by the call that rebuilt it; later cache hits are healthy
-            rebuilt = f"cached proxy was damaged ({damaged}): rebuilt"
-            return replace(proxy, note=f"{rebuilt}; {note}" if note else rebuilt)
+        cache.write_json(files.meta, asdict(proxy))
+    if not damage:
         return proxy
+    # Said once, by the call that rebuilt it; later cache hits are healthy.
+    rebuilt = f"cached proxy was damaged ({damage}): rebuilt"
+    return replace(proxy, note="; ".join(filter(None, (rebuilt, proxy.note))))
 
 
 def rgb_blocks(proxy: Proxy, start: int, end: int, block: int = 48) -> Iterator[np.ndarray]:
     """RGB frames start..end-1 as (n, h, w, 3) uint8 arrays, ``block`` at a time. A block is
     one contiguous byte range from its keyframe and one ffmpeg call (the frames before
     ``first`` are dropped); 48 frames of 1080x720 RGB is ~110 MB, so RAM stays flat."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
+    cmd = ffmpeg("-f", "h264", "-i", "pipe:0")
     cmd += ["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
     for first in range(start, end, block):
         last = min(first + block, end)
@@ -373,9 +374,8 @@ def half_gray(proxy: Proxy, start: int, end: int) -> np.ndarray:
     """Luma of frames start..end-1 at half the proxy size, (n, h/2, w/2) uint8, in ONE
     single-threaded ffmpeg call (callers run several at once). ffmpeg reduces it on the way
     out: the RGB pipe + numpy luma + resize path decoded 93 frames/s across 8 threads."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     w, h = proxy.width // 2, proxy.height // 2
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-threads", "1", "-f", "h264"]
+    cmd = ffmpeg("-threads", "1", "-f", "h264")
     cmd += ["-i", "pipe:0", "-vf", f"scale={w}:{h}:flags=area,format=gray"]
     cmd += ["-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]
     data, skip = decodable(proxy, start, end)
@@ -389,9 +389,8 @@ def gray_video_command(proxy: Proxy, out: Path) -> list[str]:
     Mattes and depth are smooth gray images where block noise shows up as a buzzing edge,
     so libx264 runs near-lossless (qp 4); CPU encode is far faster than the model feeding it.
     """
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     rate = f"{proxy.fps_num}/{proxy.fps_den}"
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray"]
+    cmd = ffmpeg("-y", "-f", "rawvideo", "-pix_fmt", "gray")
     cmd += ["-s", f"{proxy.width}x{proxy.height}", "-r", rate, "-i", "pipe:0"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-qp", "4", "-g", "1", "-pix_fmt", "yuv420p"]
     return [*cmd, str(out)]

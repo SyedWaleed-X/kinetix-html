@@ -754,7 +754,7 @@ def search(
         ".json",
     )
     if entry.is_file():
-        stored = json.loads(entry.read_text(encoding="utf-8"))
+        stored = cache.read_json(entry)
         if time.time() - stored["at"] < SEARCH_TTL_S:
             return Search(chosen.name, [Hit(**h) for h in stored["hits"]], True, notes)
     url, headers = search_url(chosen, kind, text, seconds, api_key(chosen), attribution)
@@ -780,15 +780,11 @@ def search(
         notes.append(
             "no hits" + (f" at most {seconds:g} s long" if seconds else "") + ": try other words"
         )
-    with cache.atomic_output(entry) as tmp:
-        tmp.write_text(
-            json.dumps({"at": time.time(), "hits": [asdict(h) for h in hits]}), encoding="utf-8"
-        )
+    cache.write_json(entry, {"at": time.time(), "hits": [asdict(h) for h in hits]})
     # Each hit is remembered by id so `download` needs no second API call (and no lookup
     # endpoint per provider); the link inside expires with the search (Pixabay's do in 24 h).
     for hit in hits:
-        with cache.atomic_output(_hit_entry(hit.id)) as tmp:
-            tmp.write_text(json.dumps({"at": time.time(), "hit": asdict(hit)}), encoding="utf-8")
+        cache.write_json(_hit_entry(hit.id), {"at": time.time(), "hit": asdict(hit)})
     return Search(chosen.name, hits, False, notes)
 
 
@@ -890,7 +886,7 @@ def download(hit_id: str, folder: Path, name: str = "") -> Download:
     content = cache.entry("fetch", cache.key_of("file", FETCH_VERSION, hit_id), ".bin")
     meta = content.with_suffix(".json")
     if content.is_file() and meta.is_file():
-        hit, cached = Hit(**json.loads(meta.read_text(encoding="utf-8"))), True
+        hit, cached = Hit(**cache.read_json(meta)), True
     else:
         remembered = _hit_entry(hit_id)
         if not remembered.is_file():
@@ -898,7 +894,7 @@ def download(hit_id: str, folder: Path, name: str = "") -> Download:
                 f"{hit_id} is not from a recent search",
                 fix="search first (fetch with query=...), then download one of its ids",
             )
-        hit = Hit(**json.loads(remembered.read_text(encoding="utf-8"))["hit"])
+        hit = Hit(**cache.read_json(remembered)["hit"])
         if provider == "archive":
             hit = archive_file(hit)
         if not hit.url.startswith("https://"):
@@ -910,8 +906,7 @@ def download(hit_id: str, folder: Path, name: str = "") -> Download:
                 raise KinetixError(
                     f"{provider} sent an empty file for {hit_id}", fix="pick another id"
                 )
-        with cache.atomic_output(meta) as tmp:
-            tmp.write_text(json.dumps(asdict(hit)), encoding="utf-8")
+        cache.write_json(meta, asdict(hit))
         cached = False
     with content.open("rb") as head:
         ext = sniffed_ext(head.read(16), hit.ext)

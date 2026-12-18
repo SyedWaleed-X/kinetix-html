@@ -21,12 +21,11 @@ scored within 0.02 dB of float flow, where linear +-128 px lost 0.6 dB.
 from __future__ import annotations
 
 import itertools
-import json
 import time
 from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import cv2
@@ -164,24 +163,17 @@ def flow_ranges(src: Path, ranges: list[Range], cuts: list[int], fast: bool = Fa
     three truth clips): drafts, whose thousands of pairs sit on the agent's critical path."""
     preset = cv2.DISOPTICAL_FLOW_PRESET_FAST if fast else cv2.DISOPTICAL_FLOW_PRESET_MEDIUM
     info = media.probe(src)
-    if info.video is None:
-        raise KinetixError(f"{src.name} has no video stream", fix="pass a video file")
     built = proxy.build_proxy(info)
-    clipped = [(a, built.frames if b <= 0 else min(b, built.frames)) for a, b in ranges]
-    if not clipped or any(not 0 <= a < b for a, b in clipped):
-        raise KinetixError(
-            f"empty range in {ranges}", fix=f"use 0 <= start < end <= {built.frames}"
-        )
-    clipped.sort()
+    clipped = sorted(built.span(a, b) for a, b in ranges)
     if any(b > c for (_, b), (c, _) in itertools.pairwise(clipped)):
         raise KinetixError(f"overlapping ranges {clipped}", fix="merge them into one range")
     inside = sorted(c for c in cuts if any(a < c <= b for a, b in clipped))
     key = cache.key_of("flow", FLOW_VERSION, info.sha256, built.height, clipped, inside, preset)
     out, meta = cache.entry("flow", key, ".mp4"), cache.entry("flow", key, ".json")
     if out.is_file() and meta.is_file():
-        saved = json.loads(meta.read_text(encoding="utf-8"))
-        saved["ranges"] = [tuple(r) for r in saved["ranges"]]
-        return replace(Flow(**saved, cache_hit=False), cache_hit=True)
+        saved = cache.read_json(meta)
+        saved |= {"ranges": [tuple(r) for r in saved["ranges"]], "cache_hit": True}
+        return Flow(**saved)
 
     started = time.perf_counter()
     stats: dict[str, float] = {}
@@ -207,7 +199,5 @@ def flow_ranges(src: Path, ranges: list[Range], cuts: list[int], fast: bool = Fa
         processing_fps=round(stats.get("processing_fps", 0.0), 1),
         cache_hit=False,
     )
-    with cache.atomic_output(meta) as tmp_meta:
-        saved = {k: v for k, v in asdict(made).items() if k != "cache_hit"}
-        tmp_meta.write_text(json.dumps(saved), encoding="utf-8")
+    cache.write_json(meta, asdict(made))
     return made

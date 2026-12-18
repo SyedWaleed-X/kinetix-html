@@ -120,7 +120,7 @@ def recent_path() -> Path:
 
 def recent() -> list[str]:
     try:
-        stored = json.loads(recent_path().read_text(encoding="utf-8"))
+        stored = cache.read_json(recent_path())
     except (OSError, json.JSONDecodeError):
         return []
     return [str(p) for p in stored if isinstance(p, str)] if isinstance(stored, list) else []

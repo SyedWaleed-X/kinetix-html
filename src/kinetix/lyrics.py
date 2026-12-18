@@ -30,8 +30,8 @@ import numpy as np
 
 from kinetix import cache, gemini, media, paths
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import run_bytes
 
 LYRICS_FIX = "uv sync --extra lyrics"
 VERSION = 2  # bump when the words this module returns change (2: the hearer is in the key)
@@ -75,8 +75,7 @@ def available() -> bool:
 
 
 def _decode(src: Path, rate: int, channels: int) -> np.ndarray:
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn"]
+    cmd = ffmpeg("-i", str(src), "-vn")
     raw = run_bytes(
         [*cmd, "-ac", str(channels), "-ar", str(rate), "-f", "f32le", "-"], timeout=600.0
     )
@@ -365,10 +364,9 @@ def _gemini_audio(vocals: Path, sha: str) -> Path:
     benchmark song: Gemini 3.5 Transcribe got WER 0.25 on the stem and 0.52 on the mix."""
     out = cache.entry("stems", cache.key_of("gemini-in", VERSION, sha), ".16k.mp3")
     if not out.is_file():
-        ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
         with cache.atomic_output(out) as tmp:
-            run_bytes([ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(vocals),
-                       "-ac", "1", "-ar", "16000", "-b:a", "48k", "-f", "mp3", "-y", str(tmp)],
+            run_bytes(ffmpeg("-i", str(vocals),
+                       "-ac", "1", "-ar", "16000", "-b:a", "48k", "-f", "mp3", "-y", str(tmp)),
                       timeout=300.0)  # fmt: skip
     return out
 
@@ -399,7 +397,7 @@ def transcribe(src: Path) -> Heard:
     )
     heard_by += why
     if memo.is_file():
-        body = json.loads(memo.read_text(encoding="utf-8"))
+        body = cache.read_json(memo)
         words = [(float(a), float(b), str(w)) for a, b, w in body["words"]]
         stages = {"separate": sep_s, "transcribe": 0.0, "align": 0.0}
         return Heard(words, body["language"], str(vocals), stages, heard_by)
@@ -414,8 +412,7 @@ def transcribe(src: Path) -> Heard:
         words = fuse(words, got.words, FUSE_AGREE_S)
     langs = [lang for _, lang in texts if lang]
     language = max(langs, key=langs.count, default="auto")
-    with cache.atomic_output(memo) as tmp:
-        tmp.write_text(json.dumps({"words": words, "language": language}), encoding="utf-8")
+    cache.write_json(memo, {"words": words, "language": language})
     return Heard(
         words,
         language,
@@ -587,11 +584,10 @@ def transcribe_confirmed(src: Path, lyrics: str) -> tuple[Heard, list[str]]:
         started = time.perf_counter()
         vocals, sep_s = separate(src)
         if memo.is_file():
-            timed = [None if w is None else tuple(w) for w in json.loads(memo.read_text("utf-8"))]
+            timed = [None if w is None else tuple(w) for w in cache.read_json(memo)]
         else:
             timed = _ctc_words(vocals, lines)
-            with cache.atomic_output(memo) as tmp:
-                tmp.write_text(json.dumps(timed), encoding="utf-8")
+            cache.write_json(memo, timed)
         took = {"separate": sep_s, "align": time.perf_counter() - started - sep_s}
         words = [(float(w[0]), float(w[1]), str(w[2])) for w in timed if w is not None]
         missing = [w for w, t in zip(confirmed, timed, strict=True) if t is None]
@@ -603,7 +599,7 @@ def transcribe_confirmed(src: Path, lyrics: str) -> tuple[Heard, list[str]]:
         "analysis", cache.key_of("lyrics-confirmed", VERSION, info.sha256, digest), ".lyrics.json"
     )
     if memo.is_file():
-        words = [(float(a), float(b), str(w)) for a, b, w in json.loads(memo.read_text("utf-8"))]
+        words = [(float(a), float(b), str(w)) for a, b, w in cache.read_json(memo)]
     else:
         voc = _decode(Path(heard.vocals), SR_ASR, 1)[0]
         spans = segments(voc)
@@ -611,8 +607,7 @@ def transcribe_confirmed(src: Path, lyrics: str) -> tuple[Heard, list[str]]:
         lang = "" if heard.language == "auto" else heard.language
         texts = [(t, lang) for t in assign(place(confirmed, heard.words), spans)]
         words = align(clips, spans, texts)
-        with cache.atomic_output(memo) as tmp:
-            tmp.write_text(json.dumps(words), encoding="utf-8")
+        cache.write_json(memo, words)
     timed = [_norm(w) for _, _, w in words]
     missing, j = [], 0
     for w in confirmed:  # in order: what the aligner dropped, word by word

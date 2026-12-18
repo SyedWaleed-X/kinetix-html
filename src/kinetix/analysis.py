@@ -3,7 +3,6 @@ cached by content, and the bounded summary an editor cuts from."""
 
 from __future__ import annotations
 
-import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -127,7 +126,7 @@ def analyze(
     )  # fmt: skip
     out = cache.entry("analysis", key, ".json")
     if out.is_file():
-        full = json.loads(out.read_text(encoding="utf-8"))
+        full = cache.read_json(out)
         return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=True)
 
     fps = info.video.fps if info.video else Fraction(AUDIO_FPS)
@@ -135,7 +134,7 @@ def analyze(
         # Words are a layer on the plain analysis: asking for them later reuses the cached
         # picture and audio analysis (a 20-minute clip's eyes pass alone is ~1 minute)
         # instead of redoing everything under a different key.
-        base = json.loads(Path(analyze(src, False, height).path).read_text(encoding="utf-8"))
+        base = cache.read_json(Path(analyze(src, False, height).path))
         hear = info.audio is not None and ears.available()
         transcript = ears.transcribe(Path(src), fps) if hear else None
         base["words"] = [asdict(w) for w in transcript.words] if transcript else None
@@ -144,13 +143,11 @@ def analyze(
                 *base["notes"],
                 f"whisper ran on {transcript.device} ({transcript.note})",
             ]
-        with cache.atomic_output(out) as tmp:
-            tmp.write_text(json.dumps(base, separators=(",", ":")), encoding="utf-8")
+        cache.write_json(out, base)
         return _summary(base, out, time.perf_counter() - started, (start, end), cache_hit=False)
     if info.video is None:
         full = _heard_only(Path(src), info)
-        with cache.atomic_output(out) as tmp:
-            tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
+        cache.write_json(out, full)
         return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=False)
     notes: list[str] = []
     hear = info.audio is not None and ears.available()
@@ -187,8 +184,7 @@ def analyze(
         "words": None,
         "notes": notes,
     }
-    with cache.atomic_output(out) as tmp:
-        tmp.write_text(json.dumps(full, separators=(",", ":")), encoding="utf-8")
+    cache.write_json(out, full)
     return _summary(full, out, time.perf_counter() - started, (start, end), cache_hit=False)
 
 
