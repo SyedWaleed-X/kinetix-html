@@ -39,7 +39,7 @@ world changes, focus pulls, fog, a flat photo you can move a camera through.
 | Speech to words with times | `captions`, `analyze --words` | Whisper through faster-whisper (small; larger sizes by name) | MIT |
 | Sung lyrics | `captions --song` | Qwen3-ASR 1.7B hears, Qwen3-ForcedAligner 0.6B times | Apache-2.0 |
 | Lyrics you already have, put on the syllable | `captions --song --lyrics` | wav2vec2 large, aligned letter by letter | Apache-2.0 |
-| Vocals separated from music | Studio, WORDS page | BS-RoFormer | check the checkpoint's terms |
+| Vocals separated from music | Studio, WORDS page | BS-RoFormer | code MIT; the weights state **no licence** |
 | Beats, bars, tempo | `analyze`, `ingest` | Beat This!, with librosa behind it | MIT / ISC |
 | Drops, sections, energy | `analyze` | our own measures | ours |
 | A second opinion on hard lyrics (optional key) | automatic | Google Gemini | Google's terms |
@@ -136,5 +136,6 @@ It finds faults. It does not decide whether the film is moving: that takes eyes 
 |---|---|
 | Qwen3-TTS 1.7B | more expressive than Kokoro; not the default until a person has listened and chosen it |
 | ACE-Step 1.5 (music generation) | not shipped; written scores land on the frame and follow the picture |
-| SAM 3, SAM2Matting | gated weights, non-commercial licence |
+| SAM 3 | weights behind a sign-up |
+| SAM2Matting | non-commercial, and not needed |
 | Audiobox Aesthetics | cannot score a film's mix without a clean copy to compare |

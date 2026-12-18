@@ -32,6 +32,7 @@ class Check:
     status: Status
     detail: str
     fix: str = ""
+    extra: bool = False  # nice to have: its absence does not turn a tier off
 
 
 def _os_fix(*, windows: str, macos: str, linux: str) -> str:
@@ -188,9 +189,8 @@ def check_torch() -> Check:
         name = str(torch.cuda.get_device_name(0))
         status: Status = "ok" if value == 16.0 else "fail"
         return Check("roto", "torch", status, f"{version}, CUDA {torch.version.cuda} on {name}")
-    if bool(torch.backends.mps.is_available()):
-        return Check("roto", "torch", "ok", f"{version}, Apple MPS")
-    return Check("roto", "torch", "warn", f"{version}, CPU only (roto will be slow)", fix)
+    needs = f"{version}: rotoscope, depth and lyrics need an NVIDIA GPU (voice and captions do not)"
+    return Check("roto", "torch", "warn", needs, fix)
 
 
 def check_vendor() -> list[Check]:
@@ -235,6 +235,11 @@ def check_audio() -> list[Check]:
             checks.append(Check("audio", label, "ok", "installed"))
         else:
             checks.append(Check("audio", label, "off", "not installed (optional tier)", fix))
+    if ears.beat_this_available():
+        checks.append(Check("audio", "beat tracker", "ok", "Beat This!"))
+    else:
+        detail = "librosa only: beats less exact, no bar lines"
+        checks.append(Check("audio", "beat tracker", "warn", detail, "uv sync --extra beats"))
     if _installed("ctranslate2"):
         checks.append(_whisper_device())
     return checks
@@ -246,7 +251,7 @@ def check_gemini(*, quick: bool) -> Check:
     api_key = gemini.key()
     if not api_key:
         return Check("audio", "gemini hearing", "off", "optional: local Qwen3-ASR hears songs",
-                     gemini.KEY_FIX)  # fmt: skip
+                     gemini.KEY_FIX, extra=True)  # fmt: skip
     if quick:
         return Check("audio", "gemini hearing", "ok", "key set (not checked with --quick)")
     try:
@@ -310,10 +315,12 @@ def run_checks(*, quick: bool = False) -> list[Check]:
 
 
 def tier_status(checks: Iterable[Check]) -> dict[Tier, Status]:
-    """Worst status per tier: fail > off > warn > ok."""
+    """Worst status per tier: fail > off > warn > ok. An extra that is off takes nothing away."""
     rank: dict[Status, int] = {"ok": 0, "warn": 1, "off": 2, "fail": 3}
     summary: dict[Tier, Status] = {}
     for check in checks:
+        if check.extra and check.status == "off":
+            continue
         current = summary.get(check.tier, "ok")
         summary[check.tier] = check.status if rank[check.status] > rank[current] else current
     return summary

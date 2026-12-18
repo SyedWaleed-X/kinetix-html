@@ -154,14 +154,19 @@ uv run kinetix --help                              # everything else
 The core editor needs no models. Add them for the bigger looks:
 
 ```bash
-uv sync --extra all                  # + torch (CUDA / MPS / CPU): rotoscoping, depth, lyrics, voice
-uv run kinetix models --download     # model weights, sha256-verified
+uv sync --extra all                  # every tier below
+uv run kinetix setup-vendor          # the AI code they run on, typefaces, web libraries
+uv run kinetix models --download     # model weights and the 128 instruments, sha256-verified
+uv run kinetix doctor                # what works on this machine, and a fix for what does not
 ```
 
-| Tier | Unlocks | Without it |
-|---|---|---|
-| `audio` | beats, drops, energy, word-timed captions | drafts still cut, but not to the music |
-| `roto` | type behind a subject (SAM 2.1 + MatAnyone2), depth fog and rack focus | everything else works |
+| Tier (`--extra`) | Unlocks | Needs | Without it |
+|---|---|---|---|
+| `audio` | beats, drops, energy, word-timed captions | any machine; a GPU is faster | drafts still cut, but not to the music |
+| `voice` | an offline narrator, six voices | any machine | record your own |
+| `beats` | exact beats and bar lines (Beat This!) | any machine | simpler beats, sometimes a little off |
+| `roto` | type behind a subject (SAM 2.1 + MatAnyone2), depth fog and rack focus | an NVIDIA GPU | everything else works |
+| `lyrics` | sung words timed, vocals separated | an NVIDIA GPU | captions for speech still work |
 
 No usable GPU? `KINETIX_BROWSER_ARGS=--disable-gpu` renders on the CPU: the same picture, slower.
 
@@ -203,7 +208,8 @@ captions). They expect a clip at `../wolf.mp4`: use any clip of your own.
 - The taste linter skips its beat rules when the mix has no steady pulse (speech, free-time
   music); a score of 100 then means "no frozen picture, flashes or unreadable type".
 - KinetixHTML is MIT. The models it downloads keep their own licences: **MatAnyone2 is
-  non-commercial**; SAM 2.1 and Video Depth Anything Small are Apache-2.0.
+  non-commercial**; the vocal separation weights (BS-RoFormer ep_317) state no licence; SAM 2.1 and Video Depth
+  Anything Small are Apache-2.0. The whole list: [TOOLBOX.md](TOOLBOX.md).
 
 ## 🛠️ Develop
 

@@ -14,7 +14,7 @@ from kinetix.vendor import ModelSpec
 
 def test_manifest_pins_are_exact() -> None:
     manifest = vendor.load_manifest()
-    assert {r.name for r in manifest.repos} >= {"MatAnyone2", "sam3", "SAM2Matting"}
+    assert {r.name for r in manifest.repos} == {"MatAnyone2", "sam2", "VideoDepthAnything"}
     for repo in manifest.repos:
         assert re.fullmatch(r"[0-9a-f]{40}", repo.sha), repo.name
         assert repo.url.startswith("https://github.com/")
@@ -105,3 +105,13 @@ def test_a_missing_library_global_names_the_line_that_loads_it() -> None:
     assert "setup-vendor" in error.fix
     other = page_start_error("TypeError: x is undefined")
     assert other.fix == "fix the script error in edit.html"
+
+
+def test_an_absent_extra_does_not_turn_its_tier_off() -> None:
+    """`audio` read "off" with librosa and whisper installed, because no Gemini key was set."""
+    have = Check("audio", "librosa", "ok", "installed")
+    key = Check("audio", "gemini hearing", "off", "optional", extra=True)
+    assert doctor.tier_status([have, key])["audio"] == "ok"
+    assert doctor.tier_status([have, Check("audio", "whisper", "off", "")])["audio"] == "off"
+    broken = Check("audio", "gemini hearing", "warn", "key not usable", extra=True)
+    assert doctor.tier_status([have, broken])["audio"] == "warn"
