@@ -2,7 +2,7 @@
 - `kinetix captions <clip> --out <edit>/captions.json` first; read all of it. Find the one sentence people will
   repeat. Open ON it, then earn it. `kinetix talk <clip> <edit>/talk.mp4 --windows "52-58; 12-31"` joins those moments
   in that order with the air and the fillers gone, and writes talk.json: the captions and the jump cuts in the
-  new clip's seconds.
+  new clip's seconds. It cuts only in silence; cutting on caption times clips words.
 - Show what the words mean the instant they are said: `gather` the real thing, or draw it beside or behind the
   speaker (`kinetix rotoscope <clip> "x,y"` gives the matte: footage, drawing, footage again through the matte). A doodle that
   reacts to the speaker beats stock B-roll.

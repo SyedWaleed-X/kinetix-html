@@ -22,6 +22,8 @@
 4. Then plan backwards from the turn: what must the viewer believe first, and what ONE thing is
    withheld until it lands (about two thirds in, sound and picture together)? The last shot
    changes what the first shot meant. Hide one detail only a rewatcher finds.
+   **Escalate:** twice is a pattern; the third time it costs more, breaks, or someone in the film
+   reacts. One setup repeated for eight seconds loses people.
 5. **The two places films lose people** (judges named them in nearly every film): the first two seconds,
    so something already moves and already makes them ask; and the seconds after the payoff, so leave while
    it still rings. An end card keeps one live thing in it.

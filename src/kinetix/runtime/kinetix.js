@@ -225,7 +225,11 @@
   // Deterministic noise in [0, 1): same inputs, same value, on every machine and run.
   function random(...seed) {
     let h = 1779033703;
-    for (const s of seed) h = Math.imul(h ^ Math.round(s * 1000), 3432918353), h = (h << 13) | (h >>> 19);
+    for (const s of seed) { // a word is a seed too: 'leaf' * 1000 was NaN, so every word gave the same numbers
+      const n = typeof s === 'string' ? hash53(s) : Math.round(s * 1000);
+      if (Number.isNaN(n)) throw new Error(`K.random: ${shown(s)} is not a seed (numbers and words are)`);
+      h = Math.imul(h ^ n, 3432918353); h = (h << 13) | (h >>> 19);
+    }
     h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909);
     return ((h ^= h >>> 16) >>> 0) / 4294967296;
   }

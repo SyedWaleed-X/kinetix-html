@@ -245,6 +245,8 @@ def _read_notes(text: str, bar_beats: Fraction, where: str) -> tuple[list[Note],
 
     def read(bar: int) -> None:
         at, row = f"{where}, bar {bar + 1}", rows[bar].strip()
+        if row == "-":  # a rest alone rests the whole bar, whatever the meter
+            return
         if row == "%":
             raise KinetixError(f"{at}: '%' has no bar before it", fix="write bar 1 out")
         beat = Fraction(0)

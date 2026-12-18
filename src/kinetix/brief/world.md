@@ -8,3 +8,4 @@
   `s.bloom({threshold: 0.8, intensity: 0.5})`, white type after it. A numeric look (exposure, samples)
   belongs in one constant, so you can preview cheap and export rich.
   The module may `await` images, models and `document.fonts.load('40px Anton')` before `k.scene`: frame 0 waits.
+  A uniform you add yourself (`onBeforeCompile`) is not in a frame's cache key: `w.draw(s, {key: [f]})`.

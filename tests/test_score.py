@@ -42,6 +42,9 @@ def test_notes_chords_rests_holds_and_repeats_read_as_written() -> None:
         (16, 4, (71,), 0.75),  # after the empty bar; the closing bar line is not a bar
     ]
     assert read.bars == 5 and read.seconds == 10.0
+    # a lone `-` rests its bar in any meter, as an empty one does
+    waltz = score.parse(_score("C4:3 | - | D4:3", meter="3/4")).tracks[0].notes
+    assert [n.beat for n in waltz] == [0, 6]
 
 
 def test_meter_triplets_and_looped_grids() -> None:
