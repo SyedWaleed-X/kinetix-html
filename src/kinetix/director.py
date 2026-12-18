@@ -23,13 +23,13 @@ from __future__ import annotations
 import bisect
 import functools
 import itertools
-import json
 import math
 import re
-from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -179,6 +179,11 @@ class Footage:
     motion: tuple[float, ...]  # per frame, 0..1
     flow: tuple[tuple[int, float, float], ...] = ()  # (frame, dx, dy) ~8 Hz, frame-widths
 
+    @property
+    def spans(self) -> tuple[tuple[int, int], ...]:
+        """Its shots, or the whole clip as one."""
+        return self.shots or ((0, self.frames),)
+
 
 @dataclass(frozen=True, slots=True)
 class Music:
@@ -189,6 +194,9 @@ class Music:
     rises: tuple[float, ...] = ()  # each drop's energy rise (drop_rises); () = all equal
 
 
+REAL_TIME = ((0, 1.0, "linear"),)
+
+
 @dataclass(frozen=True, slots=True)
 class Cut:
     at_s: float  # edit time the shot starts
@@ -197,7 +205,7 @@ class Cut:
     src_s: float  # source time shown at at_s
     section: str  # build | run | breath
     on_drop: bool
-    speed: tuple[tuple[int, float, str], ...] = ((0, 1.0, "linear"),)  # k.ramp stops, local
+    speed: tuple[tuple[int, float, str], ...] = REAL_TIME  # k.ramp stops, local
     whip_deg: float | None = None  # whip INTO this shot, content travelling this way
     match: float | None = None  # a match cut INTO this shot: direction agreement (cos)
     voice: bool = False  # the clip's own speech plays over this shot (music ducked)
@@ -480,51 +488,67 @@ def slow_spans(plan: Plan, fps: dict[str, Fraction]) -> list[tuple[str, int, int
     return merged
 
 
+def _flow_sum(clip: Footage, start: int, end: int) -> tuple[float, float, int]:
+    """The flow samples in frames [start, end) added up, (dx, dy), and how many (at least 1)."""
+    lo = bisect.bisect_left(clip.flow, start, key=lambda sample: sample[0])
+    hi = bisect.bisect_left(clip.flow, end, key=lambda sample: sample[0])
+    samples = clip.flow[lo:hi]
+    return sum(s[1] for s in samples), sum(s[2] for s in samples), max(len(samples), 1)
+
+
 def window_flow(clip: Footage, start: int, end: int) -> tuple[float, float]:
-    """(direction deg, magnitude) of the content's travel in frames [start, end)."""
-    frames = [sample[0] for sample in clip.flow]
-    lo, hi = bisect.bisect_left(frames, start), bisect.bisect_left(frames, end)
-    if hi <= lo:
-        return 0.0, 0.0
-    dx = sum(sample[1] for sample in clip.flow[lo:hi]) / (hi - lo)
-    dy = sum(sample[2] for sample in clip.flow[lo:hi]) / (hi - lo)
-    return round(math.degrees(math.atan2(dy, dx)) % 360, 1), math.hypot(dx, dy)
+    """(direction deg, magnitude) of the content's mean travel in frames [start, end)."""
+    dx, dy, n = _flow_sum(clip, start, end)
+    return round(math.degrees(math.atan2(dy / n, dx / n)) % 360, 1), math.hypot(dx / n, dy / n)
 
 
-def _normalised_motion(footage: Footage) -> np.ndarray:
-    motion = np.asarray(footage.motion, dtype=np.float64)
-    if motion.size == 0:
-        return motion
-    scale = float(np.percentile(motion, 95)) or 1.0
-    return np.clip(motion / scale, 0.0, 1.0)
+def _screen_move(clip: Footage, end: int, playback: float) -> tuple[float, float]:
+    """The content's move over the last MATCH_WINDOW_S of source before ``end``, as it
+    plays ON SCREEN at ``playback`` speed: frame-widths per second."""
+    window = max(1, round(MATCH_WINDOW_S * float(clip.fps)))
+    dx, dy, n = _flow_sum(clip, end - window, end)
+    rate = float(clip.fps) * playback / n
+    return dx * rate, dy * rate
+
+
+@dataclass(frozen=True, slots=True)
+class _Reel:
+    """A clip as the planner draws from it."""
+
+    clip: Footage
+    motion: np.ndarray  # prefix sums of its 0..1 motion curve: any window's mean is O(1)
+    used: list[tuple[int, int]]  # frames [start, end) already in the edit
+
+    def take(self, start: int, seconds: float) -> None:
+        self.used.append((start, start + max(1, math.ceil(seconds * self.clip.fps))))
+
+
+def _reel(clip: Footage) -> _Reel:
+    motion = np.asarray(clip.motion, dtype=np.float64)
+    top = float(np.percentile(motion, 95)) if motion.size else 1.0
+    curve = np.clip(motion / (top or 1.0), 0.0, 1.0)
+    return _Reel(clip, np.concatenate(([0.0], np.cumsum(curve))), [])
 
 
 def _pick(
-    footage: list[Footage],
-    curves: dict[str, np.ndarray],
-    sums: dict[str, np.ndarray],
-    used: dict[str, list[tuple[int, int]]],
-    length_s: float,
-    want: float,
-    on_drop: bool,
-    previous: str,
-) -> tuple[str, int]:
-    """Best (clip, source seconds) for a shot of ``length_s``. Scores every window inside
-    a single shot of every clip: motion close to what the section wants, an impact on the
-    cut for drops, minus overlap with ranges already used and repeating the last clip."""
-    best: tuple[float, str, int] = (-math.inf, footage[0].name, 0)
-    for clip in footage:
-        frames = curves[clip.name].size
+    reels: list[_Reel], length_s: float, want: float, on_drop: bool, previous: str
+) -> tuple[_Reel, int]:
+    """The best (clip, first frame) for a shot of ``length_s`` source seconds. Scores every
+    window inside a single shot of every clip: motion close to what the section wants, an impact
+    on the cut for drops, minus overlap with ranges already used and repeating the last clip."""
+    best = (-math.inf, reels[0], 0)
+    for reel in reels:
+        clip, prefix = reel.clip, reel.motion
+        frames = prefix.size - 1
         window = max(1, math.ceil(length_s * clip.fps))
-        prefix = sums[clip.name]
         # Frames already used, as a prefix sum: the overlap of any window is O(1). Summing
         # over every used range per candidate was O(candidates x cuts): 112 s of a 5-minute
-        # draft from one clip (90 M generator steps), now ~1 s.
+        # draft from one clip.
         counts = np.zeros(frames + window + 1)
-        for a, b in used[clip.name]:
+        for a, b in reel.used:
             counts[a:b] += 1
         covered = np.concatenate(([0.0], np.cumsum(counts)))
-        for s0, s1 in clip.shots or ((0, frames),):
+        for s0, s1 in clip.spans:
             last = max(s0, min(s1, frames) - window)
             starts = set(range(s0, last + 1, max(1, window // 4)))
             if on_drop:
@@ -535,82 +559,68 @@ def _pick(
                 score = -abs(mean - want)
                 if on_drop and any(start <= i <= start + 3 for i in clip.impacts):
                     score += 0.5
-                overlap = covered[end] - covered[start]
-                score -= overlap / window
-                if clip.name == previous and len(footage) > 1:
+                score -= (covered[end] - covered[start]) / window
+                if clip.name == previous and len(reels) > 1:
                     score -= 0.3
-                score -= 0.03 * len(used[clip.name])  # spread the footage around
+                score -= 0.03 * len(reel.used)  # spread the footage around
                 if end - start < window:
                     score -= 0.5  # too short: the last frame would hold
                 if start + window > s1:
-                    # Runs past the source shot: the clip's own cut lands mid-shot, off the
-                    # beat (the linter caught one in a ramped draft).
-                    score -= 1.0
+                    score -= 1.0  # the clip's own cut would land mid-shot, off the beat
                 if score > best[0]:
-                    best = (score, clip.name, start)
-    _, name, start = best
-    clip = next(c for c in footage if c.name == name)
-    used[name].append((start, start + max(1, math.ceil(length_s * clip.fps))))
-    return name, start
-
-
-def _screen_move(clip: Footage, end: int, playback: float) -> tuple[float, float]:
-    """The content's move over the last MATCH_WINDOW_S of source before ``end``, as it
-    plays ON SCREEN at ``playback`` speed: frame-widths per second."""
-    window = max(1, round(MATCH_WINDOW_S * float(clip.fps)))
-    frames = [sample[0] for sample in clip.flow]
-    lo, hi = bisect.bisect_left(frames, end - window), bisect.bisect_left(frames, end)
-    if hi <= lo:
-        return 0.0, 0.0
-    rate = float(clip.fps) * playback / (hi - lo)
-    return (
-        sum(s[1] for s in clip.flow[lo:hi]) * rate,
-        sum(s[2] for s in clip.flow[lo:hi]) * rate,
-    )
+                    best = (score, reel, start)
+    return best[1], best[2]
 
 
 def _match_in(
     moves: list[Moment],
     out_v: tuple[float, float],
     frames: int,
-    fps: dict[str, Fraction],
-    used: dict[str, list[tuple[int, int]]],
-    shots: dict[str, tuple[tuple[int, int], ...]],
-    previous: tuple[str, int],
+    reels: dict[str, _Reel],
+    previous: str,
 ) -> tuple[Moment, float, float] | None:
-    """The incoming move that best continues ``out_v`` (on-screen, frame-widths per second):
-    (moment, cos, playback speed), or None. It comes from another clip, fits inside its own
-    shot at that speed and reuses no footage."""
+    """The incoming move that best continues ``out_v`` (on-screen, frame-widths per second)
+    over a shot of ``frames`` edit frames: (moment, cos, playback speed), or None. It comes from
+    another clip (two shots of one clip are usually one scene: a jump cut, not a match), fits
+    inside its own shot at that speed and reuses no footage."""
     out_len = math.hypot(*out_v)
     if out_len < MATCH_FLOOR:
         return None  # the outgoing shot ends still: nothing to carry across
-    best: tuple[float, Moment, float] | None = None
+    best: tuple[Moment, float, float] | None = None
     for m in moves:
-        if m.clip == previous[0]:
-            # Another shot of the same clip is usually the same scene: a jump cut, not a
-            # match (seen in a draft cut from one long montage file).
+        if m.clip == previous:
             continue
         speed_in = math.hypot(m.vx, m.vy)
         cos = (m.vx * out_v[0] + m.vy * out_v[1]) / (speed_in * out_len)
-        if cos < MATCH_COS:
-            continue
         playback = out_len / speed_in
-        if not MATCH_SPEEDS[0] <= playback <= MATCH_SPEEDS[1]:
-            continue  # clamped, the on-screen speeds would differ: not a match
-        need = math.ceil(frames * playback / EDIT_FPS * float(fps[m.clip]))
-        if m.start + need > shots[m.clip][m.shot][1]:
+        # Outside MATCH_SPEEDS it would be clamped and the on-screen speeds differ: no match.
+        if cos < MATCH_COS or not MATCH_SPEEDS[0] <= playback <= MATCH_SPEEDS[1]:
             continue
-        if any(m.start < b and a < m.start + need for a, b in used[m.clip]):
+        reel = reels[m.clip]
+        end = m.start + math.ceil(frames * playback / EDIT_FPS * float(reel.clip.fps))
+        if end > reel.clip.spans[m.shot][1] or any(m.start < b and a < end for a, b in reel.used):
             continue
-        if best is None or cos > best[0]:
-            best = (cos, m, playback)
-    return None if best is None else (best[1], best[0], best[2])
+        if best is None or cos > best[1]:
+            best = m, cos, playback
+    return best
 
 
 def median_shot_s(music: Music, length: float) -> float:
     """The median shot of a draft cut to ``music`` at the default pace."""
     starts = [t for t, _ in cut_times(music, length)] + [length]
     return float(np.median(np.diff(starts)))
+
+
+def _clear_for_voice(
+    starts: list[tuple[float, str]], window: tuple[float, float]
+) -> list[tuple[float, str]]:
+    """``starts`` with the cuts inside the voice moment gone and one where it ends."""
+    t0, t1 = window
+    after = next(section for t, section in reversed(starts) if t <= t1)
+    kept = [(t, section) for t, section in starts if t <= t0 or t >= t1]
+    if all(abs(t - t1) > 1e-9 for t, _ in kept):
+        bisect.insort(kept, (t1, after))
+    return kept
 
 
 def plan(
@@ -628,93 +638,74 @@ def plan(
     drops = [d for d in music.drops_s if d < length]
     big = drops[1] if len(drops) > 1 else (drops[0] if drops else 0.0)
     hits = drop_hits(drops, music.rises, big)  # drops keep music.drops_s order: rises align
+    reels = {c.name: _reel(c) for c in footage}
+    moves = [m for clip in footage for m in moments(clip)]
     window: tuple[float, float] | None = None
     if voice is not None and voice.length_s <= VOICE_SHARE * length:
         avoid = [(d, d) for d in drops]
         if big:
             avoid.append((big, big + TITLE_DELAY_S + TITLE_S))
         window = voice_window(starts, _grid(music, length), avoid, length, voice.length_s)
-    if window is not None:
-        t0, t1 = window
-        after = next(s for t, s in reversed(starts) if t <= t1)  # the section at t1
-        starts = [(t, s) for t, s in starts if t <= t0 or t >= t1]
-        if all(abs(t - t1) > 1e-9 for t, _ in starts):
-            bisect.insort(starts, (t1, after))
-    curves = {c.name: _normalised_motion(c) for c in footage}
-    sums = {name: np.concatenate(([0.0], np.cumsum(curve))) for name, curve in curves.items()}
-    used: dict[str, list[tuple[int, int]]] = {c.name: [] for c in footage}
-    by_name = {c.name: c for c in footage}
-    cuts: list[Cut] = []
-    previous = ""
-    outgoing: tuple[float, float] = (0.0, 0.0)  # flow of the previous shot's window
-    moves = [m for clip in footage for m in moments(clip)]
-    fps_of = {c.name: c.fps for c in footage}
-    shots_of = {c.name: c.shots or ((0, c.frames),) for c in footage}
-    last_match = -math.inf
     if window is not None and voice is not None:
+        starts = _clear_for_voice(starts, window)
         # Reserved before any shot is picked: earlier shots must not show these frames too.
-        rate = fps_of[voice.clip]
-        first = round(voice.src_s * rate)
-        used[voice.clip].append((first, first + math.ceil((window[1] - window[0]) * rate)))
-    out_v = (0.0, 0.0)  # the previous shot's last move ON SCREEN, frame-widths per second
-    out_shot = ("", -1)
-    for i, (at, section) in enumerate(starts):
-        end = starts[i + 1][0] if i + 1 < len(starts) else length
-        on_drop = any(abs(at - d) < 1e-6 for d in drops)
+        reel = reels[voice.clip]
+        reel.take(round(voice.src_s * reel.clip.fps), window[1] - window[0])
+
+    cuts: list[Cut] = []
+    last_match = -math.inf
+    # What the shot before leaves behind: its window's flow (direction, magnitude), and its
+    # last move ON SCREEN in frame-widths per second.
+    out_flow, out_move = (0.0, 0.0), (0.0, 0.0)
+    ends = [t for t, _ in starts[1:]] + [length]
+    for (at, section), end in zip(starts, ends, strict=True):
+        at_s, length_s = round(at, 4), round(end - at, 4)
+        if window is not None and voice is not None and abs(at - window[0]) < 1e-9:
+            clip, src_s = voice.clip, voice.src_s
+            cuts.append(Cut(at_s, length_s, clip, src_s, section, on_drop=False, voice=True))
+            out_flow, out_move = (0.0, 0.0), (0.0, 0.0)
+            continue
+        hit = next((h for d, h in hits.items() if abs(at - d) < 1e-6), None)
         into_drop = any(abs(end - d) < 1e-6 for d in drops)
         frames = max(1, round((end - at) * EDIT_FPS))
-        kind = "drop" if on_drop else "into_drop" if into_drop else section
-        stops = speed_stops(kind, frames)
-        source_s = consumed_s(stops, frames)
-        want = WANTED_MOTION["drop" if on_drop else section]
-        if window is not None and voice is not None and abs(at - window[0]) < 1e-9:
-            real = ((0, 1.0, "linear"),)
-            cuts.append(
-                Cut(
-                    round(at, 4),
-                    round(end - at, 4),
-                    voice.clip,
-                    voice.src_s,
-                    section,
-                    False,
-                    real,
-                    voice=True,
-                )
-            )
-            outgoing, out_v, out_shot = (0.0, 0.0), (0.0, 0.0), (voice.clip, -1)
-            previous = voice.clip
-            continue
+        before = cuts[-1] if cuts else None
         found = None
-        if i and not on_drop and section != "breath" and at - last_match >= MATCH_EVERY_S:
-            found = _match_in(moves, out_v, frames, fps_of, used, shots_of, out_shot)
-        match = None
+        if before and hit is None and section != "breath" and at - last_match >= MATCH_EVERY_S:
+            found = _match_in(moves, out_move, frames, reels, before.clip)
         if found is not None:
-            moment, match, playback = found
-            clip, start = moment.clip, moment.start
+            moment, cos, playback = found
+            last_match = at
+            reel, start, match = reels[moment.clip], moment.start, round(cos, 3)
             stops = ((0, round(playback, 3), "linear"),)
             source_s = consumed_s(stops, frames)
-            used[clip].append((start, start + math.ceil(source_s * fps_of[clip])))
-            last_match = at
         else:
-            clip, start = _pick(footage, curves, sums, used, source_s, want, on_drop, previous)
-        fps = by_name[clip].fps
-        whip = None
-        if match is None and i and section == "run" and not on_drop and cuts[-1].section == "run":
-            direction, magnitude = outgoing
-            whip = direction if magnitude >= WHIP_FLOW else None
+            kind = "drop" if hit is not None else "into_drop" if into_drop else section
+            stops, match = speed_stops(kind, frames), None
+            source_s = consumed_s(stops, frames)
+            want = WANTED_MOTION["drop" if hit is not None else section]
+            last_clip = before.clip if before else ""
+            reel, start = _pick(list(reels.values()), source_s, want, hit is not None, last_clip)
+        reel.take(start, source_s)
+        clip = reel.clip
+        run_on = before is not None and before.section == section == "run"
+        whip = run_on and hit is None and match is None and out_flow[1] >= WHIP_FLOW
         cuts.append(
             Cut(
-                round(at, 4), round(end - at, 4), clip, round(start / float(fps), 4), section,
-                on_drop, stops, whip, round(match, 3) if match is not None else None,
-                hit=next((h for d, h in hits.items() if abs(at - d) < 1e-6), 0.0),
+                at_s,
+                length_s,
+                clip.name,
+                round(start / float(clip.fps), 4),
+                section,
+                on_drop=hit is not None,
+                speed=stops,
+                whip_deg=out_flow[0] if whip else None,
+                match=match,
+                hit=hit or 0.0,
             )
-        )  # fmt: skip
-        end_frame = start + math.ceil(source_s * fps)
-        outgoing = window_flow(by_name[clip], start, end_frame)
-        out_v = _screen_move(by_name[clip], end_frame, stops[-1][1])
-        out_shot = (clip, next(
-            (n for n, (a, b) in enumerate(shots_of[clip]) if a <= start < b), -1))  # fmt: skip
-        previous = clip
+        )
+        end_frame = start + math.ceil(source_s * clip.fps)
+        out_flow = window_flow(clip, start, end_frame)
+        out_move = _screen_move(clip, end_frame, stops[-1][1])
     return Plan(
         round(length, 4), tuple(cuts), tuple(round(d, 4) for d in drops), round(big, 4), window
     )
@@ -750,7 +741,7 @@ def moments(clip: Footage) -> list[Moment]:
     every = max(1, round(fps / 8))  # the analysis samples flow at ~8 Hz
     span = max(2, round(MATCH_WINDOW_S * fps / every))  # samples per window
     found: list[tuple[float, Moment]] = []
-    for index, (s0, s1) in enumerate(clip.shots or ((0, clip.frames),)):
+    for index, (s0, s1) in enumerate(clip.spans):
         lo = bisect.bisect_left(clip.flow, (s0, -math.inf, -math.inf))
         hi = bisect.bisect_left(clip.flow, (s1, -math.inf, -math.inf))
         inside = clip.flow[lo:hi]
@@ -850,9 +841,10 @@ def title_band(faces: list[Face]) -> str:
     return min(TITLE_BANDS, key=lambda band: (cost[band], band != "low"))
 
 
+type Look = dict[str, Any]  # LOOK's fields (numbers), sat, and lift and gain (RGB)
 # The finish's look as data (patch it, compare values with `variants`): film halation,
 # contrast, vignette and grain strengths, and the zoom punch on drops.
-LOOK = {"halation": 0.45, "contrast": 0.18, "vignette": 0.32, "grain": 0.04, "punch": 0.15}
+LOOK: Look = {"halation": 0.45, "contrast": 0.18, "vignette": 0.32, "grain": 0.04, "punch": 0.15}
 # The footage's own palette as a split-tone: lift pushes shadows toward the average hue of
 # its darkest quarter, gain pushes highlights toward its brightest quarter's. Chroma is
 # rgb / luma - 1 (0 = gray); PALETTE_FULL of it is full strength, so near-gray footage
@@ -862,9 +854,7 @@ PALETTE_GAIN = 0.08
 PALETTE_FULL = 0.15
 
 
-def palette_look(
-    shadow: tuple[float, float, float], highlight: tuple[float, float, float]
-) -> dict[str, list[float]]:
+def palette_look(shadow: tuple[float, float, float], highlight: tuple[float, float, float]) -> Look:
     """``lift`` and ``gain`` (RGB, kx_grade's neutral is 0 / 1) from the chroma of the
     footage's shadows and highlights."""
 
@@ -879,75 +869,75 @@ def palette_look(
     }
 
 
-def timeline_json(
-    plan: Plan,
-    clips: dict[str, tuple[str, Fraction]],
-    music_src: str,
-    title: str,
-    band: str = "low",
-    flows: dict[str, tuple[str, list[tuple[int, int, int]]]] | None = None,
-    captions: str = "",
-    palette: dict[str, float | list[float]] | None = None,
-    sfx: list[Effect] | None = None,
-    words: Sequence[tuple[float, float]] = (),
-    size: tuple[int, int] = (1920, 1080),
-    crops: dict[int, list[list[float | str]]] | None = None,
-    fills: frozenset[str] = frozenset(),
-) -> str:
+type FlowFile = tuple[str, list[tuple[int, int, int]]]  # src, [(start, end, offset), ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Dressing:
+    """What a plan takes on to become an edit, besides its cuts."""
+
+    title: str = ""
+    band: str = "low"  # where the title sits (title_band of the faces under it)
+    flows: Mapping[str, FlowFile] = field(default_factory=dict)  # by clip: its slow_spans
+    captions: str = ""  # the voice moment's caption file
+    words: Sequence[tuple[float, float]] = ()  # and its words, (start, end) in clip seconds
+    look: Look = field(default_factory=dict)  # over the defaults (LOOK)
+    sfx: Sequence[Effect] = ()
+    size: tuple[int, int] = (1920, 1080)
+    crops: Mapping[int, list[list[float | str]]] = field(default_factory=dict)  # by cut index
+    fills: frozenset[str] = frozenset()  # clips much taller than the edit: whole, over a blur
+
+
+def timeline_doc(
+    plan: Plan, clips: dict[str, tuple[str, Fraction]], music_src: str, dressing: Dressing
+) -> dict[str, Any]:
     """The draft's data (timeline.json): everything an editor tweaks, so agents and the
     Studio change it with `patch` ops. ``clips``: name -> (src relative to the edit, fps).
-    ``band``: where the title sits (title_band of the faces under it). A cut's length is
-    not stored: it runs to the next cut's `at` (the edit sorts cuts by `at`). ``flows``:
-    clip -> (its flow video relative to the edit, ranges [start, end, offset]) covering
-    slow_spans; the runtime finds the range of each frame itself. ``fills``: clips much
-    taller than the edit, shown whole over a blurred fill of themselves (`fit`)."""
-    crops = crops or {}
-    # No whip into or out of a shot shown whole over its fill: a whip covers the frame, so
-    # the sides jumped from the whip's picture to the fill and back several times a second
-    # (lint: strobing; ADR-077). Cuts are in time order: i - 1 is the shot before.
-    still = {
-        i for i, c in enumerate(plan.cuts) if fills & {c.clip, plan.cuts[i - 1].clip if i else ""}
-    }
-    data = {
+    A cut's length is not stored: it runs to the next cut's `at` (the edit sorts cuts by `at`)."""
+
+    def cut_json(i: int, cut: Cut) -> dict[str, object]:
+        # No whip into or out of a shot shown whole over its fill: a whip covers the frame, so
+        # the sides jumped from the whip's picture to the fill and back several times a second.
+        touching = {cut.clip, plan.cuts[i - 1].clip} if i else {cut.clip}
+        data: dict[str, object] = {
+            "at": cut.at_s,
+            "clip": cut.clip,
+            "src": cut.src_s,
+            "section": cut.section,
+            "drop": cut.on_drop,
+            "speed": [list(stop) for stop in cut.speed],
+            "whip": None if dressing.fills & touching else cut.whip_deg,
+            "match": cut.match,
+        }
+        if cut.on_drop:
+            data["hit"] = cut.hit  # 0.3..1: its punch, shake, scale-in and impact
+        if i in dressing.crops:  # [[frame in the shot, subject x 0..1 of the source], ...]
+            data["crop"] = dressing.crops[i]
+        if cut.clip in dressing.fills:
+            data["fit"] = "blur"
+        return data
+
+    return {
         "frames": math.ceil(plan.duration_s * EDIT_FPS),
-        "size": list(size),
-        "title": title.upper(),
-        "titleTop": band == "high",
+        "size": list(dressing.size),
+        "title": dressing.title.upper(),
+        "titleTop": dressing.band == "high",
         # tint scales the palette split-tone (0 = neutral): compare with variants /look/tint.
-        "look": dict(LOOK) | {"tint": 1.0, "lift": [0.0] * 3, "gain": [1.0] * 3} | (palette or {}),
-        "cuts": [
-            {
-                "at": c.at_s,
-                "clip": c.clip,
-                "src": c.src_s,
-                "section": c.section,
-                "drop": c.on_drop,
-                "speed": [list(stop) for stop in c.speed],
-                "whip": None if i in still else c.whip_deg,
-                "match": c.match,
-                # How hard a drop lands (0.3..1): its punch, shake, scale-in and impact.
-                **({"hit": c.hit} if c.on_drop else {}),
-                # Reframed (9:16): [[frame in the shot, subject x 0..1 of the source], ...].
-                **({"crop": crops[i]} if i in crops else {}),
-                # Much taller than the edit (9:16 in 16:9): whole, over a blur of itself.
-                **({"fit": "blur"} if c.clip in fills else {}),
-            }
-            for i, c in enumerate(plan.cuts)
-        ],
+        "look": LOOK | {"tint": 1.0, "lift": [0.0] * 3, "gain": [1.0] * 3} | dressing.look,
+        "cuts": [cut_json(i, cut) for i, cut in enumerate(plan.cuts)],
         "drops": list(plan.drops_s),
         "big": plan.big_drop_s,
         "clips": {
             name: [src, fps.numerator, fps.denominator] for name, (src, fps) in clips.items()
         },
         "music": music_src,
-        "voice": _voice_json(plan, captions, words),
+        "voice": _voice_json(plan, dressing),
         "flows": {
-            clip: [src, [list(r) for r in ranges]] for clip, (src, ranges) in (flows or {}).items()
+            clip: [src, [list(r) for r in ranges]] for clip, (src, ranges) in dressing.flows.items()
         },
-        # Synthesised sound effects (C2): src is an sfx: name, at edit seconds, gain a level.
-        "sfx": [asdict(e) for e in sfx or []],
+        # Synthesised sound effects: src is an sfx: name, at edit seconds, gain a level.
+        "sfx": [asdict(e) for e in dressing.sfx],
     }
-    return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
 
 
 # Sound effects a draft places (C2, kinetix.sfx), level = the track's gain. Restrained on
@@ -1001,9 +991,7 @@ def sound_effects(plan: Plan, period_s: float) -> list[Effect]:
     return sorted(placed, key=lambda e: e.at)
 
 
-def _voice_json(
-    plan: Plan, captions: str, words: Sequence[tuple[float, float]]
-) -> dict[str, object] | None:
+def _voice_json(plan: Plan, dressing: Dressing) -> dict[str, object] | None:
     """The voice moment for the edit: its shot's clip and clip seconds, its edit seconds,
     the caption file (phrases in clip seconds) and the music's gain under it: `duck` the
     level, `gain` its curve along the words (duck_curve)."""
@@ -1016,9 +1004,9 @@ def _voice_json(
         "src": cut.src_s,
         "at": at,
         "end": end,
-        "captions": captions,
+        "captions": dressing.captions,
         "duck": DUCK,
-        "gain": duck_curve((at, end), cut.src_s, words),
+        "gain": duck_curve((at, end), cut.src_s, dressing.words),
     }
 
 

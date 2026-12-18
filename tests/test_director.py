@@ -111,7 +111,7 @@ def test_a_tall_clip_shown_whole_is_cut_to_never_whipped() -> None:
     clips = [_panning(n, -0.011) for n in ("l1.mp4", "l2.mp4", "l3.mp4")]
     plan = director.plan(clips, MUSIC)
     fills = frozenset({"l2.mp4"})
-    cuts = json.loads(director.timeline_json(plan, {}, "music.m4a", "", fills=fills))["cuts"]
+    cuts = director.timeline_doc(plan, {}, "music.m4a", director.Dressing(fills=fills))["cuts"]
     kept = 0
     for i, (cut, planned) in enumerate(zip(cuts, plan.cuts, strict=True)):
         touches = "l2.mp4" in {cut["clip"], cuts[i - 1]["clip"] if i else ""}
@@ -567,7 +567,7 @@ def test_each_drop_hits_as_hard_as_the_music_and_the_phrasing_say() -> None:
         4.0: director.SFX_GAINS["impact"] * 0.5,
         10.0: director.SFX_GAINS["impact_big"],
     }
-    cuts = json.loads(director.timeline_json(plan, {}, "music.m4a", ""))["cuts"]
+    cuts = director.timeline_doc(plan, {}, "music.m4a", director.Dressing())["cuts"]
     assert [c.get("hit") for c in cuts if c["drop"]] == [0.5, 1.0]
     assert all("hit" not in c for c in cuts if not c["drop"])
 
