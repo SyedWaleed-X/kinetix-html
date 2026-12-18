@@ -1241,7 +1241,8 @@ Why: measured with a judge that never saw the code, the plan or which film was n
 56-80, where the session that made them had said 7-9 of 10. Pitches alone: the new brief won the top rank
 13 of 15 times (mean 81.4 vs 71.5). Films, same words, fresh agents, new vs old: stickman 83-62, "something
 cool" 88-56, black holes 83-68, podcast 85-58; prompts chosen in secret and run at the same time on both
-editors: sourdough 80-69, dentist 81-77, monday 81-76. Required reading 29,877 -> ~17,000 characters.
+editors: sourdough 80-69, dentist 81-77, monday 81-76,
+and the old editor won the fourth, grandma Rosa, 84-79. Required reading 29,877 -> ~17,000 characters.
 What it does not show: the margins on unseen prompts are smaller (4 to 11 points: the same model on the
 old editor has good days); one judge per pair, from frames at 4 fps and a spectrogram; nobody has listened
 to any of it. Audio-language models were not tested (the permission check refused their server).
@@ -1251,3 +1252,21 @@ Alternatives: longer guidance (agents stopped reading it and wrote the same film
 pairing (8 of 10 edits came out in it: choices are dealt now); a persistent daemon for the CLI (a warm
 call saves ~5 s of ~15 min: not yet).
 Revisit: when a person has listened; a judge that can hear; more than one judge per pair.
+
+**ADR-128: Cuts in speech are placed by the sound; a word is a seed (2026-12-18)**
+Decision: (1) `talk` cuts only where the recording is measurably quiet. The transcript says which words go
+(fillers, stutters); the loudness curve says where each stretch of speech begins and ends; a filler that runs
+into its neighbours stays; a window typed mid-word grows out to the nearest silence. (2) The loudness curve starts
+every 10 ms step on its own sample: it stepped 220 for the 220.5 of 22,050 Hz and ran 0.4 s ahead by the third
+minute. (3) `K.random('leaf', i)`: words are hashed; every word used to be NaN, so all gave the same numbers. An
+undefined seed is an error. (4) `-` alone rests a bar in any meter. (5) The brief says to escalate (a thing shown a
+third time must change) and to give the lead someone who minds. (6) TOOLBOX.md (every tool and licence), PROMPT.md.
+Why: the user heard "astronaut" cut to "as" in a film `review` had scored 100. That film's agent cut by hand, but our
+own `talk` was worse: on the same interview 13 of its 16 cuts were inside speech and "everybody" was gone. With
+the clock fixed the old cutter still made 4 such cuts; the new one makes none but at windows typed in unbroken
+speech, where it takes the dip between words. `tests/test_talk.py`: four minutes of words with known edges and a transcript up to 0.3 s
+wrong; no cut inside a word, no word lost. The Rosa loss: the judge named eight seconds of one repeated action.
+What it does not show: `review` still cannot hear a word clipped by a cut made outside `talk`. No film has been made
+with the two new lines of the brief yet.
+Alternatives: cutting on the wav2vec2 aligner's times (right to 20 ms, but needs the exact text and 1.3 GB).
+Revisit: a clipped-word check in `hear` for recordings cut elsewhere.
