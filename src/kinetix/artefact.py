@@ -25,8 +25,8 @@ import numpy as np
 
 from kinetix import cache, mp4
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run_bytes, stream_stdout
+from kinetix.media import ffmpeg
+from kinetix.proc import run_bytes, stream_stdout
 
 WIDTH, HEIGHT = 160, 90
 BATCH = 64  # frames per read: 0.9 MB
@@ -71,10 +71,9 @@ class BrokenPicture(KinetixError):
 
 def _decoder(source: list[str], width: int, height: int) -> list[str]:
     """ffmpeg turning ``source`` (its input arguments) into small gray frames on stdout."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     # No deblocking and a cheap scaler: the same verdicts for 1.4 s instead of 2.0 s on 2,700
     # 1080p frames. Hardware decode is slower here (NVDEC 3.4-4.2 s: one engine, read back).
-    cmd = [ffmpeg, "-v", "error", "-skip_loop_filter", "all", *source, "-map", "0:v:0"]
+    cmd = ffmpeg("-skip_loop_filter", "all", *source, "-map", "0:v:0")
     cmd += ["-vf", f"scale={width}:{height}:flags=fast_bilinear,format=gray"]
     return [*cmd, "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
 
@@ -236,6 +235,7 @@ class Source:
     coded: str  # digest of every segment's coded slices, in order
     audio: str  # digest of the mix's coded audio ("" for a silent edit)
     dead: list[Flaw]  # what is wrong with the mix
+    full_range: bool  # the segments are full range, which `looks` read as limited (untagged)
 
 
 def source(
@@ -243,6 +243,7 @@ def source(
     size: tuple[int, int],
     mix: Path | None,
     watching: Future[None] | None,
+    full_range: bool,
 ) -> Source:
     """Finish what `follow` (``watching``) began, hear the mix, and digest what the splice will
     carry: alongside the splice, so the check itself is two reads of the MP4."""
@@ -257,6 +258,7 @@ def source(
             coded=coded.result(),
             audio=_audio_in_mp4(mix) if mix else "",
             dead=hearing.result() if hearing else [],
+            full_range=full_range,
         )
 
 
@@ -286,6 +288,13 @@ def _brightest(thumb: np.ndarray) -> int:
     return int(cv2.resize(thumb, (w // 4, h // 4), interpolation=cv2.INTER_AREA).max())
 
 
+def _as_limited(level: int) -> float:
+    """A full-range level as a decoder that takes it for limited range reads it. The looks were
+    made that way: the last faint frame of a fade was 24 (black) to them and 38 on the page, so
+    a finished film was refused every third export."""
+    return (level - 16) * 255 / 219
+
+
 def _picture(
     path: Path,
     *,
@@ -297,10 +306,9 @@ def _picture(
     moved: list[list[int]],
     redraw: Callable[[list[int]], np.ndarray],
 ) -> list[Flaw]:
-    if _coded_in_mp4(path) == made_of.coded:
-        looks = made_of.looks
-    else:  # not the frames that were watched: judge what the file really holds
-        looks = [_look(_batches(path, *_thumb_size(size)))]
+    watched = _coded_in_mp4(path) == made_of.coded
+    # Not the frames that were watched: judge what the file really holds.
+    looks = made_of.looks if watched else [_look(_batches(path, *_thumb_size(size)))]
     dark, held = _joined(looks)
     count = len(dark)
     if count != frames:
@@ -331,7 +339,10 @@ def _picture(
     drawn = dict(zip(wanted, _gray(redraw(wanted)), strict=True)) if wanted else {}
     broken: list[tuple[int, int]] = []
     for a, b in blacks:
-        if max(_brightest(drawn[f]) for f in (a, (a + b) // 2, b - 1)) > DARK + REDRAWN:
+        page = max(_brightest(drawn[f]) for f in (a, (a + b) // 2, b - 1))
+        if watched and made_of.full_range:
+            page = _as_limited(page)
+        if page > DARK + REDRAWN:
             broken.append((a, b))
             message = f"frames {a}-{b - 1} are black in the file but not in the edit"
             flaws.append(Flaw("black_frames", a, message, broken=True))
@@ -347,8 +358,7 @@ def _picture(
 
 
 def _sound(path: Path) -> list[Flaw]:
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-v", "error", "-vn", "-i", str(path), "-map", "0:a:0", "-ac", "2"]
+    cmd = ffmpeg("-vn", "-i", str(path), "-map", "0:a:0", "-ac", "2")
     peak = np.zeros(2)
     with stream_stdout([*cmd, "-f", "s16le", "pipe:1"]) as pipe:
         while raw := pipe.read(1 << 20):

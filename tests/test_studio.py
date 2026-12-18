@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import in_page
-from kinetix import api, director, pins, studio, timeline
+from kinetix import api, director, pins, review, studio, timeline
 from kinetix.browser import chromium_page
 from kinetix.errors import KinetixError
 from kinetix.proc import run, which
@@ -309,7 +309,7 @@ def test_the_studio_page_edits_the_timeline_through_patches(clip: Path, tmp_path
                 server.url("__kinetix/studio/review.png?which=sheet"), timeout=30
             ) as reply:
                 assert reply.read()[:4] == b"\x89PNG"
-            file = edit.parent / api.LAST_REVIEW
+            file = edit.parent / review.LAST_REVIEW
             written = json.loads(file.read_bytes())
             written["findings"] = [
                 {
@@ -465,7 +465,7 @@ def test_a_bake_covers_exactly_what_the_shot_plays_and_sets_its_matte(
     shutil.copyfile(clip, folder / "a.mp4")  # 30 fps, 135 frames
     (folder / "edit.html").write_text("<!doctype html><script>const MATTES = {};</script>", "utf-8")
     doc = {**_doc(), "clips": {"a.mp4": ["a.mp4", 30, 1]}}
-    (folder / api.DATA_FILE).write_bytes(json.dumps(doc).encode())
+    (folder / timeline.DATA_FILE).write_bytes(json.dumps(doc).encode())
     edit = folder / "edit.html"
     # Cut 0 plays source 1.0 s at 1x for 120 edit frames (2 s): clip frames 30..90, + 1.
     assert studio.shot_source(edit, doc, 0) == ((folder / "a.mp4").resolve(), 30, 91)
@@ -482,7 +482,7 @@ def test_a_bake_covers_exactly_what_the_shot_plays_and_sets_its_matte(
     assert calls == [
         ("a.mp4", "0.5000,0.2500", 30, 91, "0.1000,0.9000", Path("mattes/a-30-91.mp4"))
     ]
-    after = json.loads((folder / api.DATA_FILE).read_bytes())
+    after = json.loads((folder / timeline.DATA_FILE).read_bytes())
     assert after["cuts"][0]["matte"] == {"src": "mattes/a-30-91.mp4", "start": 30}
     for bad, why in (
         ({"cut": 0, "include": []}, "no point"),

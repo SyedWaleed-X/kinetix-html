@@ -57,7 +57,7 @@
   };
   const EPOCH_MS = Date.UTC(2026, 0, 1);
   const clock = { ms: 0, frame: 0, planning: false };
-  let rafQueue = new Map(), rafId = 0, seed = 0x2545f491;
+  let rafQueue = new Map(), rafId = 0;
   performance.now = () => clock.ms;
   const today = () => EPOCH_MS + Math.round(clock.ms);
   window.Date = new Proxy(real.Date, { // new Date(), Date() and Date.now() read the frame's clock
@@ -68,12 +68,17 @@
   let pumped = -1; // last frame whose rAF ticks have run
   window.requestAnimationFrame = (callback) => { rafQueue.set(++rafId, callback); return rafId; };
   window.cancelAnimationFrame = (id) => { rafQueue.delete(id); };
-  Math.random = () => { // mulberry32: deterministic, and reseeded on every frame
+  // mulberry32: the same numbers in [0, 1) from the same seed, on every machine.
+  const mulberry = (seed) => () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  let roll; // what Math.random() is now: reseeded on every frame
+  const reseed = (f) => { roll = mulberry((Math.imul(f + 1, 0x9e3779b1) ^ 0x2545f491) | 0); };
+  reseed(-1);
+  Math.random = () => roll();
   // ---- what a layer's pixels depend on besides its markup --------------------------------
   // Style rules, shadow roots, scroll offsets can change without any markup changing (F-05).
   // Reading them all on every frame would cost more than drawing: the calls that change them
@@ -187,7 +192,7 @@
     // order, so frame f sees the same state as a straight run from frame 0.
     if (!planning) {
       for (let g = pumped + 1; g <= f; g++) {
-        seed = (Math.imul(g + 1, 0x9e3779b1) ^ 0x2545f491) | 0;
+        reseed(g);
         clock.ms = (Math.max(g - 1, 0) * 1000) / rate;
         fireTimers((g * 1000) / rate);
         clock.ms = (g * 1000) / rate;
@@ -197,7 +202,7 @@
       pumped = Math.max(pumped, f);
       clock.ms = (f * 1000) / rate;
     }
-    seed = (Math.imul(f + 1, 0x9e3779b1) ^ 0x2545f491) | 0;
+    reseed(f);
   }
   // True when the edit runs rAF-driven code. Planning never runs rAF ticks and every
   // export / render_frames opens a freshly loaded page, so renders only ever move forward
@@ -234,14 +239,20 @@
     return ((h ^= h >>> 16) >>> 0) / 4294967296;
   }
 
+  // How many items at the start of a sorted list pass `test`. Binary search, so a 20-minute beat
+  // list costs the same as three hits.
+  function leading(list, test) {
+    let lo = 0, hi = list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (test(list[mid])) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+
   // Envelope for hits: 1 on a hit frame, falling to 0 over `tail` frames (curve `power`),
-  // 0 before it. `hits` must be sorted (analyze output is). Binary search, so a 20-minute
-  // beat list costs the same as three hits.
+  // 0 before it. `hits` must be sorted (analyze output is).
   function pulse(f, hits, tail = 12, power = 3) {
-    let lo = 0, hi = hits.length; // first hit strictly after f
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (hits[mid] <= f) lo = mid + 1; else hi = mid; }
-    if (lo === 0) return 0;
-    const since = f - hits[lo - 1];
+    const past = leading(hits, (hit) => hit <= f);
+    if (past === 0) return 0;
+    const since = f - hits[past - 1];
     return since < tail ? (1 - since / tail) ** power : 0;
   }
 
@@ -249,13 +260,12 @@
   // the current beat, since / until (frames to the last / next beat), length }. Drive
   // anything rhythmic: scale = 1 + 0.04 * (1 - beat.phase) ** 3 pumps on every beat.
   function beat(f, beats) {
-    let lo = 0, hi = beats.length; // first beat strictly after f
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (beats[mid] <= f) lo = mid + 1; else hi = mid; }
-    const prev = lo > 0 ? beats[lo - 1] : null, next = lo < beats.length ? beats[lo] : null;
+    const past = leading(beats, (b) => b <= f);
+    const prev = past > 0 ? beats[past - 1] : null, next = past < beats.length ? beats[past] : null;
     const length = prev !== null && next !== null ? next - prev
       : beats.length > 1 ? (beats[beats.length - 1] - beats[0]) / (beats.length - 1) : Infinity;
     const since = prev === null ? Infinity : f - prev;
-    return { index: lo - 1, phase: prev === null ? 0 : Math.min(since / length, 1), since,
+    return { index: past - 1, phase: prev === null ? 0 : Math.min(since / length, 1), since,
       until: next === null ? Infinity : next - f, length };
   }
 
@@ -264,16 +274,14 @@
   // state 'past' | 'active' | 'future', p (0..1 through the word).
   // in / out: seconds since the phrase appeared / until it goes (drive entrances and exits).
   function caption(t, phrases) {
-    let lo = 0, hi = phrases.length; // first phrase starting after t
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (phrases[mid].start_s <= t) lo = mid + 1; else hi = mid; }
-    const phrase = phrases[lo - 1];
+    const index = leading(phrases, (p) => p.start_s <= t) - 1, phrase = phrases[index];
     if (!phrase || t >= phrase.until_s) return null;
     const words = phrase.words.map((w) => ({
       text: w.text,
       state: t >= w.end_s ? 'past' : t >= w.start_s ? 'active' : 'future',
       p: clamp((t - w.start_s) / Math.max(w.end_s - w.start_s, 1e-3)),
     }));
-    return { index: lo - 1, text: phrase.text, words, in: t - phrase.start_s, out: phrase.until_s - t };
+    return { index, text: phrase.text, words, in: t - phrase.start_s, out: phrase.until_s - t };
   }
 
   // Write a caption into an element as <span class="w" data-state=... data-w=...> words,
@@ -345,6 +353,7 @@
     }
   }
 
+  const RESUME = `kinetix:resume:${location.pathname}`; // the frame a reloaded player comes back to
   let created = false;
 
   function edit(config) {
@@ -364,7 +373,6 @@
       const down = [WIDTH - (WIDTH % 2), HEIGHT - (HEIGHT % 2)], up = [WIDTH + (WIDTH % 2), HEIGHT + (HEIGHT % 2)];
       throw new Error(`size [${WIDTH}, ${HEIGHT}] must be even (H.264 4:2:0): use size: [${down}] or [${up}] in Kinetix.edit`);
     }
-    if (!Number.isInteger(FRAMES) || FRAMES <= 0) throw new Error('frames must be a positive integer');
 
     // ---- page scaffolding: the author writes content, never the stage or the player ---
     const style = document.createElement('style');
@@ -612,14 +620,15 @@
     }
     // Two full-frame targets. Draws accumulate in one; a post pass reads it and writes the
     // other, then they swap. The canvas itself is only written once, at the end.
-    const targets = [0, 1].map(() => {
+    function newTarget(w, h, half = false) { // half-float where the sum passes 1.0 (bloom)
       const texture = newTexture();
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WIDTH, HEIGHT, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, half ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
       const fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-      return { texture, fbo };
-    });
+      return { texture, fbo, w, h };
+    }
+    const targets = [newTarget(WIDTH, HEIGHT), newTarget(WIDTH, HEIGHT)];
 
     const BLENDS = { // all for premultiplied colour
       normal: [gl.ONE, gl.ONE_MINUS_SRC_ALPHA],
@@ -795,11 +804,7 @@
         resource.fps = asset.fps[0] / asset.fps[1];
         resource.frames = asset.offsets.length;
         const keys = asset.keys, isKey = new Set(keys);
-        const keyBefore = (k) => { // binary search: the last keyframe <= k
-          let lo = 0, hi = keys.length;
-          while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (keys[mid] <= k) lo = mid; else hi = mid; }
-          return keys[lo];
-        };
+        const keyBefore = (k) => keys[leading(keys, (key) => key <= k) - 1]; // keys[0] is frame 0
         const blocks = new Map(); // block number -> Promise<{ bytes, base }>, oldest first
         const end = (k) => (k + 1 < asset.offsets.length ? asset.offsets[k + 1] : asset.size);
         const block = (number) => {
@@ -1046,9 +1051,7 @@
       }
       if (!o.next) return undefined;
       const k = o.sourceFrame;
-      let lo = 0, hi = ranges.length; // binary search: the last range starting at or before k
-      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ranges[mid][0] <= k) lo = mid; else hi = mid; }
-      const [start, end, offset] = ranges[lo] || [];
+      const [start, end, offset] = ranges[leading(ranges, ([from]) => from <= k) - 1] || [];
       const j = offset + k - start;
       if (!(k >= start && k < end) || j >= resource.frames) return undefined;
       return { name: 'srcFlow', resource, sourceFrame: j, key: undefined };
@@ -1543,7 +1546,7 @@
       return { box, now: toLayer(now), prev: toLayer(open), taps: Math.min(64, Math.ceil(px / 1.5)) };
     }
 
-    function run(entry, c, f, matrix, texture, flip, scaleUv, blur) {
+    function run(entry, c, matrix, texture, flip, scaleUv, blur) {
       gl.useProgram(entry.program);
       if (blur) {
         gl.uniformMatrix3fv(locate(entry, 'kxNow'), false, blur.now);
@@ -1626,20 +1629,9 @@
     // Half-float levels where the GPU renders them: the sum of six levels passes 1.0.
     const BLOOM_LEVELS = 6, bloomLevels = [];
     let bloomShaders = null;
-    function bloomTarget(i) {
-      if (!bloomLevels[i]) {
-        const w = Math.max(1, WIDTH >> (i + 1)), h = Math.max(1, HEIGHT >> (i + 1));
-        const half = Boolean(gl.getExtension('EXT_color_buffer_float'));
-        const texture = newTexture();
-        gl.texImage2D(gl.TEXTURE_2D, 0, half ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
-        const fbo = gl.createFramebuffer();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-        bloomLevels[i] = { texture, fbo, w, h };
-      }
-      return bloomLevels[i];
-    }
-    function bloomPass(c, f, main) {
+    const bloomTarget = (i) => (bloomLevels[i] ||= newTarget(Math.max(1, WIDTH >> (i + 1)),
+      Math.max(1, HEIGHT >> (i + 1)), Boolean(gl.getExtension('EXT_color_buffer_float'))));
+    function bloomPass(c, main) {
       bloomShaders ||= {
         down: shader(`uniform vec2 kxTexel; uniform float threshold; uniform float knee; uniform float first;
           vec4 pixel(vec2 uv) {
@@ -1668,10 +1660,9 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo);
         gl.viewport(0, 0, to.w, to.h);
         if (blend) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
-        run(programFor(sh.source), { local: c.local, shader: sh, uniforms, blend: 'add' }, f, FULL, from.texture, true, [1, 1]);
+        run(programFor(sh.source), { local: c.local, shader: sh, uniforms, blend: 'add' }, FULL, from.texture, true, [1, 1]);
       };
-      const mainLevel = { texture: main.texture, fbo: main.fbo, w: WIDTH, h: HEIGHT };
-      let from = mainLevel;
+      let from = main;
       for (let i = 0; i < BLOOM_LEVELS; i++) {
         const to = bloomTarget(i);
         pass(down, { kxTexel: [1 / from.w, 1 / from.h], // one source texel: 4 bilinear taps = a 4x4 box
@@ -1684,13 +1675,13 @@
         pass(up, { kxTexel: [1 / small.w, 1 / small.h], gain: [u.radius, u.radius, u.radius] }, small, big, true);
       }
       const first = bloomTarget(0);
-      pass(up, { kxTexel: [1 / first.w, 1 / first.h], gain: u.tint.map((t) => t * u.intensity) }, first, mainLevel, true);
+      pass(up, { kxTexel: [1 / first.w, 1 / first.h], gain: u.tint.map((t) => t * u.intensity) }, first, main, true);
       gl.viewport(0, 0, WIDTH, HEIGHT);
       gl.bindFramebuffer(gl.FRAMEBUFFER, main.fbo);
       gl.enable(gl.BLEND);
     }
 
-    function execute(commands, f) {
+    function execute(commands) {
       let current = 0;
       gl.viewport(0, 0, WIDTH, HEIGHT);
       gl.bindFramebuffer(gl.FRAMEBUFFER, targets[0].fbo);
@@ -1699,15 +1690,15 @@
         if (c.op === 'clear') {
           gl.clearColor(...c.color, 1); gl.clear(gl.COLOR_BUFFER_BIT);
         } else if (c.op === 'fill') {
-          run(programFor(c.shader.source), c, f, FULL, null, false, [1, 1]);
+          run(programFor(c.shader.source), c, FULL, null, false, [1, 1]);
         } else if (c.op === 'bloom') {
-          bloomPass(c, f, targets[current]);
+          bloomPass(c, targets[current]);
         } else if (c.op === 'post') {
           // Read what has been drawn, write the other target, swap. Blending is off for the
           // pass itself: it replaces the frame, it does not composite onto it.
           gl.bindFramebuffer(gl.FRAMEBUFFER, targets[1 - current].fbo);
           gl.disable(gl.BLEND);
-          run(programFor(c.shader.source), c, f, FULL, targets[current].texture, true, [1, 1]);
+          run(programFor(c.shader.source), c, FULL, targets[current].texture, true, [1, 1]);
           gl.enable(gl.BLEND);
           current = 1 - current;
         } else {
@@ -1719,13 +1710,13 @@
           const scaleUv = c.resource.kind === 'html' ? [1, 1] : fitScale(c.fit, [w, h], natural);
           const source = c.shader ? c.shader.source : PASS_THROUGH;
           const blur = c.prev && blurOf(matrix, poseOf(c.resource, c.prev)[0], shutterOf(c));
-          if (blur) run(programFor(source, BLUR_TAIL), c, f, blur.box, c.texture, false, scaleUv, blur);
-          else run(programFor(source), c, f, matrix, c.texture, false, scaleUv);
+          if (blur) run(programFor(source, BLUR_TAIL), c, blur.box, c.texture, false, scaleUv, blur);
+          else run(programFor(source), c, matrix, c.texture, false, scaleUv);
         }
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.disable(gl.BLEND);
-      run(programFor(PASS_THROUGH), { local: 0 }, f, FULL, targets[current].texture, true, [1, 1]);
+      run(programFor(PASS_THROUGH), { local: 0 }, FULL, targets[current].texture, true, [1, 1]);
       gl.enable(gl.BLEND);
     }
 
@@ -1737,7 +1728,7 @@
         prof.record += real.now() - t;
         await prepare(commands);
         t = real.now();
-        execute(commands, f);
+        execute(commands);
         prof.draw += real.now() - t;
       } catch (error) {
         gpuAlive(f); // a lost context fails as "upload failed" or "GLSL error: null": name the cause
@@ -1760,6 +1751,10 @@
     }
 
     // ---- host interface (export, planning, inspection) ------------------------------------
+    async function hand(name, body) { // a file for the host's cache: a segment, a frame, a plate
+      const response = await fetch(`/__sink/${name}`, { method: 'PUT', headers: SINK, body });
+      if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
+    }
     let currentFrame = -1;
     // ---- purity (F-08): a frame drawn twice, after different frames, is the same frame ------
     let plannedBare = []; // per frame: what plan() recorded, `bare`
@@ -1848,32 +1843,36 @@
       await renderFrame(target);
       currentFrame = target;
     }
-    async function exportRun(jobs, options) {
-      // No wait in an export may be open-ended. A GPU-side failure left a decode or the
-      // encoder's 'dequeue' pending forever (a draft hung > 10 minutes; an ae_showcase export
-      // sat 200 minutes). One watchdog covers every await: nothing moving for STALL_MS fails
-      // the export, naming the stage it stalled in (V11-00).
-      const STALL_MS = options.stallMs || 30000;
-      let stage = 'checking the encoder', beat = real.now(), settled = false, stalled = null;
-      const step = (what) => { stage = what; beat = real.now(); };
-      const watchdog = new Promise((_, reject) => { stalled = reject; });
-      watchdog.catch(() => {});
-      let due = 0;
+    // No wait in an export may be open-ended: a GPU-side failure can leave a decode or the
+    // encoder's 'dequeue' pending forever. One watchdog covers every await: nothing moving for
+    // `stallMs` fails the export, naming the stage it stalled in. step(what): a new stage began;
+    // guard(promise): that promise, or the stall.
+    function watchdog(stallMs) {
+      let stage = 'checking the encoder', beat = real.now(), stopped = false, due = 0, stall = null;
+      const stalled = new Promise((_, reject) => { stall = reject; });
+      stalled.catch(() => {});
       const arm = (ms) => { due = real.now() + ms; real.timeout(tick, ms); };
       const tick = () => {
-        if (settled) return;
+        if (stopped) return;
         // A timer this late means the page itself was busy, in practice linking a program
-        // (one took 29.98 s; F-07): that is work, not a wait nobody answers.
+        // (one took 29.98 s): that is work, not a wait nobody answers.
         const late = real.now() - due;
         if (late > 100) beat += late;
         const idle = real.now() - beat;
-        if (idle < STALL_MS) { arm(Math.min(1000, STALL_MS - idle + 1)); return; }
-        stalled(new Error(`export stalled: nothing moved for ${(idle / 1000).toFixed(0)} s while ${stage} `
+        if (idle < stallMs) { arm(Math.min(1000, stallMs - idle + 1)); return; }
+        stall(new Error(`export stalled: nothing moved for ${(idle / 1000).toFixed(0)} s while ${stage} `
           + '(a video decode or the GPU stopped answering); render that frame alone with '
           + 'kinetix render-frames <edit> <frame> to see its error'));
       };
-      arm(Math.min(1000, STALL_MS));
-      const guard = (promise) => Promise.race([promise, watchdog]);
+      arm(Math.min(1000, stallMs));
+      return {
+        step: (what) => { stage = what; beat = real.now(); },
+        guard: (promise) => Promise.race([promise, stalled]),
+        stop: () => { stopped = true; },
+      };
+    }
+    async function exportRun(jobs, options) {
+      const { step, guard, stop } = watchdog(options.stallMs || 30000);
       try {
         const config = options.config || await guard(host.encoderConfig(options.bitrate, options.latencyMode));
         const started = real.now();
@@ -1912,10 +1911,7 @@
         const uploads = [];
         let open = 0, failure = null, colorSpace = null;
         const upload = (i) => {
-          const { name } = ordered[i];
-          uploads.push(fetch(`/__sink/${name}`, { method: 'PUT', headers: SINK, body: new Blob(parts[i]) }).then((response) => {
-            if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
-          }));
+          uploads.push(hand(ordered[i].name, new Blob(parts[i])));
           parts[i] = null;
         };
         const encoder = new VideoEncoder({
@@ -2027,7 +2023,7 @@
         const { hardwareAcceleration } = config;
         return { hardwareAcceleration, colorSpace, ms: real.now() - started - phases.probe, phases, segmentMs, hints: [...hints] };
       } finally {
-        settled = true;
+        stop();
       }
     }
     async function measure(frames, plates) {
@@ -2044,22 +2040,27 @@
         for (let i = 0; i < BINS; i++) { seen += hist[i]; if (seen * 2 >= count) return (i + 0.5) / BINS; }
         return 1;
       };
+      const sum = (px, i) => px[i] + px[i + 1] + px[i + 2];
+      const apart = (i) => Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1]) + Math.abs(full[i + 2] - plate[i + 2]);
+      // A glyph shows over black or over white, and changes the picture by ~20 levels a channel:
+      // type cores, not a halo of glow or anti-aliasing.
+      const onGlyph = (i) => (sum(glyphs, i) >= 60 || sum(inked, i) <= 705) && apart(i) >= 60;
       const results = [];
       for (const [f, wantPlate] of frames) {
         const commands = record(f);
         if (!commands.some(isHtml)) continue;
         await prepare(commands);
-        execute(commands, f);
+        execute(commands);
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, full);
-        execute(commands.filter((c) => !isHtml(c)), f);
+        execute(commands.filter((c) => !isHtml(c)));
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, plate);
         // Where the glyphs are: the type layers alone over black, no passes. Light the type
         // drives elsewhere (bloom, rays, a glow pass) differs between full and plate too, but
         // it is not type: counting it scored a lit title behind a cut-out as dim (2026-12-13).
         // Over black and over white: light ink shows on one, dark ink on the other.
-        execute([{ op: 'clear', color: [0, 0, 0] }, ...commands.filter(isHtml)], f);
+        execute([{ op: 'clear', color: [0, 0, 0] }, ...commands.filter(isHtml)]);
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, glyphs);
-        execute([{ op: 'clear', color: [1, 1, 1] }, ...commands.filter(isHtml)], f);
+        execute([{ op: 'clear', color: [1, 1, 1] }, ...commands.filter(isHtml)]);
         gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, inked);
         gpuConfirmed(f);
         const textHist = new Uint32Array(BINS), plateHist = new Uint32Array(BINS);
@@ -2069,10 +2070,7 @@
           for (let x = 0; x < W; x += STRIDE) {
             const i = (y * W + x) * 4;
             samples++;
-            if (glyphs[i] + glyphs[i + 1] + glyphs[i + 2] < 60 && inked[i] + inked[i + 1] + inked[i + 2] > 705) continue; // not on a glyph
-            // ~20 levels per channel: type cores, not a halo of glow or anti-aliasing.
-            if (Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1])
-              + Math.abs(full[i + 2] - plate[i + 2]) < 60) continue;
+            if (!onGlyph(i)) continue;
             textHist[Math.min(BINS - 1, Math.floor(lum(full, i) * BINS))]++;
             plateHist[Math.min(BINS - 1, Math.floor(lum(plate, i) * BINS))]++;
             // readPixels rows run bottom-up: flip to the picture's top-down rows.
@@ -2089,9 +2087,7 @@
         // (letters, not a rule or a dot). The smallest line's height, as a share of the frame's
         // SHORT side (phones show that side across their width). A 24 px tagline under a 172 px
         // title read as fine to every check, and nobody can read it on a phone (cold ad, 2026-12-14).
-        const onGlyph = (i) => !(glyphs[i] + glyphs[i + 1] + glyphs[i + 2] < 60 && inked[i] + inked[i + 1] + inked[i + 2] > 705)
-          && Math.abs(full[i] - plate[i]) + Math.abs(full[i + 1] - plate[i + 1]) + Math.abs(full[i + 2] - plate[i + 2]) >= 60;
-        let smallest = 0, top = -1, best = 0;
+        let smallest = 0, top = -1;
         const strokes = (y) => {
           let n = 0, was = false;
           for (let x = 0; x < W; x += 2) { const on = onGlyph((y * W + x) * 4); if (on && !was) n++; was = on; }
@@ -2109,7 +2105,6 @@
             top = -1; most = 0;
           }
         }
-        best = smallest;
         // A cell is type when a tenth of its samples are: anti-aliased edges do not count.
         const perCell = (W / STRIDE / GRID_X) * (H / STRIDE / GRID_Y);
         const cells = [];
@@ -2122,13 +2117,12 @@
           const small = new OffscreenCanvas(bitmap.width, bitmap.height);
           small.getContext('2d').drawImage(bitmap, 0, 0);
           const blob = await small.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
-          const response = await fetch(`/__sink/${plateFile}`, { method: 'PUT', headers: SINK, body: blob });
-          if (!response.ok) throw new Error(`sink rejected ${plateFile}: HTTP ${response.status}`);
+          await hand(plateFile, blob);
         }
         results.push({
           frame: f, coverage: count / samples, text, plate: under,
           ratio: (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05),
-          cells, plateFile, glyph: best / Math.min(W, H), // the smallest line's height, share of the short side
+          cells, plateFile, glyph: smallest / Math.min(W, H), // the smallest line's height, share of the short side
         });
       }
       currentFrame = -1; // the canvas holds a measurement, not a seeked frame
@@ -2239,8 +2233,7 @@
         await seek(f);
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
         gpuConfirmed(f);
-        const response = await fetch(`/__sink/${name}`, { method: 'PUT', headers: SINK, body: blob });
-        if (!response.ok) throw new Error(`sink rejected ${name}: HTTP ${response.status}`);
+        await hand(name, blob);
       }),
     };
     window.__kinetix = host;
@@ -2300,7 +2293,6 @@
         errorBox.textContent = error.message;
       }
     });
-    const RESUME = `kinetix:resume:${location.pathname}`;
     const players = []; // <audio> elements, created when the edit is ready
     let playing = null;
     function setPlaying(on) {
@@ -2527,9 +2519,7 @@
       } else if (order.type === 'strict') {
         window.Kinetix.strict = Boolean(order.on);
       } else if (order.type === 'reload') {
-        // The page resumes at this frame after the reload (RESUME, in the live player).
-        sessionStorage.setItem(`kinetix:resume:${location.pathname}`,
-          JSON.stringify({ frame: order.frame, playing: false }));
+        sessionStorage.setItem(RESUME, JSON.stringify({ frame: order.frame, playing: false }));
         location.reload();
       } else if (order.type === 'snapshot') {
         // The edit's own picture at a frame, `width` wide: read in the same task seekFrame
@@ -2552,7 +2542,7 @@
   window.Kinetix = {
     strict: false, // the Studio sets it: see strictCheck
     edit, ease, key, lerp, clamp, remap, random, pulse, beat, caption, captionInto, shake, toFrame, time,
-    hash: hash53,
+    hash: hash53, mulberry,
     fonts, declareFonts,
   };
 })();

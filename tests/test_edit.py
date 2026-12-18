@@ -78,7 +78,7 @@ def test_export_is_frame_exact_and_cached_by_draw_commands(tmp_path: Path) -> No
     edit = make_edit(tmp_path / "e", basic())
     folder = paths.cache_dir() / "segments"
     before = set(folder.glob("*.h264"))
-    first = api.export(str(edit), bitrate_mbps=2.0)
+    first = api.export(str(edit), bitrate_mbps=2.2)
     assert first.notes == [], "markup-only edit: nothing to advise"
     phases = first.ms_per_frame
     assert phases.dom > 0 and phases.record > 0, "render time is broken down per phase"
@@ -99,19 +99,19 @@ def test_export_is_frame_exact_and_cached_by_draw_commands(tmp_path: Path) -> No
     levels = brightness(Path(first.path))
     assert max(levels[:SWITCH]) < 60 and min(levels[SWITCH:]) > 200, "DOM change on its exact frame"
 
-    untouched = api.export(str(edit), bitrate_mbps=2.0)
+    untouched = api.export(str(edit), bitrate_mbps=2.2)
     assert untouched.browser == "none" and untouched.segments_rendered == 0
     assert untouched.seconds < 1.0, "nothing changed: splice from cache without a browser"
 
     # A comment changes the file but not one draw command: nothing may re-render.
     page = edit / "edit.html"
     page.write_text(page.read_text("utf-8").replace("<script>", "<script>// a note\n", 1), "utf-8")
-    commented = api.export(str(edit), bitrate_mbps=2.0)
+    commented = api.export(str(edit), bitrate_mbps=2.2)
     assert commented.browser != "none" and commented.segments_rendered == 0
 
     # A value that only matters after frame 130 dirties only the last segment.
     page.write_text(PAGE.format(fps=FPS, frames=FRAMES, body=basic(late=0.2)), "utf-8")
-    edited = api.export(str(edit), bitrate_mbps=2.0)
+    edited = api.export(str(edit), bitrate_mbps=2.2)
     assert edited.segments_rendered == 1 and edited.frames == FRAMES
 
 

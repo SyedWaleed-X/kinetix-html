@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from kinetix import api, media, reframe, timeline
+from kinetix.patching import Patched
 from kinetix.proc import run
 from kinetix.proxy import build_proxy
 
@@ -87,7 +88,7 @@ def test_a_patched_shot_is_reframed_on_its_new_subject(tmp_path: Path) -> None:
     def crops() -> list[timeline.Json]:
         return [c.get("crop") for c in timeline.read(edit / "timeline.json")[0]["cuts"]]
 
-    def patch(*ops: dict[str, object]) -> api.Patched:
+    def patch(*ops: dict[str, object]) -> Patched:
         return api.patch(str(edit), json.dumps(list(ops)))
 
     moved = patch({"op": "replace", "path": "/cuts/1/clip", "value": "right.mp4"})

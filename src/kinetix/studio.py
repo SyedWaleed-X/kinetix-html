@@ -31,10 +31,12 @@ from kinetix import (
     api,
     cache,
     director,
+    inventory,
     media,
     pins,
     project,
     proxy,
+    review,
     roto,
     sfx,
     sheet,
@@ -42,6 +44,7 @@ from kinetix import (
     words,
 )
 from kinetix.errors import KinetixError
+from kinetix.patching import Patched
 from kinetix.proxy import build_proxy
 from kinetix.serve import CSP_SCRIPTS, Handler, LocalServer, PostHandler, Route, serve
 
@@ -497,7 +500,7 @@ def data_key(edit: Path) -> str:
     mtime: no read, polled ~3x a second): an agent's patch, its reply to a note, its code
     edits and its reviews all reach the open Studio."""
     stamps = []
-    files = (api.DATA_FILE, api.NOTES_FILE, edit.name, api.LAST_REVIEW)
+    files = (timeline.DATA_FILE, timeline.NOTES_FILE, edit.name, review.LAST_REVIEW)
     for file in (edit.parent / name for name in files):
         stat = file.stat() if file.is_file() else None
         stamps.append(f"{stat.st_mtime_ns}-{stat.st_size}" if stat else "-")
@@ -532,7 +535,7 @@ def events(
 
 def notes(edit: Path) -> list[dict[str, Json]]:
     """Every note in directives.json with its index (/notes/i), for the timeline."""
-    file = edit.parent / api.NOTES_FILE
+    file = edit.parent / timeline.NOTES_FILE
     if not file.is_file():
         return []
     doc, _ = timeline.read(file)
@@ -578,9 +581,9 @@ def _request(body: bytes) -> dict[str, Any]:
 
 
 def last_review(edit: Path) -> dict[str, Json] | None:
-    """The edit's last review (api.LAST_REVIEW) for the timeline's findings row, or None.
+    """The edit's last review (review.LAST_REVIEW) for the timeline's findings row, or None.
     `stale`: a file of the edit changed since it was judged (the markers may have moved)."""
-    file = edit.parent / api.LAST_REVIEW
+    file = edit.parent / review.LAST_REVIEW
     if not file.is_file():
         return None
     kept = read_object(file.read_bytes(), str(file), "press R in the Studio to review again")
@@ -611,7 +614,7 @@ def shot_source(edit: Path, doc: Json, i: int) -> tuple[Path, int, int]:
 def roto_frame(edit: Path, i: int) -> Route:
     """Cut i's first source frame as a JPEG: what the person clicks on (C1). It is encoded
     for clicks on the way, so the first click runs only SAM2's prompt decoder."""
-    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    doc, _ = timeline.read(edit.parent / timeline.DATA_FILE)
     src, start, _ = shot_source(edit, doc, i)
     image = roto.click_frame(src, start)
     ok, encoded = cv2.imencode(".jpg", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
@@ -639,7 +642,7 @@ def _as_text(points: list[tuple[float, float]]) -> str:
 def roto_mask(edit: Path, request: Json) -> dict[str, Json]:
     """The mask clicks on cut i's first source frame make: a PNG (white = subject) as a
     data URL, and SAM2's score. Exactly the mask a bake seeds from."""
-    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    doc, _ = timeline.read(edit.parent / timeline.DATA_FILE)
     i = whole(request, "cut")
     src, start, _ = shot_source(edit, doc, i)
     mask, score = roto.click_mask(
@@ -652,11 +655,11 @@ def roto_mask(edit: Path, request: Json) -> dict[str, Json]:
     return {"mask": f"data:image/png;base64,{data}", "score": round(score, 3)}
 
 
-def bake_matte(edit: Path, request: Json) -> api.Patched:
+def bake_matte(edit: Path, request: Json) -> Patched:
     """Bake the clicks into a matte over everything cut i plays (`rotoscope`, cached), copy
     it to mattes/ next to edit.html and set /cuts/i/matte: the draft draws the subject
     over its type there. Guarded on the cut's source, so a moved shot fails instead."""
-    data = edit.parent / api.DATA_FILE
+    data = edit.parent / timeline.DATA_FILE
     doc, _ = timeline.read(data)
     i = whole(request, "cut")
     src, start, end = shot_source(edit, doc, i)
@@ -678,7 +681,7 @@ def review_image(edit: Path, which: str) -> Route:
     """The last review's sheet or map PNG (only those two: the paths come from the file)."""
     if which not in ("sheet", "map"):
         raise KinetixError(f"no review image {which!r}", fix="which=sheet or which=map")
-    file = edit.parent / api.LAST_REVIEW
+    file = edit.parent / review.LAST_REVIEW
     if not file.is_file():
         raise KinetixError("this edit has not been reviewed yet", fix="press R in the Studio")
     kept = read_object(file.read_bytes(), str(file), "press R to review again")
@@ -794,9 +797,9 @@ def pin_track(edit: Path, doc: Json, note: Json) -> dict[str, Json]:
     return {"track": track, "look": look.as_posix()}
 
 
-def add_note(edit: Path, request: Json) -> api.Patched:
+def add_note(edit: Path, request: Json) -> Patched:
     """Append a note to directives.json (created on the first one), as a logged patch."""
-    data = edit.parent / api.DATA_FILE
+    data = edit.parent / timeline.DATA_FILE
     doc, _ = timeline.read(data)
     try:
         frame, text = int(request["frame"]), str(request["text"])
@@ -805,7 +808,7 @@ def add_note(edit: Path, request: Json) -> api.Patched:
             f"a note needs frame and text: {exc}", fix='{"frame": 430, ...}'
         ) from exc
     try:
-        beats = api.timeline_beats(doc, data)
+        beats = inventory.timeline_beats(doc, data)
     except KinetixError:
         beats = []  # no music or no grid: the note just has no nearest beat
     value = note_value(
@@ -817,18 +820,18 @@ def add_note(edit: Path, request: Json) -> api.Patched:
     value.update(pin_track(edit, doc, value))
     if isinstance(request.get("look_jpeg"), str):  # the Studio's picture beats a source frame
         value["look"] = save_look(edit, frame, str(request["look_jpeg"]))
-    file = edit.parent / api.NOTES_FILE
+    file = edit.parent / timeline.NOTES_FILE
     if not file.is_file():
         file.write_bytes(timeline.dumps({"notes": []}).encode("utf-8"))
     ops = [{"op": "add", "path": "/notes/-", "value": value}]
-    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE, author="you")
+    return api.patch(str(edit.parent), json.dumps(ops), file=timeline.NOTES_FILE, author="you")
 
 
-def remove_note(edit: Path, i: int, text: str) -> api.Patched:
+def remove_note(edit: Path, i: int, text: str) -> Patched:
     """Delete pin /notes/i, guarded by its words (a lost race fails), as a logged patch."""
     ops = [{"op": "test", "path": f"/notes/{i}/text", "value": text},
            {"op": "remove", "path": f"/notes/{i}"}]  # fmt: skip
-    return api.patch(str(edit.parent), json.dumps(ops), file=api.NOTES_FILE, author="you")
+    return api.patch(str(edit.parent), json.dumps(ops), file=timeline.NOTES_FILE, author="you")
 
 
 def _is_stack(value: Json) -> bool:
@@ -862,7 +865,7 @@ def model(edit: Path) -> dict[str, Json]:
     """Everything the timeline draws, in edit seconds: cuts in time order with their
     timeline index `i` (= /cuts/i), drops, sound effects (/sfx/i), markers, the music's
     beats and energy."""
-    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    doc, _ = timeline.read(edit.parent / timeline.DATA_FILE)
     order = _order(doc)
     frames = int(doc["frames"])
     cuts = []
@@ -876,7 +879,7 @@ def model(edit: Path) -> dict[str, Json]:
                      "matte": bool(cut.get("matte"))})  # fmt: skip
     music = str(doc.get("music") or "")
     beats, energy, rate = (
-        api.music_beats((edit.parent / music).resolve()) if music else ([], [], 1.0)
+        inventory.music_beats((edit.parent / music).resolve()) if music else ([], [], 1.0)
     )
     peaks, peak_rate = _peaks(energy, rate)
     return {
@@ -925,7 +928,7 @@ def thumb(edit: Path, clip: str, at: str, width: str = "") -> Route:
         raise KinetixError(
             f"t={at!r} / w={width!r} are not numbers", fix="e.g. t=2.5&w=960"
         ) from exc
-    doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+    doc, _ = timeline.read(edit.parent / timeline.DATA_FILE)
     entry = (doc.get("clips") or {}).get(clip) if isinstance(doc, dict) else None
     if not entry:
         raise KinetixError(f"no clip {clip!r} in timeline.json", fix="use a name from `clips`")
@@ -945,9 +948,9 @@ def thumb(edit: Path, clip: str, at: str, width: str = "") -> Route:
 def selected(edit: Path, spec: str) -> list[int]:
     """The cut indices a selector names (the apply bar's live preview): the same code the
     patch runs, so what lights up is what changes."""
-    data = edit.parent / api.DATA_FILE
+    data = edit.parent / timeline.DATA_FILE
     doc, _ = timeline.read(data)
-    return timeline.select(_cuts(doc), spec, lambda: api.timeline_beats(doc, data))
+    return timeline.select(_cuts(doc), spec, lambda: inventory.timeline_beats(doc, data))
 
 
 def _json(value: Json) -> Route:
@@ -980,8 +983,8 @@ def hosted(edit: Path) -> Generator[LocalServer]:
             return _edited(request)
 
     def _edited(request: dict[str, Any]) -> Route:
-        timeline.recover(edit.parent / api.DATA_FILE)
-        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+        timeline.recover(edit.parent / timeline.DATA_FILE)
+        doc, _ = timeline.read(edit.parent / timeline.DATA_FILE)
         if request.get("kind") == "note":
             patched = add_note(edit, request)
         elif request.get("kind") == "unpin":
@@ -1005,7 +1008,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         # Whisper over one source of the edit, placed on its clock (ADR-089): the Studio's
         # Words page and its lane. Slow the first time (model load + speech), cached after.
         request = _request(body)
-        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+        doc, _ = timeline.read(edit.parent / timeline.DATA_FILE)
         source = str(request.get("source", "music"))
         spoken = words.transcribe(edit.parent, doc, source, str(request.get("model", words.LYRICS)))
         words.save(edit.parent, source, spoken)
@@ -1025,7 +1028,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
     def vocals_request(_query: dict[str, str], body: bytes) -> Route:
         # The source's isolated vocals as a WAV wherever the person wants it (ADR-092).
         request = _request(body)
-        doc, _ = timeline.read(edit.parent / api.DATA_FILE)
+        doc, _ = timeline.read(edit.parent / timeline.DATA_FILE)
         folder = str(request.get("folder") or edit.parent.resolve())
         path = words.export_vocals(edit.parent, doc, str(request.get("source", "music")), folder,
                                    str(request.get("name", "vocals")))  # fmt: skip
@@ -1042,7 +1045,7 @@ def hosted(edit: Path) -> Generator[LocalServer]:
         done = api.undo(folder, redo=query.get("redo") == "1", author="you")
         return _json({"done": done.done, "key": data_key(edit)})
 
-    data = edit.parent / api.DATA_FILE
+    data = edit.parent / timeline.DATA_FILE
     if data.is_file() and (ids := timeline.cut_id_ops(timeline.read(data)[0])):
         api.patch(folder, json.dumps(ids))  # cuts made before ids get them: one change, once
     with ExitStack() as stack:

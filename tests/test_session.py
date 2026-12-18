@@ -9,8 +9,8 @@ import pytest
 
 from conftest import CLIP_FRAMES
 from kinetix import api, cache, paths, session
-from kinetix.api import FrameSheet
 from kinetix.export import Export
+from kinetix.look import FrameSheet
 from kinetix.proc import feed, which
 from kinetix.serve import serve
 

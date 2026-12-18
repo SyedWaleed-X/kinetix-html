@@ -11,12 +11,15 @@ them as one clip, because a matte, a depth pass and a face track all want one co
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 
+from kinetix import cache, captions, ears, media
+from kinetix.analysis import analyze
 from kinetix.errors import KinetixError
 from kinetix.media import FFMPEG_FIX
 from kinetix.proc import require, run_bytes
@@ -247,3 +250,56 @@ def bake(src: Path, segs: list[Segment], out: Path, picture: bool) -> None:
         cmd += ["-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14"]
         cmd += ["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k"]
     run_bytes([*cmd, str(out)])
+
+
+@dataclass(frozen=True, slots=True)
+class Talk:
+    path: str  # the cut clip: one continuous video with its sound
+    plan: str  # JSON beside it: {segments: [{at, src, end}] (s), captions: [...] in EDIT seconds}
+    segments: int
+    source_s: float  # the windows' length
+    edit_s: float  # what is left
+    dropped_words: int  # fillers and stutters
+    preview: str  # the first words as they now run
+    notes: list[str]
+    seconds: float
+
+
+def talk(
+    src: str, out: str, windows: str = "", max_gap: float = 0.3, pad: float = 0.08,
+    max_chars: int = 32,
+) -> Talk:  # fmt: skip
+    """See `api.talk`."""
+    started = time.perf_counter()
+    target = Path(out)
+    picture = media.probe(Path(src)).video is not None
+    wanted = ".mp4" if picture else ".wav"
+    if target.suffix.lower() != wanted:
+        raise KinetixError(f"talk: out must be a {wanted} path, not {out!r}",
+                           fix=f"out='my-edit/talk{wanted}'")  # fmt: skip
+    seen = analyze(src, words=True)
+    full = cache.read_json(Path(seen.path))
+    fps = Fraction(int(full["fps"][0]), int(full["fps"][1]))
+    words = [(w["text"], float(w["start_frame"] / fps), float(w["end_frame"] / fps))
+             for w in full.get("words") or []]  # fmt: skip
+    asked = read_windows(windows, float(seen.frames / fps))
+    rms = rms_curve(ears.decode_mono(Path(src)), ears.SAMPLE_RATE)
+    segs, moved, dropped = tighten(words, rms, asked, max_gap, pad, fps)
+    phrases = captions.phrases_of(moved, max_chars)
+    record = {"segments": [asdict(s) for s in segs], "captions": [asdict(p) for p in phrases]}
+    plan = target.with_suffix(".json")
+    cache.write_json(plan, record)
+    with cache.atomic_output(target) as tmp:
+        bake(Path(src), segs, tmp, picture)
+    source_s = round(sum(b - a for a, b in asked), 3)
+    edit_s = round(sum(s.end - s.src for s in segs), 3)
+    notes = [f"{len(segs)} segments: {source_s:.1f} s -> {edit_s:.1f} s "
+             f"({100 * (1 - edit_s / max(source_s, 1e-6)):.0f} % air and fillers cut)"]  # fmt: skip
+    if len(segs) / max(edit_s, 1e-6) > 1.2:
+        notes.append("more than 1.2 jump cuts/s: raise max_gap or cover cuts with B-roll/punch-ins")
+    return Talk(
+        path=str(target.resolve()), plan=str(plan.resolve()), segments=len(segs),
+        source_s=source_s, edit_s=edit_s, dropped_words=dropped,
+        preview=" ".join(text for text, _, _ in moved[:16]), notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )  # fmt: skip

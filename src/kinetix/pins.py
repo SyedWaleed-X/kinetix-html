@@ -157,7 +157,7 @@ def watch(folder: str) -> None:
     print(f"watching {file.resolve()} for pins (Ctrl+C stops)", flush=True)
     while True:
         try:
-            found = json.loads(file.read_text(encoding="utf-8")).get("notes", [])
+            found = json.loads(file.read_bytes()).get("notes", [])
         except (OSError, ValueError):
             found = []  # not written yet, or caught mid-write: read again next tick
         for i in fresh_pins(found, seen):

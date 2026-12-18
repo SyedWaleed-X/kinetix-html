@@ -754,7 +754,7 @@ def search(
         ".json",
     )
     if entry.is_file():
-        stored = json.loads(entry.read_text(encoding="utf-8"))
+        stored = cache.read_json(entry)
         if time.time() - stored["at"] < SEARCH_TTL_S:
             return Search(chosen.name, [Hit(**h) for h in stored["hits"]], True, notes)
     url, headers = search_url(chosen, kind, text, seconds, api_key(chosen), attribution)
@@ -780,15 +780,11 @@ def search(
         notes.append(
             "no hits" + (f" at most {seconds:g} s long" if seconds else "") + ": try other words"
         )
-    with cache.atomic_output(entry) as tmp:
-        tmp.write_text(
-            json.dumps({"at": time.time(), "hits": [asdict(h) for h in hits]}), encoding="utf-8"
-        )
+    cache.write_json(entry, {"at": time.time(), "hits": [asdict(h) for h in hits]})
     # Each hit is remembered by id so `download` needs no second API call (and no lookup
     # endpoint per provider); the link inside expires with the search (Pixabay's do in 24 h).
     for hit in hits:
-        with cache.atomic_output(_hit_entry(hit.id)) as tmp:
-            tmp.write_text(json.dumps({"at": time.time(), "hit": asdict(hit)}), encoding="utf-8")
+        cache.write_json(_hit_entry(hit.id), {"at": time.time(), "hit": asdict(hit)})
     return Search(chosen.name, hits, False, notes)
 
 
@@ -890,7 +886,7 @@ def download(hit_id: str, folder: Path, name: str = "") -> Download:
     content = cache.entry("fetch", cache.key_of("file", FETCH_VERSION, hit_id), ".bin")
     meta = content.with_suffix(".json")
     if content.is_file() and meta.is_file():
-        hit, cached = Hit(**json.loads(meta.read_text(encoding="utf-8"))), True
+        hit, cached = Hit(**cache.read_json(meta)), True
     else:
         remembered = _hit_entry(hit_id)
         if not remembered.is_file():
@@ -898,7 +894,7 @@ def download(hit_id: str, folder: Path, name: str = "") -> Download:
                 f"{hit_id} is not from a recent search",
                 fix="search first (fetch with query=...), then download one of its ids",
             )
-        hit = Hit(**json.loads(remembered.read_text(encoding="utf-8"))["hit"])
+        hit = Hit(**cache.read_json(remembered)["hit"])
         if provider == "archive":
             hit = archive_file(hit)
         if not hit.url.startswith("https://"):
@@ -910,8 +906,7 @@ def download(hit_id: str, folder: Path, name: str = "") -> Download:
                 raise KinetixError(
                     f"{provider} sent an empty file for {hit_id}", fix="pick another id"
                 )
-        with cache.atomic_output(meta) as tmp:
-            tmp.write_text(json.dumps(asdict(hit)), encoding="utf-8")
+        cache.write_json(meta, asdict(hit))
         cached = False
     with content.open("rb") as head:
         ext = sniffed_ext(head.read(16), hit.ext)
@@ -1032,7 +1027,7 @@ def ready_sound(file: Path) -> tuple[Path, float]:
     return out, (sound.shape[1] - first) / hear.RATE
 
 
-def gather(
+def collect(
     wants: list[str], kind: str, folder: Path, take: int, attribution: bool
 ) -> tuple[list[Download], list[str]]:
     """The best ``take`` files for every want, downloaded as `<want>-1..`, and what went missing.
@@ -1057,3 +1052,119 @@ def gather(
     with ThreadPoolExecutor(max_workers=WANTS, thread_name_prefix="kinetix-gather") as pool:
         rows = list(pool.map(one, wants))
     return [file for got, _ in rows for file in got], [m for _, missing in rows for m in missing]
+
+
+@dataclass(frozen=True, slots=True)
+class Found:
+    id: str  # pass to fetch(id=...) to download
+    title: str
+    seconds: float  # 0 for images
+    size: str  # "1920x1080" ("" for audio)
+    licence: str  # pexels | pixabay | cc0 | pdm: free, no credit owed; by: CC BY, credit owed
+    author: str
+
+
+@dataclass(frozen=True, slots=True)
+class Fetched:
+    provider: str
+    found: list[Found]  # a search's hits (empty after a download)
+    path: str  # a download: relative to the folder, use it as-is in the edit
+    credit: str  # the line appended to the folder's CREDITS.txt
+    cached: bool
+    notes: list[str]
+    seconds: float
+    sheet: str = ""  # a search's previews as one labelled PNG: LOOK, then download the best
+
+
+def fetch(
+    edit: str,
+    query: str = "",
+    kind: str = "video",
+    id: str = "",
+    provider: str = "",
+    seconds: float = 0.0,
+    attribution: bool = False,
+) -> Fetched:
+    """See `api.fetch`."""
+    started = time.perf_counter()
+    root = Path(edit)
+    folder = root.parent if root.is_file() else root
+    if not folder.is_dir():
+        raise KinetixError(f"no folder at {edit}", fix="pass an edit's folder or a clips folder")
+    if id:
+        got = download(id, folder.resolve())
+        notes = []
+        if got.width:
+            listed = f" (listed {got.hit.width}x{got.hit.height})" if (got.width, got.height) != (
+                got.hit.width, got.hit.height) else ""  # fmt: skip
+            notes.append(f"delivered {got.width}x{got.height}{listed}")
+            if min(got.width, got.height) < 1080:
+                notes.append("under 1080 px on its short side: soft as a full 1080p frame; "
+                             "use it small or in depth, or fetch a sharper one")  # fmt: skip
+        return Fetched(
+            provider=got.hit.id.split(":", 1)[0],
+            found=[],
+            path=got.path.relative_to(folder.resolve()).as_posix(),
+            credit=got.credit,
+            cached=got.cached,
+            notes=notes,
+            seconds=round(time.perf_counter() - started, 3),
+        )
+    result = search(query, kind, provider, seconds, attribution)
+    found = [
+        Found(
+            id=h.id,
+            title=h.title[:60],
+            seconds=h.seconds,
+            size=f"{h.width}x{h.height}" if h.width else "",
+            licence=h.licence,
+            author=h.author[:40],
+        )
+        for h in result.hits
+    ]
+    previews = contact_sheet(result.hits)
+    return Fetched(
+        provider=result.provider,
+        found=found,
+        path="",
+        credit="",
+        cached=result.cached,
+        notes=result.notes,
+        seconds=round(time.perf_counter() - started, 3),
+        sheet=str(previews) if previews else "",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Gathered:
+    files: list[str]  # "#n path (size)", n as on the sheet; paths relative to the edit
+    sheet: str  # PNG of every file that has a picture: look, keep what earns its place
+    notes: list[str]
+    seconds: float
+
+
+def gather(
+    edit: str, wants: str, kind: str = "image", take: int = 2, attribution: bool = True
+) -> Gathered:
+    """See `api.gather`."""
+    started = time.perf_counter()
+    asked = [want.strip() for want in wants.split(";") if want.strip()]
+    if not 0 < len(asked) <= WANTS:
+        raise KinetixError(
+            f"{len(asked)} wants", fix=f'1 to {WANTS}, e.g. "tin robot; alarm clock"'
+        )
+    folder = Path(edit).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    got, notes = collect(asked, kind, folder, max(1, min(take, 4)), attribution)
+    pictures = contact_sheet([file.hit for file in got])
+    return Gathered(
+        files=[
+            f"#{n} {file.path.relative_to(folder).as_posix()}"
+            + (f" ({file.width}x{file.height})" if file.width else "")
+            + (f" ({file.hit.seconds:g} s)" if file.hit.seconds else "")
+            for n, file in enumerate(got, 1)
+        ],
+        sheet=str(pictures) if pictures else "",
+        notes=notes,
+        seconds=round(time.perf_counter() - started, 3),
+    )

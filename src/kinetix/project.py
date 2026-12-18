@@ -360,11 +360,9 @@ def proxy_height(edit_height: int) -> int:
 def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
     """What the runtime needs to decode ``source`` frame by frame, for an edit this tall."""
     info = media.probe(source)
-    if info.video is None:
-        raise KinetixError(f"{source.name} has no video stream", fix="pass a video file")
     proxy = build_proxy(info, height=proxy_height(edit_height))
     stream = Path(proxy.path)
-    matrix, primaries, transfer, full = info.video.color
+    matrix, primaries, transfer, full = info.picture().color
     return {
         # Content key: changes exactly when footage, format or colour reading changes (a
         # segment rendered under the old colour reading must not be reused).
@@ -383,7 +381,7 @@ def asset_manifest(source: Path, edit_height: int = 720) -> dict[str, object]:
         "fps": [proxy.fps_num, proxy.fps_den],
         "size": stream.stat().st_size,
         # offsets: byte offset of each frame; keys: frames decoding can start at.
-        **json.loads(Path(proxy.index).read_text(encoding="utf-8")),
+        **cache.read_json(Path(proxy.index)),
     }
 
 
@@ -496,3 +494,48 @@ def create(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     target.write_text(TEMPLATE_HTML.read_text(encoding="utf-8"), encoding="utf-8")
     return target.resolve()
+
+
+@dataclass(frozen=True, slots=True)
+class NewEdit:
+    path: str
+    preview: str
+    export: str
+    libraries: list[str]  # <script src> paths of the pinned libraries the edit can load
+    fonts: list[str]  # typefaces usable by family name: "Family (weights; widths) - role"
+    notes: list[str]  # libraries or fonts that could not be fetched, with the fix
+
+
+def _font_menu() -> list[str]:
+    """One line per family: what an agent needs to pick type (axes it can animate)."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    fonts = vendor.present_fonts()
+    for font in fonts:
+        if font.family in seen or not font.role:
+            continue
+        seen.add(font.family)
+        italic = any(f.family == font.family and f.style == "italic" for f in fonts)
+        width = "" if font.stretch == "100%" else f"; width {font.stretch}"
+        lines.append(
+            f'"{font.family}" (weight {font.weight}{width}{"; italic" if italic else ""})'
+            f" - {font.role}"
+        )
+    return lines
+
+
+def new_edit(folder: str) -> NewEdit:
+    """See `api.new_edit`."""
+    path = create(Path(folder))
+    notes = vendor.ensure_assets()
+    libs = vendor.load_manifest().libs
+    present = [f"/lib/{lib.file}" for lib in libs if vendor.present(lib, vendor.libs_dir())]
+    return NewEdit(
+        path=str(path),
+        libraries=present,
+        fonts=_font_menu(),
+        notes=notes,
+        # Quoted: a path with spaces must survive being pasted into bash, PowerShell or cmd.
+        preview=f'uv run kinetix preview "{folder}"',
+        export=f'uv run kinetix export "{folder}"',
+    )

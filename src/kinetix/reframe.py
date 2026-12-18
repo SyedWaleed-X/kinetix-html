@@ -16,18 +16,18 @@ after the subject frame by frame lags it and drifts inside the shot (bench/refra
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from kinetix import cache, faces
-from kinetix.errors import KinetixError
+from kinetix import cache, director, faces, media, timeline
+from kinetix import proxy as proxies
 from kinetix.eyes import gray_frames
-from kinetix.media import FFMPEG_FIX, MediaInfo
-from kinetix.proc import require, stream_stdout
+from kinetix.media import MediaInfo, ffmpeg
+from kinetix.proc import stream_stdout
+from kinetix.timeline import Json
 
 REFRAME_VERSION = 6  # cache key: 2 = faces sized to the subject, 3 = mass, 6 = light only
 REFRAME_HZ = 4
@@ -82,10 +82,9 @@ def follow(samples: Sequence[Sequence[tuple[float, float]]], window: float) -> l
 
 
 def _face_samples(source: Path, step: int) -> list[list[tuple[float, float]]]:
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     w, h = DECODE
     # select keeps every step-th source frame by its number; passthrough keeps them unique.
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(source)]
+    cmd = ffmpeg("-i", str(source))
     cmd += ["-vf", f"select='not(mod(n\\,{step}))',scale={w}:{h}", "-fps_mode", "passthrough"]
     cmd += ["-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     samples = []
@@ -167,13 +166,11 @@ def thumb_centres(thumb: Path) -> tuple[list[float | None], list[float | None]]:
 
 def subject_path(info: MediaInfo, thumb: Path, window: float) -> list[float]:
     """The subject's centre x (0..1 of the frame) on every frame of the clip, cached."""
-    if info.video is None:
-        raise KinetixError(f"{Path(info.path).name} has no video to reframe")
     key = cache.key_of("reframe", REFRAME_VERSION, info.sha256, round(window, 4))
     entry = cache.entry("reframe", key, ".json")
     if entry.is_file():
-        return json.loads(entry.read_text(encoding="utf-8"))
-    step = max(1, round(float(info.video.fps) / REFRAME_HZ))
+        return cache.read_json(entry)
+    step = max(1, round(float(info.picture().fps) / REFRAME_HZ))
     mass, motion = thumb_centres(thumb)
     followed = follow(_face_samples(Path(info.path), step), window)
     path: list[float] = []
@@ -184,8 +181,7 @@ def subject_path(info: MediaInfo, thumb: Path, window: float) -> list[float]:
         x = face if face is not None else mass[frame] if mass[frame] is not None else moved
         last = x if x is not None else last
         path.append(round(last, 4))
-    with cache.atomic_output(entry) as tmp:
-        tmp.write_text(json.dumps(path), encoding="utf-8")
+    cache.write_json(entry, path)
     return path
 
 
@@ -210,3 +206,95 @@ def shot_crop(xs: Sequence[float], window: float, frames: int) -> list[list[floa
     if start == end:  # it wandered and came back (or both ends clamp): a pan to nowhere
         return [[0, start]]
     return [[0, start], [max(1, frames - 1), end, "inOutCubic"]]
+
+
+Crop = list[list[float | str]]
+
+
+def clip_crop(
+    clip: Path,
+    src_s: float,
+    speed: tuple[tuple[int, float, str], ...],
+    length_s: float,
+    size: tuple[int, int],
+    paths: dict[Path, list[float]],
+) -> Crop | None:
+    """A shot's crop stops (shot_crop) over exactly the source frames it plays (its
+    speed curve integrated as k.ramp does); None when the clip is not wider than the edit.
+    ``paths`` memoises each clip's subject path across shots."""
+    info = media.probe(clip)
+    video = info.video
+    if video is None:
+        return None
+    window = (size[0] / size[1]) / (video.width / video.height)
+    if window >= 1:  # a clip as tall as the edit or taller: nothing to choose
+        return None
+    if clip not in paths:
+        thumb = Path(proxies.build_proxy(info).thumb)
+        paths[clip] = subject_path(info, thumb, window)
+    frames = max(1, round(length_s * director.EDIT_FPS))
+    fps = video.fps_num / video.fps_den
+    first = round(src_s * fps)
+    last = max(first + 1, round((src_s + director.consumed_s(speed, frames)) * fps))
+    return shot_crop(paths[clip][first:last], window, frames)
+
+
+CutShot = tuple[str, float, tuple[tuple[int, float, str], ...], float]
+
+
+def _shots(doc: Json) -> dict[int, CutShot]:
+    """A vertical draft's cuts as index -> (clip, src, speed stops, length in seconds): what
+    decides the source frames a shot plays, so a change to any of them moves its crop. A cut
+    without them (written by hand) is left out: it has no crop to keep."""
+    cuts = doc.get("cuts") if isinstance(doc, dict) else None
+    frames = doc.get("frames") if isinstance(doc, dict) else None
+    if not isinstance(cuts, list) or not isinstance(frames, int | float):
+        return {}
+    timed = [(float(c["at"]), i) for i, c in enumerate(cuts)
+             if isinstance(c, dict) and isinstance(c.get("at"), int | float)]  # fmt: skip
+    timed.sort()
+    ends = [at for at, _ in timed[1:]] + [frames / director.EDIT_FPS]
+    shots: dict[int, CutShot] = {}
+    for (at, i), end in zip(timed, ends, strict=True):
+        cut = cuts[i]
+        speed = cut.get("speed")
+        if not (isinstance(cut.get("clip"), str) and isinstance(cut.get("src"), int | float)):
+            continue
+        if not (isinstance(speed, list) and speed and all(
+                isinstance(s, list) and len(s) >= 2 for s in speed)):  # fmt: skip
+            continue
+        stops = tuple((int(s[0]), float(s[1]), str(s[2]) if len(s) > 2 else "linear")
+                      for s in speed)  # fmt: skip
+        shots[i] = (cut["clip"], float(cut["src"]), stops, end - at)
+    return shots
+
+
+def recrop_ops(edit_dir: Path, doc: Json, ops: list[dict[str, Json]]) -> list[dict[str, Json]]:
+    """Ops that keep a vertical draft's crops on their subjects: a cut whose clip, in-point,
+    speed or length the ops change gets its crop recomputed (D2: moving the wolf onto the
+    big drop kept the bunny's crop, and the agent had to guess the wolf's x), unless the
+    same ops set that crop themselves. Not a vertical draft: no ops."""
+    size = doc.get("size") if isinstance(doc, dict) else None
+    if not (isinstance(size, list) and len(size) == 2 and size[1] > size[0]):
+        return []
+    after = timeline.apply(doc, ops)
+    old, new = _shots(doc), _shots(after)
+    named = {str(op.get("path")) for op in ops}
+    clips = after.get("clips") or {}
+    paths: dict[Path, list[float]] = {}
+    recrop: list[dict[str, Json]] = []
+    for i, shot in new.items():
+        where = f"/cuts/{i}/crop"
+        if old.get(i) == shot or any(p == where or p.startswith(where + "/") for p in named):
+            continue
+        entry = clips.get(shot[0])
+        if not isinstance(entry, list) or not entry:
+            continue  # an unknown clip: the page names it when it loads
+        crop = clip_crop(edit_dir / str(entry[0]), shot[1], shot[2], shot[3],
+                          (int(size[0]), int(size[1])), paths)  # fmt: skip
+        had = "crop" in after["cuts"][i]
+        if crop is not None:
+            recrop.append({"op": "replace" if had else "add", "path": where, "value": crop})
+        elif had:
+            recrop.append({"op": "remove", "path": where})
+    return recrop

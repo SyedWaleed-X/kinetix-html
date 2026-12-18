@@ -8,7 +8,7 @@ from shutil import which
 import numpy as np
 import pytest
 
-from kinetix import api, director, style
+from kinetix import director, draft, style
 from kinetix.proc import run_bytes
 
 
@@ -60,17 +60,17 @@ def test_a_reference_made_from_the_footage_is_measured_back(clip: Path, tmp_path
     luma = (frames @ style.LUMA)[..., None]
     muted = _encode(luma + (frames - luma) * 0.5, tmp_path / "muted.mp4")
     music = director.Music("m.m4a", 20.0, tuple(i * 0.5 for i in range(40)), ())
-    styled = api._draft_style(contrasty, [footage], music, 20.0)
+    styled = draft._draft_style(contrasty, [footage], music, 20.0)
     assert styled.look["contrast"] == pytest.approx(0.4, abs=0.05), styled
     assert styled.look["halation"] == styled.look["vignette"] == 0.0
     assert "pacing kept" in styled.note, "one shot says nothing about pacing"
-    assert api._draft_style(muted, [footage], music, 20.0).look["sat"] == pytest.approx(
+    assert draft._draft_style(muted, [footage], music, 20.0).look["sat"] == pytest.approx(
         0.5, abs=0.06
     )
     # The test clip's three shots (1.5, 1.0, 2.0 s): a 1.5 s median against a default draft
     # whose 20 s without drops are all build shots of 4-8 beats (2-4 s): cut twice as fast.
     # Its bars barely respond to contrast, so contrast is kept and said so.
-    paced = api._draft_style(clip, [clip], music, 20.0)
+    paced = draft._draft_style(clip, [clip], music, 20.0)
     assert paced.pace == style.pace_for(1.5, director.median_shot_s(music, 20.0)) == 0.5
     assert "shots x0.5" in paced.note and "contrast kept" in paced.note, paced.note
     assert "contrast" not in paced.look

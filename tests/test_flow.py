@@ -3,6 +3,7 @@ truth is (a texture panning a known 8 px per frame; the truth clip pans 2 px per
 source frame k + x must look like truth frame 4 (k + x)). Blending the same two frames is a
 double exposure and must score far worse."""
 
+from dataclasses import replace
 from pathlib import Path
 from shutil import which
 
@@ -12,7 +13,7 @@ import pytest
 from playwright.sync_api import Page
 
 from conftest import in_page
-from kinetix import cache, eyes, flow
+from kinetix import api, cache, eyes, flow
 from kinetix.proc import feed
 
 W, H, STEP, FRAMES = 320, 192, 8, 12
@@ -143,3 +144,14 @@ def test_a_pair_across_a_shot_cut_holds_no_motion(tmp_path: Path) -> None:
 def test_flow_leaves_whole_frames_and_frames_outside_its_range_alone(board: dict) -> None:
     assert np.array_equal(board["whole_flow"], board["whole"])
     assert np.array_equal(board["outside_flow"], board["outside"])
+
+
+@pytest.mark.slow
+def test_a_cached_pass_from_before_cache_hit_was_stored_still_answers(clip: Path) -> None:
+    """Caches on disk outlive the code: older metadata has no `cache_hit` field."""
+    first = api.flow(str(clip), 0, 6)
+    meta = Path(first.path).with_suffix(".json")
+    saved = cache.read_json(meta)
+    del saved["cache_hit"]
+    cache.write_json(meta, saved)
+    assert api.flow(str(clip), 0, 6) == replace(first, cache_hit=True)

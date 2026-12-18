@@ -22,9 +22,9 @@ import numpy.typing as npt
 
 from kinetix import vendor
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
+from kinetix.media import ffmpeg
 from kinetix.peaks import spaced_top
-from kinetix.proc import require, run_bytes
+from kinetix.proc import run_bytes
 
 AUDIO_FIX = "uv sync --extra audio"
 SAMPLE_RATE = 22050  # librosa's native analysis rate; beat tracking gains nothing above it
@@ -220,8 +220,7 @@ def available() -> bool:
 
 
 def decode_mono(src: Path, rate: int = SAMPLE_RATE) -> Samples:
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn", "-ac", "1"]
+    cmd = ffmpeg("-i", str(src), "-vn", "-ac", "1")
     raw = run_bytes([*cmd, "-ar", str(rate), "-f", "f32le", "-"])
     return np.frombuffer(raw, dtype=np.float32)
 

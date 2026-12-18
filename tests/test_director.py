@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import Page
 
 from conftest import in_page
-from kinetix import api, director, session, taste
+from kinetix import api, director, draft, session, taste
 from kinetix import export as export_pass
 from kinetix.errors import KinetixError
 from kinetix.proc import run
@@ -111,7 +111,7 @@ def test_a_tall_clip_shown_whole_is_cut_to_never_whipped() -> None:
     clips = [_panning(n, -0.011) for n in ("l1.mp4", "l2.mp4", "l3.mp4")]
     plan = director.plan(clips, MUSIC)
     fills = frozenset({"l2.mp4"})
-    cuts = json.loads(director.timeline_json(plan, {}, "music.m4a", "", fills=fills))["cuts"]
+    cuts = director.timeline_doc(plan, {}, "music.m4a", director.Dressing(fills=fills))["cuts"]
     kept = 0
     for i, (cut, planned) in enumerate(zip(cuts, plan.cuts, strict=True)):
         touches = "l2.mp4" in {cut["clip"], cuts[i - 1]["clip"] if i else ""}
@@ -517,10 +517,10 @@ def test_palette_reads_the_shadow_and_highlight_hues_of_real_frames(tmp_path: Pa
     clip = tmp_path / "duo.mp4"
     cmd = [ffmpeg, "-v", "error", "-f", "lavfi", "-i", scene, "-c:v", "libx264"]
     assert run([*cmd, "-pix_fmt", "yuv420p", "-y", str(clip)], timeout=60.0).ok
-    shadow, highlight = api.palette([clip])
+    shadow, highlight = draft.palette([clip])
     assert shadow[2] > 0.3 > shadow[0], shadow
     assert highlight[0] > 0.1 > highlight[2], highlight
-    assert api.palette([clip]) == (shadow, highlight), "cached: the same tones, no decode"
+    assert draft.palette([clip]) == (shadow, highlight), "cached: the same tones, no decode"
 
 
 def test_a_cubic_bezier_ease_is_the_css_curve() -> None:
@@ -567,7 +567,7 @@ def test_each_drop_hits_as_hard_as_the_music_and_the_phrasing_say() -> None:
         4.0: director.SFX_GAINS["impact"] * 0.5,
         10.0: director.SFX_GAINS["impact_big"],
     }
-    cuts = json.loads(director.timeline_json(plan, {}, "music.m4a", ""))["cuts"]
+    cuts = director.timeline_doc(plan, {}, "music.m4a", director.Dressing())["cuts"]
     assert [c.get("hit") for c in cuts if c["drop"]] == [0.5, 1.0]
     assert all("hit" not in c for c in cuts if not c["drop"])
 
@@ -588,14 +588,14 @@ def test_the_music_ducks_under_the_words_and_holds_through_short_pauses() -> Non
 
 def test_a_slower_pace_cuts_fewer_longer_shots_on_the_same_beats() -> None:
     music = director.Music("m.m4a", 60.0, tuple(i * 0.5 for i in range(120)), (16.0, 40.0))
-    takes = {s: director.cut_times(music, 60.0, s) for _, _, s in api.TAKES}
-    counts = [len(takes[s]) for _, _, s in api.TAKES]
+    takes = {s: director.cut_times(music, 60.0, s) for _, _, s in draft.TAKES}
+    counts = [len(takes[s]) for _, _, s in draft.TAKES]
     assert counts[0] > counts[1] > counts[2], counts
     for starts in takes.values():
         # Every cut on the beat grid (0.5 s), and both drops are cuts at every pace.
         assert all(abs(t * 2 - round(t * 2)) < 1e-9 for t, _ in starts)
         assert {16.0, 40.0} <= {t for t, _ in starts}
-    medians = [float(np.median(np.diff([t for t, _ in takes[s]]))) for _, _, s in api.TAKES]
+    medians = [float(np.median(np.diff([t for t, _ in takes[s]]))) for _, _, s in draft.TAKES]
     assert medians[0] < medians[1] < medians[2], medians
 
 
@@ -619,8 +619,8 @@ def test_takes_are_three_full_drafts_and_one_sheet_to_choose_from(
     sheet = cv2.imread(made.compare)
     assert sheet is not None and Path(made.compare) == (base / "compare.png").resolve()
     # Three rows of one strip + one row of frames each (tiles 16:9 at the grid's width).
-    tile_h = 20 + sheet.shape[1] / api.COMPARE_MOMENTS * 9 / 16  # under its 20 px label
-    assert sheet.shape[0] == pytest.approx(3 * (api.RHYTHM_STRIP_PX + tile_h + 8), abs=12)
+    tile_h = 20 + sheet.shape[1] / draft.COMPARE_MOMENTS * 9 / 16  # under its 20 px label
+    assert sheet.shape[0] == pytest.approx(3 * (draft.RHYTHM_STRIP_PX + tile_h + 8), abs=12)
     with pytest.raises(KinetixError, match="takes=4") as error:
         api.draft(str(folder), takes=4)
     assert error.value.fix == "takes is 1..3"

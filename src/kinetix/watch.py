@@ -25,8 +25,8 @@ import numpy.typing as npt
 from kinetix import cache, exported, media
 from kinetix.errors import KinetixError
 from kinetix.export import Plan
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import run, run_bytes
 
 WATCH_VERSION = 2  # part of the cache key: bump when a verdict or the sheet changes
 W, H = exported.WATCH_W, exported.WATCH_H  # every film is judged at one size
@@ -86,7 +86,7 @@ def decode(film: Path) -> tuple[Frames, float]:
     video = media.probe(film).video
     if video is None:
         raise KinetixError(f"{film.name} has no picture")
-    cmd = [require("ffmpeg", fix=FFMPEG_FIX), "-v", "error", "-i", str(film)]
+    cmd = ffmpeg("-i", str(film))
     cmd += ["-vf", f"scale={W}:{H}:flags=area", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
     frames = np.frombuffer(run_bytes(cmd), np.uint8).reshape(-1, H, W).astype(np.float32)
     return frames, video.fps_num / video.fps_den
@@ -209,8 +209,9 @@ def loudness_of(report: str) -> Loudness:
 def loudness(film: Path) -> Loudness:
     if media.probe(film).audio is None:
         return loudness_of("")
-    cmd = [require("ffmpeg", fix=FFMPEG_FIX), "-hide_banner", "-nostats", "-i", str(film), "-vn"]
-    done = run([*cmd, "-af", "ebur128=peak=true", "-f", "null", "-"], timeout=600)
+    # the meter reports at the info level
+    cmd = ffmpeg("-v", "info", "-nostats", "-i", str(film), "-vn", "-af", "ebur128=peak=true")
+    done = run([*cmd, "-f", "null", "-"], timeout=600)
     return loudness_of(done.stderr)
 
 

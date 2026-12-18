@@ -220,11 +220,20 @@ def test_a_sheet_comes_back_inline_as_the_same_png(clip: Path) -> None:
 
 
 def test_every_inline_image_field_exists_on_its_result() -> None:
+    import ast
     import dataclasses
     import inspect
 
+    from kinetix import api
+
+    # api imports its result types for the type checker only: run just those imports.
+    body = ast.parse(Path(api.__file__).read_text("utf-8")).body
+    (checked,) = (node for node in body if isinstance(node, ast.If))
+    results: dict[str, object] = {}
+    exec(compile(ast.Module(checked.body, []), api.__file__, "exec"), results)  # noqa: S102
     for capability in CAPABILITIES:
-        returned = inspect.signature(capability.func, eval_str=True).return_annotation
+        signature = inspect.signature(capability.func, eval_str=True, locals=results)
+        returned = signature.return_annotation
         fields = {f.name for f in dataclasses.fields(returned)}
         assert set(capability.images) <= fields, (capability.name, capability.images)
     assert {c.name for c in CAPABILITIES if c.images} == {

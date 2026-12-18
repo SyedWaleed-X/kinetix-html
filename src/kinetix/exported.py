@@ -14,7 +14,6 @@ mix is the very AAC stream the MP4 carries.
 
 from __future__ import annotations
 
-import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from itertools import pairwise
@@ -26,8 +25,8 @@ import numpy as np
 from kinetix import cache, ears, eyes, sheet
 from kinetix.errors import KinetixError
 from kinetix.export import Plan
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import require, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import run_bytes
 
 STATS_VERSION = 3  # bump when what a segment's stats hold or mean changes
 WATCH_W, WATCH_H = 96, 54  # `watch` judges the film at this size: a spark in a corner survives it
@@ -99,9 +98,8 @@ def _load(segment: str) -> dict[str, np.ndarray]:
 
 def _decode(segments: list[str], counts: list[int], full_range: bool) -> list[np.ndarray]:
     """Thumbs of several segments in ONE ffmpeg call: segments concatenate byte for byte."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     w, h = eyes.GRID_W, eyes.GRID_H
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", "pipe:0"]
+    cmd = ffmpeg("-f", "h264", "-i", "pipe:0")
     shrink = f"{_tags(full_range)},scale={w}:{h}:flags=area,format=gray"
     cmd += ["-vf", shrink, "-f", "rawvideo", "pipe:1"]
     raw = run_bytes(cmd, stdin=b"".join(Path(s).read_bytes() for s in segments), timeout=600.0)
@@ -171,10 +169,9 @@ def _listen(plan: Plan) -> ears.Ears | None:
     key = cache.key_of("export-ears", EARS_VERSION, Path(plan.audio).stem, plan.frames, plan.fps)
     out = cache.entry("analysis", key, ".ears.json")
     if out.is_file():
-        return ears.Ears(**json.loads(out.read_text(encoding="utf-8")))
+        return ears.Ears(**cache.read_json(out))
     heard = ears.listen(Path(plan.audio), plan.fps, plan.frames)
-    with cache.atomic_output(out) as tmp:
-        tmp.write_text(json.dumps(asdict(heard)), encoding="utf-8")
+    cache.write_json(out, asdict(heard))
     return heard
 
 
@@ -197,10 +194,9 @@ def _segment_tiles(
     segment: str, offsets: list[int], size: tuple[int, int], full_range: bool
 ) -> None:
     """Decode ``offsets`` of one segment (one ffmpeg) and cache each as a PNG tile."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     w, h = size
     pick = "+".join(rf"eq(n\,{o})" for o in offsets)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "h264", "-i", segment]
+    cmd = ffmpeg("-f", "h264", "-i", segment)
     chosen = f"{_tags(full_range)},select='{pick}',scale={w}:{h}:flags=area"
     cmd += ["-vf", chosen, "-fps_mode", "passthrough"]
     raw = run_bytes([*cmd, "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"], timeout=120.0)

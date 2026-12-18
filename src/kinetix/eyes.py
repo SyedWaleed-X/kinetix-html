@@ -18,9 +18,9 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
-from kinetix.media import FFMPEG_FIX
+from kinetix.media import ffmpeg
 from kinetix.peaks import spaced_top
-from kinetix.proc import require, stream_stdout
+from kinetix.proc import stream_stdout
 from kinetix.proxy import THUMB
 
 GRID_W, GRID_H = THUMB
@@ -70,9 +70,8 @@ class Eyes:
 
 def gray_frames(video: Path) -> Iterator[Gray]:
     """Decode ``video`` as a stream of GRID_W x GRID_H grayscale frames."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     scale = f"scale={GRID_W}:{GRID_H}:flags=area,format=gray"
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(video), "-vf", scale]
+    cmd = ffmpeg("-i", str(video), "-vf", scale)
     size = GRID_W * GRID_H
     with stream_stdout([*cmd, "-f", "rawvideo", "-"]) as out:
         while len(buffer := out.read(size)) == size:

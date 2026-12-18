@@ -19,7 +19,7 @@ import time
 from collections.abc import Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from threading import Event
@@ -28,8 +28,8 @@ from typing import TYPE_CHECKING, Any
 from kinetix import artefact, cache, mp4, paths, project, session, sfx
 from kinetix import proxy as proxy_pass
 from kinetix.errors import KinetixError
-from kinetix.media import FFMPEG_FIX
-from kinetix.proc import feed, require, run, run_bytes
+from kinetix.media import ffmpeg
+from kinetix.proc import feed, run, run_bytes
 
 if TYPE_CHECKING:  # playwright costs ~0.3 s to import: only pay for it when a page opens
     import numpy as np
@@ -221,6 +221,22 @@ def _segment_frames(info: dict[str, Any]) -> int:
 
 
 @dataclass(frozen=True, slots=True)
+class _Pass:
+    """One page's attempt at an export's missing segments."""
+
+    plan: dict[str, Any]  # what the export memo holds; complete only when not ``lost``
+    jobs: int  # segments that were missing
+    browser: str
+    lost: str = ""  # the GPU reset that ended the attempt early ("" = it finished)
+    encoder: str = "cached"
+    render_fps: float = 0.0
+    compile_ms: float = 0.0
+    phases: RenderPhases = NO_PHASES
+    hints: tuple[str, ...] = ()
+    watching: Future[None] | None = None  # `artefact.follow`, finishing in the background
+
+
+@dataclass(frozen=True, slots=True)
 class Rendered:
     """Every segment of an export is on disk; the MP4 is not spliced yet (`finish`)."""
 
@@ -228,54 +244,33 @@ class Rendered:
     edit: Path
     out: Path
     memo: Path  # where the plan is remembered: named by the files as they were BEFORE the page
-    # loaded (F-09: stamped again after the mux, the old picture was filed under new files)
+    # loaded (stamped again after the mux, the old picture was filed under new files)
     saved: str  # the plan as the export memo holds it (JSON): what `finish` splices
-    rendered: int  # segments rendered by this call
-    encoder: str
-    browser: str
-    render_fps: float
-    compile_ms: float
-    phases: RenderPhases
-    watching: Future[None] | None
+    ran: _Pass
     started: float  # perf_counter at the start of the export
 
 
+@session.on_browser
 def render(edit: Path, out: Path, *, bitrate: int = 0) -> Rendered:
     """Render the edit's dirty segments (and its audio mix) without splicing the MP4.
     Readers of the picture (review, lint) start on the segments while `finish` muxes."""
-    active = session.ACTIVE
-    if active is not None and not active.on_thread():
-        return active.run(render, edit, out, bitrate=bitrate)
     started = time.perf_counter()
-    plan, rendered, ran, memo = _plan(edit, out, bitrate)
-    info = plan["info"]
+    ran, memo = _plan(edit, out, bitrate)
+    saved, info = ran.plan, ran.plan["info"]
     # Mixed here, not in finish: a reader running alongside the splice needs the file too.
-    audio = str(_audio_track(edit, plan["audio"], info)) if plan["audio"] else ""
-    return Rendered(
-        plan=Plan(
-            segments=list(plan["segments"]),
-            segment_frames=_segment_frames(info),
-            frames=int(info["frames"]),
-            fps=Fraction(info["fps"][0], info["fps"][1]),
-            width=int(info["width"]),
-            height=int(info["height"]),
-            audio=audio,
-            full_range=bool(plan["full_range"]),
-            tracks=list(plan["audio"]),
-        ),
-        edit=edit,
-        out=out,
-        memo=memo,
-        saved=json.dumps(plan),
-        rendered=rendered,
-        encoder=ran.encoder,
-        browser=ran.browser,
-        render_fps=ran.render_fps,
-        compile_ms=ran.compile_ms,
-        phases=ran.phases,
-        watching=ran.watching,
-        started=started,
+    audio = str(_audio_track(edit, saved["audio"], info)) if saved["audio"] else ""
+    plan = Plan(
+        segments=saved["segments"],
+        segment_frames=_segment_frames(info),
+        frames=info["frames"],
+        fps=Fraction(*info["fps"]),
+        width=info["width"],
+        height=info["height"],
+        audio=audio,
+        full_range=saved["full_range"],
+        tracks=saved["audio"],
     )
+    return Rendered(plan, edit, out, memo, json.dumps(saved), ran, started)
 
 
 def _out_state(out: Path) -> list[object]:
@@ -292,74 +287,47 @@ def _file_states(edit: Path, sources: list[str]) -> list[list[object]]:
     return states
 
 
-def _plan(edit: Path, out: Path, bitrate: int) -> tuple[dict[str, Any], int, _Pass, Path]:
-    """Decide which segment files make up the export, rendering the missing ones.
-
-    Returns (what the export memo holds, segments rendered, the pass that finished, the memo).
-    Reuses the previous plan untouched when no file of the project changed.
-    """
-    runtime = project.runtime_hash()
+def _plan(edit: Path, out: Path, bitrate: int) -> tuple[_Pass, Path]:
+    """Decide which segment files make up the export, rendering the missing ones: the pass that
+    finished, and the memo it is remembered in. Reuses the previous plan untouched when no file
+    of the project changed."""
     memo = _memo(project.fingerprint(edit, exclude=out), bitrate)
-    earlier_notes: list[str] = []
-    if memo.is_file():
-        saved: dict[str, Any] = json.loads(memo.read_text(encoding="utf-8"))
-        earlier_notes = list(saved.get("notes", []))
-        unchanged = saved["media"] == _file_states(edit, saved["sources"])
-        if unchanged and all(Path(p).is_file() for p in saved["segments"]):
-            for used in [memo, *map(Path, saved["segments"])]:
-                cache.used(used)  # the current export: the last thing `cache --prune` drops
-            return saved, 0, _Pass(saved, 0, "", "none"), memo
-    made = _render_missing(edit, out, runtime, bitrate)
-    resumed: list[str] = []
-    rendered = made.jobs
-    if made.lost:
+    saved = cache.read_json(memo) if memo.is_file() else {}
+    if saved and saved["media"] == _file_states(edit, saved["sources"]):
+        segments = [Path(segment) for segment in saved["segments"]]
+        if all(segment.is_file() for segment in segments):
+            for path in [memo, *segments]:
+                cache.used(path)  # the current export: the last thing `cache --prune` drops
+            return _Pass(saved, 0, "none"), memo
+    ran = first = _render_missing(edit, out, bitrate)
+    resumed = []
+    if first.lost:
         # Once, in a fresh page of a fresh browser: the finished segments are in the cache, so
         # only the rest renders. A second reset is the machine's problem, not bad luck.
-        resumed = [f"{made.lost}; resumed from the last finished segment in a fresh browser"]
-        if session.ACTIVE is not None:
-            session.ACTIVE.restart()
-        made = _render_missing(edit, out, runtime, bitrate)
-        if made.lost:
-            if session.ACTIVE is not None:
-                session.ACTIVE.restart()
-            raise KinetixError(f"{made.lost}, twice", fix="uv run kinetix doctor")
-    plan = {
-        **made.plan,
-        # Advice comes from rendering; an all-cached export keeps what the last render said.
-        "notes": [*resumed, *made.hints] if rendered else earlier_notes,
-    }
-    with cache.atomic_output(memo) as tmp:
-        tmp.write_text(json.dumps(plan), encoding="utf-8")
-    for used in plan["segments"]:
-        cache.used(Path(used))  # reused ones too: in use now, whatever their age
-    return plan, rendered, made, memo
+        resumed = [f"{first.lost}; resumed from the last finished segment in a fresh browser"]
+        _restart()
+        ran = _render_missing(edit, out, bitrate)
+        if ran.lost:
+            _restart()
+            raise KinetixError(f"{ran.lost}, twice", fix="uv run kinetix doctor")
+    # Advice comes from rendering; an all-cached export keeps what the last render said.
+    notes = [*resumed, *ran.hints] if first.jobs else saved.get("notes", [])
+    plan = {**ran.plan, "notes": notes}
+    cache.write_json(memo, plan)
+    for segment in plan["segments"]:
+        cache.used(Path(segment))  # reused ones too: in use now, whatever their age
+    return replace(ran, plan=plan, jobs=first.jobs), memo
 
 
-@dataclass(frozen=True, slots=True)
-class _Pass:
-    """One page's attempt at an export's missing segments."""
-
-    plan: dict[str, Any]  # what the export memo holds; complete only when not ``lost``
-    jobs: int  # segments that were missing
-    lost: str  # the GPU reset that ended the attempt early ("" = it finished)
-    browser: str
-    encoder: str = "cached"
-    render_fps: float = 0.0
-    compile_ms: float = 0.0
-    phases: RenderPhases = NO_PHASES
-    hints: tuple[str, ...] = ()
-    watching: Future[None] | None = None  # `artefact.follow`, finishing in the background
+def _restart() -> None:
+    if session.ACTIVE is not None:
+        session.ACTIVE.restart()
 
 
 def _probe_frames(jobs: list[dict[str, Any]]) -> list[int]:
     rendered = [f for job in jobs for f in range(job["start"], job["end"])]
     chance = random.SystemRandom()  # never the same frames: what one export misses the next finds
     return sorted(chance.sample(rendered, min(PROBE_FRAMES, len(rendered))))
-
-
-def _forget(jobs: list[dict[str, Any]]) -> None:
-    for job in jobs:
-        (cache.folder("segments") / Path(job["name"]).name).unlink(missing_ok=True)
 
 
 def _late(edit: Path) -> Path:
@@ -377,115 +345,125 @@ def auto_bitrate(width: int, height: int, fps: float) -> int:
     return round(width * height * fps * AUTO_BPP)
 
 
-def _render_missing(edit: Path, out: Path, runtime: str, bitrate: int) -> _Pass:
-    cache.folder("segments")  # the page uploads into it by name
+def _render_missing(edit: Path, out: Path, bitrate: int) -> _Pass:
+    folder = cache.folder("segments")  # the page uploads into it by name
     late_memo = _late(edit)
-    late = json.loads(late_memo.read_text(encoding="utf-8")) if late_memo.is_file() else []
+    late = cache.read_json(late_memo) if late_memo.is_file() else []
+    ran, missing = None, []
     with served(edit) as (page, browser, info, server):
         described = _page_call(page, "n => window.__kinetix.plan(n)", _segment_frames(info))
         closure = project.closure(edit, server, described, late, out)
         planned = set(server.record.files)
-        rate = info["fps"][0] / info["fps"][1]
-        bitrate = bitrate or auto_bitrate(info["width"], info["height"], rate)
+        size = (info["width"], info["height"])
+        bitrate = bitrate or auto_bitrate(*size, float(Fraction(*info["fps"])))
         config = _page_call(page, "b => window.__kinetix.encoderConfig(b)", bitrate)
         # Segments are keyed by the encoder that made them (browser build + its resolved
-        # config): Chrome 158's output differs in SPS and colour range, and a warm re-export
+        # config): two builds' output can differ in SPS and colour range, and a warm re-export
         # after an update would otherwise splice two encoders into one stream (ADR-098).
-        identity = [browser, config]
-        made_by = cache.entry("encoders", cache.key_of("encoder", identity), ".json")
-        size = [info["width"], info["height"]]
-        jobs, paths = [], []
+        encoder = [browser, config]
+        colours = cache.entry("encoders", cache.key_of("encoder", encoder), ".json")
+        common = (project.runtime_hash(), bitrate, size, info["fps"], encoder)
+        segments: list[Path] = []
         for segment in described["segments"]:
-            parts = (runtime, bitrate, size, info["fps"], identity, segment["hash"])
-            parts = (*parts, *closure.bind(segment, server))
-            path = cache.entry("segments", cache.key_of("segment", *parts), ".h264")
-            paths.append(str(path))
-            # Without the encoder's colour report a segment cannot be tagged: render it again.
-            if not path.is_file() or not made_by.is_file():
-                name = f"segments/{path.name}"
-                jobs.append({"start": segment["start"], "end": segment["end"], "name": name})
-        ran: dict[str, Any] = {}
-        if jobs:
-            coming = [
-                (
-                    cache.folder("segments") / Path(job["name"]).name,
-                    int(job["end"]) - int(job["start"]),
-                )
-                for job in jobs
-            ]
-            done = Event()
-            # Not waited for here: `finish` takes over while the mux runs.
-            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kinetix-watch")
-            watching = pool.submit(artefact.follow, coming, (size[0], size[1]), done)
-            pool.shutdown(wait=False)
-            try:
-                report = _page_call(
-                    page,
-                    "job => window.__kinetix.exportSegments(job.jobs, job.options)",
-                    {
-                        "jobs": jobs,
-                        "options": {
-                            "bitrate": bitrate,
-                            "config": config,
-                            "probe": _probe_frames(jobs),
-                        },
-                    },
-                )
-            except KinetixError as exc:
-                if IMPURE in str(exc):  # its segments hold whatever the scene felt like
-                    done.set()
-                    watching.exception()  # it reads them: Windows deletes no open file
-                    _forget(jobs)
-                raise
-            finally:
-                done.set()
-            if report.get("colorSpace"):
-                with cache.atomic_output(made_by) as tmp:
-                    tmp.write_text(json.dumps(report["colorSpace"]), encoding="utf-8")
-            if report.get("lost"):
-                return _Pass({}, len(jobs), str(report["lost"]["message"]), browser)
-            if not report.get("colorSpace"):
+            key = cache.key_of("segment", *common, segment["hash"], *closure.bind(segment, server))
+            segments.append(folder / f"{key}.h264")
+        # Without the encoder's colour report a segment cannot be tagged: render it again.
+        missing = [
+            (path, segment["start"], segment["end"])
+            for path, segment in zip(segments, described["segments"], strict=True)
+            if not (path.is_file() and colours.is_file())
+        ]
+        if missing:
+            options = {"bitrate": bitrate, "config": config}
+            ran, colour = _run(page, browser, missing, size, options)
+            if colour:
+                cache.write_json(colours, colour)
+            if ran.lost:
+                return ran
+            if not colour:
                 raise KinetixError(
                     f"{browser}'s encoder did not report the colour space it wrote",
                     fix="uv run kinetix doctor",
                 )
-            frames = sum(job["end"] - job["start"] for job in jobs)
-            spent = {k: float(v) for k, v in report["phases"].items()}
-            ran = {
-                "watching": watching,
-                "compile_ms": round(spent.pop("compile"), 1),
-                "encoder": str(report["hardwareAcceleration"]),
-                "render_fps": frames / (float(report["ms"]) / 1000),
-                "phases": RenderPhases(**{k: round(v / frames, 4) for k, v in spent.items()}),
-                "hints": tuple(str(hint) for hint in report["hints"]),
-            }
         assets = _page_call(page, "() => window.__kinetix.mediaSources()")
         # Fetched only once frames were drawn: no segment above could be bound to it, the next
         # plan is (it knows the path from here).
         after = [p for p in server.record.files if p not in planned and not p.startswith("/__")]
         if set(after) - set(late):
-            with cache.atomic_output(late_memo) as tmp:
-                tmp.write_text(json.dumps(sorted({*late, *after})), encoding="utf-8")
+            cache.write_json(late_memo, sorted({*late, *after}))
         changed = list(server.record.changed)
     if changed:  # frames drawn before and after it hold different bytes
         if ran:
-            ran["watching"].exception()  # it reads them: Windows deletes no open file
-        _forget(jobs)
+            _forget(ran.watching, missing)
         raise KinetixError(f"{changed[0]} changed while the edit was rendering", fix="export again")
-    absent = [Path(p).name for p in paths if not Path(p).is_file()]
-    if absent:
+    if absent := [path.name for path in segments if not path.is_file()]:
         raise KinetixError(f"browser reported success but segments are missing: {absent[:3]}")
     plan = {
         "info": info,
-        "segments": paths,
+        "segments": [str(path) for path in segments],
         "audio": described["audio"],
         "black": described["black"],
         "moved": described["moved"],
         "sources": assets,
         "media": _file_states(edit, assets),
-        "full_range": bool(json.loads(made_by.read_text(encoding="utf-8")).get("fullRange")),
+        "full_range": bool(cache.read_json(colours).get("fullRange")),
     }
-    return _Pass(plan, len(jobs), "", browser, **ran)
+    return replace(ran or _Pass({}, 0, browser), plan=plan)
+
+
+type _Job = tuple[Path, int, int]  # the segment file to make, from edit frames [start, end)
+
+
+def _forget(watching: Future[None] | None, jobs: list[_Job]) -> None:
+    """Delete segments that hold wrong pictures, once nothing reads them (Windows deletes no
+    open file)."""
+    if watching:
+        watching.exception()
+    for path, _, _ in jobs:
+        path.unlink(missing_ok=True)
+
+
+def _run(
+    page: Page, browser: str, missing: list[_Job], size: tuple[int, int], options: dict[str, Any]
+) -> tuple[_Pass, dict[str, Any] | None]:
+    """Render ``missing`` in the page, watched as they land; and the colour space the encoder
+    said it wrote (None when it said nothing)."""
+    jobs = [{"start": a, "end": b, "name": f"segments/{path.name}"} for path, a, b in missing]
+    done = Event()
+    # Not waited for here: `finish` takes over while the mux runs.
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kinetix-watch")
+    watching = pool.submit(artefact.follow, [(path, b - a) for path, a, b in missing], size, done)
+    pool.shutdown(wait=False)
+    try:
+        report = _page_call(
+            page,
+            "job => window.__kinetix.exportSegments(job.jobs, job.options)",
+            {"jobs": jobs, "options": {**options, "probe": _probe_frames(jobs)}},
+        )
+    except KinetixError as exc:
+        if IMPURE in str(exc):  # its segments hold whatever the scene felt like
+            done.set()
+            _forget(watching, missing)
+        raise
+    finally:
+        done.set()
+    if report.get("lost"):
+        lost = str(report["lost"]["message"])
+        return _Pass({}, len(jobs), browser, lost), report.get("colorSpace")
+    frames = sum(b - a for _, a, b in missing)
+    spent = {phase: float(ms) for phase, ms in report["phases"].items()}
+    ran = _Pass(
+        plan={},
+        jobs=len(jobs),
+        browser=browser,
+        compile_ms=round(spent.pop("compile"), 1),
+        encoder=str(report["hardwareAcceleration"]),
+        render_fps=frames / (float(report["ms"]) / 1000),
+        phases=RenderPhases(**{phase: round(ms / frames, 4) for phase, ms in spent.items()}),
+        hints=tuple(str(hint) for hint in report["hints"]),
+        watching=watching,
+    )
+    return ran, report.get("colorSpace")
 
 
 def gain_filter(gain: float | list[list[float]], rate: float) -> str:
@@ -514,6 +492,21 @@ EDGE_FADE_S = 0.01
 LIMIT = 0.84
 
 
+def _track_filter(track: dict[str, Any], rate: float) -> str:
+    """One k.audio call as ffmpeg filters: cut out of its file, faded, placed, levelled."""
+    start, length = float(track.get("from", 0)), (track.get("length") or 0) / rate
+    trim = f"atrim=start={start:.6f}" + (f":duration={length:.6f}" if length else "")
+    trim += ",asetpts=PTS-STARTPTS"
+    # Fade only where the mix cuts into the signal: a file's own start keeps its attack
+    # (an impact's transient is the point of it).
+    if start > 0:
+        trim += f",afade=t=in:d={EDGE_FADE_S}"
+    if length:
+        trim += f",afade=t=out:st={max(0.0, length - EDGE_FADE_S):.6f}:d={EDGE_FADE_S}"
+    delay_ms = round(track["at"] / rate * 1000)
+    return f"{trim},adelay={delay_ms}:all=1,{gain_filter(track['gain'], rate)}"
+
+
 def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any]) -> Path:
     """The edit's audio mixed to one AAC file, cached by everything that determines it.
 
@@ -538,27 +531,8 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     out = cache.entry("audio", key, ".m4a")
     if out.is_file():
         return out
-    inputs: list[str] = []
-    chains: list[str] = []
-    for index, (track, source) in enumerate(zip(tracks, sources, strict=True)):
-        inputs += ["-i", str(source)]
-        delay_ms = round(track["at"] / rate * 1000)
-        start = float(track.get("from", 0))
-        trim = f"atrim=start={start:.6f}"
-        if track.get("length"):
-            trim += f":duration={track['length'] / rate:.6f}"
-        trim += ",asetpts=PTS-STARTPTS"
-        # Fade only where the mix cuts into the signal: a file's own start keeps its attack
-        # (an impact's transient is the point of it).
-        if start > 0:
-            trim += f",afade=t=in:d={EDGE_FADE_S}"
-        if track.get("length"):
-            end = track["length"] / rate
-            trim += f",afade=t=out:st={max(0.0, end - EDGE_FADE_S):.6f}:d={EDGE_FADE_S}"
-        chains.append(
-            f"[{index}:a]{trim},adelay={delay_ms}:all=1,"
-            f"{gain_filter(track['gain'], rate)}[a{index}]"
-        )
+    inputs = [word for source in sources for word in ("-i", str(source))]
+    chains = [f"[{i}:a]{_track_filter(track, rate)}[a{i}]" for i, track in enumerate(tracks)]
     labels = "".join(f"[a{i}]" for i in range(len(tracks)))
     # normalize=0: amix otherwise divides every track's level by the number of inputs.
     # A limiter after the sum: tracks stacked on one moment (music + riser + sub + impact on a
@@ -573,8 +547,7 @@ def _audio_track(edit: Path, tracks: list[dict[str, Any]], info: dict[str, Any])
     limiter += f",afade=t=out:st={max(0.0, last - EDGE_FADE_S):.6f}:d={EDGE_FADE_S}"
     mixed = f"{labels}amix=inputs={len(tracks)}:normalize=0,{limiter}[mix]"
     graph = ";".join([*chains, mixed])
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph]
+    cmd = ffmpeg("-y", *inputs, "-filter_complex", graph)
     # -t: audio longer than the picture is cut at the last frame.
     cmd += ["-map", "[mix]", "-c:a", "aac", "-b:a", "192k", "-t", f"{info['frames'] / rate:.6f}"]
     with cache.atomic_output(out) as tmp:
@@ -594,10 +567,9 @@ def _segment_bytes(segments: list[str]) -> Iterator[bytes]:
 def _splice(edit: Path, plan: dict[str, Any], out: Path) -> None:
     """Segments -> one MP4. Video bytes are streamed into ffmpeg's stdin (no joined temp
     file); audio, if any, is the cached mix. Both streams are copied, never re-encoded."""
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
     info = plan["info"]
     # A raw H.264 stream carries no timestamps; -framerate tells the demuxer the grid.
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "h264"]
+    cmd = ffmpeg("-y", "-f", "h264")
     cmd += ["-framerate", f"{info['fps'][0]}/{info['fps'][1]}", "-i", "pipe:0"]
     if plan["audio"]:
         cmd += [
@@ -644,7 +616,7 @@ def check_written(path: Path) -> None:
     record = written(path)
     if not record.is_file():
         return
-    expected = json.loads(record.read_text(encoding="utf-8"))
+    expected = cache.read_json(record)
     fps = Fraction(expected["fps"][0], expected["fps"][1])
     fix = f"export the edit again (the file changed since it was exported): {path}"
     mp4.check_grid(path, int(expected["frames"]), fps, fix=fix)
@@ -654,10 +626,8 @@ def _flaws(done: Rendered, plan: dict[str, Any], made_of: artefact.Source) -> li
     """What is wrong with the delivered file. A suspicious stretch is proven by rendering a
     few of its frames again: what the edit itself draws black or still is not a flaw."""
 
+    @session.on_browser
     def redraw(frames: list[int]) -> np.ndarray:
-        active = session.ACTIVE
-        if active is not None and not active.on_thread():
-            return active.run(redraw, frames)
         with opened(done.edit) as (page, _, _info):
             return _snap(page, frames, artefact.WIDTH)
 
@@ -685,8 +655,8 @@ def finish(done: Rendered) -> Export:
     # Nothing re-rendered and out.mp4 is the very file the last export wrote and verified:
     # re-splicing a 5-minute export (300 segments) and re-counting its packets cost ~1.5 s
     # of every unchanged lint and review.
-    fps = Fraction(info["fps"][0], info["fps"][1])
-    if done.rendered or plan.get("out") != _out_state(done.out):
+    fps = Fraction(*info["fps"])
+    if done.ran.jobs or plan.get("out") != _out_state(done.out):
         per = done.plan.segment_frames
         parts = [
             (Path(segment), min(per, done.plan.frames - i * per))
@@ -698,17 +668,16 @@ def finish(done: Rendered) -> Export:
                 parts,
                 (done.plan.width, done.plan.height),
                 Path(done.plan.audio) if done.plan.audio else None,
-                done.watching,
+                done.ran.watching,
+                done.plan.full_range,
             )
             _splice(done.edit, plan, done.out)
             mp4.check_grid(done.out, info["frames"], fps, fix="uv run kinetix doctor")
             flaws = _flaws(done, plan, watching.result())
         plan |= {"out": _out_state(done.out), "flaws": [asdict(flaw) for flaw in flaws]}
-        with cache.atomic_output(done.memo) as tmp:
-            tmp.write_text(json.dumps(plan), encoding="utf-8")
+        cache.write_json(done.memo, plan)
         # inspect_frames holds this file to the same check later (by its path).
-        with cache.atomic_output(written(done.out)) as tmp:
-            tmp.write_text(json.dumps({"frames": info["frames"], "fps": info["fps"]}), "utf-8")
+        cache.write_json(written(done.out), {"frames": info["frames"], "fps": info["fps"]})
     else:  # never reuse an out.mp4 unchecked: the index read costs milliseconds
         fix = f'delete "{done.out}" and export again'
         mp4.check_grid(done.out, info["frames"], fps, fix=fix)
@@ -724,14 +693,14 @@ def finish(done: Rendered) -> Export:
         width=info["width"],
         height=info["height"],
         segments=len(plan["segments"]),
-        segments_rendered=done.rendered,
-        render_fps=round(done.render_fps, 1),
-        encoder=done.encoder,
-        browser=done.browser,
+        segments_rendered=done.ran.jobs,
+        render_fps=round(done.ran.render_fps, 1),
+        encoder=done.ran.encoder,
+        browser=done.ran.browser,
         audio_tracks=len(plan["audio"]),
         seconds=round(time.perf_counter() - done.started, 3),
-        compile_ms=done.compile_ms,
-        ms_per_frame=done.phases,
+        compile_ms=done.ran.compile_ms,
+        ms_per_frame=done.ran.phases,
         notes=list(plan.get("notes", [])),
         flaws=flaws,
     )
@@ -796,8 +765,7 @@ def _check_swatches(out: Path, size: tuple[int, int]) -> None:
     """Known pixels of the canary, read from its MP4."""
     import numpy as np
 
-    ffmpeg = require("ffmpeg", fix=FFMPEG_FIX)
-    cmd = [ffmpeg, "-v", "error", "-i", str(out), "-vf", "select=eq(n\\,30)"]
+    cmd = ffmpeg("-i", str(out), "-vf", "select=eq(n\\,30)")
     raw = run_bytes([*cmd, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
     image = np.frombuffer(raw, np.uint8).reshape(size[1], size[0], 3)
     for name, x, y, want in _SWATCHES:
@@ -856,11 +824,9 @@ def canary() -> Canary:
     )
 
 
+@session.on_browser
 def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:
     """Render one frame of the edit to a PNG in the cache. Returns (png path, edit info)."""
-    active = session.ACTIVE
-    if active is not None and not active.on_thread():
-        return active.run(render_frame, edit, frame)
     folder = cache.folder("frames")
     name = f"{cache.key_of('frame', str(edit), frame, time.time_ns())}.png"
     with opened(edit) as (page, _, info):
@@ -876,15 +842,13 @@ def render_frame(edit: Path, frame: int) -> tuple[Path, dict[str, Any]]:
     return folder / name, info
 
 
+@session.on_browser
 def measure_type(
     edit: Path, frames: list[tuple[int, bool]], plates: str = ""
 ) -> list[dict[str, Any]]:
     """Type samples for lint (runtime `measureType`): each of ``frames`` (frame, want a
     plate; ascending) that draws an HTML layer, as {frame, coverage, text, plate, ratio,
     cells, plateFile}. ``plates``: a cache sub-folder (relative) receiving plate JPEGs."""
-    active = session.ACTIVE
-    if active is not None and not active.on_thread():
-        return active.run(measure_type, edit, frames, plates)
     with opened(edit) as (page, _, _info):
         found: list[dict[str, Any]] = _page_call(
             page,
@@ -917,12 +881,10 @@ def _snap(page: Page, chosen: list[int], width: int) -> np.ndarray:
     return np.stack([images[f] for f in chosen])
 
 
+@session.on_browser
 def render_sheet(edit: Path, spec: str, columns: int) -> tuple[Path, list[int]]:
     """Render the frames ``spec`` names from one loaded page into a labelled grid
     (`sheet.build`), cached by the project's files. Returns (png path, frames)."""
-    active = session.ACTIVE
-    if active is not None and not active.on_thread():
-        return active.run(render_sheet, edit, spec, columns)
     from kinetix import sheet
 
     stamp = project.fingerprint(edit)
@@ -939,12 +901,10 @@ def render_sheet(edit: Path, spec: str, columns: int) -> tuple[Path, list[int]]:
     return path, chosen
 
 
+@session.on_browser
 def render_rows(pages: list[Path], spec: str, width: int) -> tuple[np.ndarray, list[int], float]:
     """The same frames of several pages of one edit (variants): one page load each.
     Returns (tiles row by row, frames, fps)."""
-    active = session.ACTIVE
-    if active is not None and not active.on_thread():
-        return active.run(render_rows, pages, spec, width)
     import numpy as np
 
     from kinetix import sheet

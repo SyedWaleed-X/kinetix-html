@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from conftest import CLIP_FRAMES, FPS
-from kinetix import api, ears, export, exported, eyes, project, review, sheet, studio
+from kinetix import api, ears, export, exported, eyes, judge, project, review, sheet, studio
 from kinetix.capabilities import to_jsonable
 
 PAGE = """<!doctype html><meta charset="utf-8">
@@ -148,16 +148,15 @@ def test_an_unchanged_export_keeps_its_file_and_a_missing_one_is_spliced(edit: P
 
 
 def test_moments_put_findings_first_and_cap_each_rule() -> None:
-    picked = review.pick_moments(
+    marks = review.Marks(
         frames=3000,
-        window=(0, 3000),
         findings=[(f, "drop_mid_shot") for f in range(100, 1300, 100)] + [(2500, "strobe")],
         drops=[100, 200, 900],
         cuts=[50, 400, 800, 1600, 2400],
         cut_names=["#1", "#2", "#3", "#4", "#5"],
         type_spans=[(10, 90)],
-        cap=12,
     )
+    picked = review.pick_moments(marks, (0, 3000), cap=12)
     rules = [m.why for m in picked if m.flagged]
     assert rules.count("finding: drop_mid_shot") == review.PER_RULE
     assert "finding: strobe" in rules
@@ -220,10 +219,8 @@ def test_notes_come_first_and_notes_on_one_frame_share_a_tile() -> None:
     asked = [review.Directive(0, 400, 6, "bigger title", None),
              review.Directive(1, 400, 6, "bigger title", (0.1, 0.6, 0.6, 0.2)),
              review.Directive(2, 900, 9, "slower", None)]  # fmt: skip
-    picked = review.pick_moments(
-        frames=1200, window=(0, 1200), findings=[(401, "strobe")], drops=[], cuts=[],
-        cut_names=[], type_spans=[], directives=asked, cap=3,
-    )  # fmt: skip
+    marks = review.Marks(frames=1200, findings=[(401, "strobe")])
+    picked = review.pick_moments(marks, (0, 1200), asked, cap=3)
     notes = [(m.frame, m.why) for m in picked if m.why.startswith("note")]
     assert notes == [(400, "note #0 #1: bigger title"), (900, "note #2: slower")]
     assert all(m.frame != 401 for m in picked), "a finding a frame from a note adds no tile"
@@ -241,10 +238,10 @@ def test_type_boxes_bound_the_cells_the_type_covers() -> None:
     cells = [y * 32 + x for y in (9, 10) for x in range(3, 7)]
     sample = {"frame": 30, "coverage": 0.01, "text": 0.9, "plate": 0.1, "ratio": 6.67,
               "cells": cells, "face_cover": 0.25}  # fmt: skip
-    (row,) = api.type_boxes([sample], 60.0)
+    (row,) = judge.type_boxes([sample], 60.0)
     assert row["box"] == [0.094, 0.5, 0.125, 0.111] and row["s"] == 0.5
     assert row["contrast"] == 6.67 and row["face_cover"] == 0.25
-    assert api.type_boxes([{**sample, "cells": []}], 60.0)[0]["box"] is None
+    assert judge.type_boxes([{**sample, "cells": []}], 60.0)[0]["box"] is None
 
 
 def test_the_state_block_is_rewritten_in_place_and_the_rest_kept(tmp_path: Path) -> None:

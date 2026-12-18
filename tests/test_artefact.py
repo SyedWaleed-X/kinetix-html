@@ -233,6 +233,15 @@ def test_a_wholly_black_declared_edit_passes(tmp_path: Path) -> None:
     assert "black_frames" not in api.review(str(make_edit(tmp_path / "r", body, frames=60))).counts
 
 
+def test_the_last_faint_frames_of_a_fade_are_not_a_lost_picture(tmp_path: Path) -> None:
+    """Level 37 of 255 on the page. A full-range encoder's untagged segment decodes as if it
+    were limited range, where 37 reads 24: black. Judged on two scales, that was a broken file."""
+    body = f"""{BAR}
+      k.scene('a', 0, 57, (s) => s.fill(bar, {{ at: s.frame / 57 }}));
+      k.scene('b', 57, 60, (s) => s.clear(37 / 255, 37 / 255, 37 / 255));"""
+    assert api.export(str(make_edit(tmp_path / "r", body, frames=60))).flaws == []
+
+
 def test_a_fade_through_black_and_a_hold_pass(tmp_path: Path) -> None:
     """Black and still because the edit draws them so: the page agrees with the file."""
     body = f"""{BAR}

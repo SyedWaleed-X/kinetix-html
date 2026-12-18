@@ -262,7 +262,7 @@ def studio(
     import time
     import webbrowser
 
-    from kinetix import api, home, project, session, timeline
+    from kinetix import home, project, session, timeline
     from kinetix import studio as studio_page
 
     if edit is None:
@@ -280,7 +280,7 @@ def studio(
         return
     try:
         source = project.locate(edit)
-        timeline.read(source.parent / api.DATA_FILE)  # no timeline.json: fail now, with a fix
+        timeline.read(source.parent / timeline.DATA_FILE)  # no timeline.json: fail now, with a fix
     except (KinetixError, OSError) as exc:
         console.print(f"[red]error:[/] {exc}", highlight=False)
         raise typer.Exit(1) from exc

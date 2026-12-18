@@ -43,6 +43,8 @@ from typing import IO, Any
 
 from kinetix.errors import KinetixError
 
+DATA_FILE = "timeline.json"  # an edit's data
+NOTES_FILE = "directives.json"  # the Studio's notes for the agent
 HIDDEN = ".kinetix"  # per-edit state that never affects pixels (history, variant pages)
 OPS = ("add", "remove", "replace", "test")
 FIX = 'ops are a JSON list like [{"op": "replace", "path": "/cuts/0/at", "value": 1.5}]'
@@ -78,9 +80,16 @@ def _parent(doc: Json, pointer: str) -> tuple[Json, str]:
     parts = tokens(pointer)
     if not parts:
         raise KinetixError("the whole document cannot be the target", fix=FIX)
-    node = doc
-    walked = ""
-    for token in parts[:-1]:
+    node, walked = _walk(doc, parts[:-1])
+    if not isinstance(node, list | dict):
+        raise KinetixError(f"{walked or '/'} is a value, not an object or array", fix=FIX)
+    return node, parts[-1]
+
+
+def _walk(doc: Json, parts: list[str]) -> tuple[Json, str]:
+    """What ``parts`` lead to, and the pointer walked."""
+    node, walked = doc, ""
+    for token in parts:
         walked += "/" + token
         if isinstance(node, list):
             node = node[_index(node, token, walked, append=False)]
@@ -88,9 +97,7 @@ def _parent(doc: Json, pointer: str) -> tuple[Json, str]:
             node = node[token]
         else:
             raise KinetixError(f"{walked} does not exist", fix=_keys_hint(node))
-    if not isinstance(node, list | dict):
-        raise KinetixError(f"{walked or '/'} is a value, not an object or array", fix=FIX)
-    return node, parts[-1]
+    return node, walked
 
 
 def _keys_hint(node: Json) -> str:
@@ -110,17 +117,7 @@ def _kind(value: Json) -> str:
 
 
 def get(doc: Json, pointer: str) -> Json:
-    node = doc
-    walked = ""
-    for token in tokens(pointer):
-        walked += "/" + token
-        if isinstance(node, list):
-            node = node[_index(node, token, walked, append=False)]
-        elif isinstance(node, dict) and token in node:
-            node = node[token]
-        else:
-            raise KinetixError(f"{walked} does not exist", fix=_keys_hint(node))
-    return node
+    return _walk(doc, tokens(pointer))[0]
 
 
 def _apply_one(doc: Json, op: dict[str, Json]) -> None:
@@ -172,16 +169,7 @@ def _check_type(old: Json, new: Json, pointer: str) -> None:
 
 def apply(doc: Json, ops: list[dict[str, Json]]) -> Json:
     """All ops applied to a copy of ``doc``, or a KinetixError naming the first bad op."""
-    if not isinstance(ops, list) or not all(isinstance(op, dict) for op in ops):
-        raise KinetixError("ops must be a JSON list of objects", fix=FIX)
-    out = copy.deepcopy(doc)
-    for n, op in enumerate(ops):
-        try:
-            _apply_one(out, op)
-        except KinetixError as exc:
-            where = f"op {n} ({op.get('op')} {op.get('path')})"
-            raise KinetixError(f"{where}: {exc}", fix=exc.fix) from exc
-    return out
+    return apply_inverse(doc, ops)[0]
 
 
 _SELECTOR = re.compile(r"^\[(.*)\]$")
@@ -190,7 +178,7 @@ SELECT_FIX = (
     "a selector is [3], [2-5], [1,4,7-9], [all], [every:4], and on cuts [drops], "
     "[section:run], [clip:wolf.mp4], [beats:4]; join them with commas"
 )
-EDIT_FPS = 60  # the frame grid cut times live on (director.EDIT_FPS)
+EDIT_FPS = 60  # the frame grid cut times live on
 
 
 def select(items: list[Json], spec: str, beats_s: Callable[[], list[float]]) -> list[int]:
@@ -637,7 +625,7 @@ def _inverse_one(doc: Json, op: dict[str, Json]) -> list[dict[str, Json]]:
         return [{"op": "add", "path": pointer, "value": copy.deepcopy(get(doc, pointer))}]
     parent, last = _parent(doc, pointer)
     if isinstance(parent, list):
-        index = len(parent) if last == "-" else int(last)
+        index = _index(parent, last, pointer, append=True)
         return [{"op": "remove", "path": _pointer([*tokens(pointer)[:-1], str(index)])}]
     if isinstance(parent, dict) and last in parent:  # an add over a key replaces it
         return [{"op": "replace", "path": pointer, "value": copy.deepcopy(parent[last])}]
