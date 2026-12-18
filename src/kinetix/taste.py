@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
@@ -292,38 +293,50 @@ MIN_COVERAGE = 0.002  # share of sampled pixels that must be type for a frame to
 MIN_LOW_S = 0.5  # how long type must stay low-contrast to be a finding
 
 
-def contrast(samples: list[dict[str, float]], fps: float) -> list[Finding]:
+type Sample = dict[str, Any]  # one frame with type on it, measured in the page
+
+
+def _stretches(
+    samples: list[Sample], fps: float, bad: Callable[[Sample], bool]
+) -> list[tuple[list[Sample], float]]:
+    """Runs of neighbouring samples that are all ``bad``, each with how long it lasts (s), from
+    MIN_LOW_S up: a title fading in passes through low contrast on its way."""
+    step = min((b["frame"] - a["frame"] for a, b in pairwise(samples)), default=1)
+    runs: list[list[Sample]] = []
+    for sample in filter(bad, samples):
+        if runs and sample["frame"] - runs[-1][-1]["frame"] <= step:
+            runs[-1].append(sample)
+        else:
+            runs.append([sample])
+    held = [(run, (run[-1]["frame"] - run[0]["frame"] + step) / fps) for run in runs]
+    return [(run, seconds) for run, seconds in held if seconds >= MIN_LOW_S]
+
+
+def contrast(samples: list[Sample], fps: float) -> list[Finding]:
     """One finding per stretch of sampled frames whose type sits below MIN_CONTRAST.
     A sample: {frame, coverage, text, plate, ratio} (luminances 0..1)."""
+
+    def faint(s: Sample) -> bool:
+        return s["coverage"] >= MIN_COVERAGE and s["ratio"] < MIN_CONTRAST
+
     found: list[Finding] = []
-    bad = [s for s in samples if s["coverage"] >= MIN_COVERAGE and s["ratio"] < MIN_CONTRAST]
-    stretch: list[dict[str, float]] = []
-    step = min((b["frame"] - a["frame"] for a, b in pairwise(samples)), default=1)
-    for sample in [*bad, None]:
-        if sample is not None and (not stretch or sample["frame"] - stretch[-1]["frame"] <= step):
-            stretch.append(sample)
-            continue
-        # Half a second at least: a title fading in passes through low contrast on its way.
-        if stretch and stretch[-1]["frame"] - stretch[0]["frame"] + step >= MIN_LOW_S * fps:
-            worst = min(stretch, key=lambda s: s["ratio"])
-            lighter = worst["text"] > worst["plate"]
-            found.append(
-                Finding(
-                    "low_contrast",
-                    round(stretch[0]["frame"] / fps, 3),
-                    f"type at {worst['ratio']:.1f}:1 against the picture under it for "
-                    f"{(stretch[-1]['frame'] - stretch[0]['frame']) / fps + step / fps:.1f} s "
-                    f"(text {worst['text']:.2f} vs plate {worst['plate']:.2f}; large type "
-                    f"needs {MIN_CONTRAST:.0f}:1)",
-                    (
-                        "darken the plate under the type (a graded falloff, not a box)"
-                        if lighter
-                        else "lighten the plate under the type"
-                    )
-                    + " or change the ink; dark ink on bright plates, light ink on dark",
-                )
+    for run, seconds in _stretches(samples, fps, faint):
+        worst = min(run, key=lambda s: s["ratio"])
+        plate = (
+            "darken the plate under the type (a graded falloff, not a box)"
+            if worst["text"] > worst["plate"]
+            else "lighten the plate under the type"
+        )
+        found.append(
+            Finding(
+                "low_contrast",
+                round(run[0]["frame"] / fps, 3),
+                f"type at {worst['ratio']:.1f}:1 against the picture under it for {seconds:.1f} s "
+                f"(text {worst['text']:.2f} vs plate {worst['plate']:.2f}; large type needs "
+                f"{MIN_CONTRAST:.0f}:1)",
+                f"{plate} or change the ink; dark ink on bright plates, light ink on dark",
             )
-        stretch = [sample] if sample is not None else []
+        )
     return found
 
 
@@ -334,65 +347,40 @@ def contrast(samples: list[dict[str, float]], fps: float) -> list[Finding]:
 TINY_CAP = 24 / 1080
 
 
-def tiny_type(samples: list[dict[str, Any]], fps: float) -> list[Finding]:
-    """One finding per stretch (>= MIN_LOW_S) where the smallest type on screen is under
-    TINY_CAP: a tagline or label nobody can read on a phone."""
-    found: list[Finding] = []
-    small = [s for s in samples if 0 < s.get("glyph", 0) < TINY_CAP]
-    step = min((b["frame"] - a["frame"] for a, b in pairwise(samples)), default=1)
-    stretch: list[dict[str, Any]] = []
-    for sample in [*small, None]:
-        if sample is not None and (not stretch or sample["frame"] - stretch[-1]["frame"] <= step):
-            stretch.append(sample)
-            continue
-        if stretch and stretch[-1]["frame"] - stretch[0]["frame"] + step >= MIN_LOW_S * fps:
-            least = min(s["glyph"] for s in stretch)
-            found.append(
-                Finding(
-                    "tiny_type",
-                    round(stretch[0]["frame"] / fps, 3),
-                    f"a line of type {least * 1080:.0f} px tall (per 1080 of the short side) for "
-                    f"{(stretch[-1]['frame'] - stretch[0]['frame'] + step) / fps:.1f} s: "
-                    "unreadable on a phone",
-                    f"lines >= {TINY_CAP * 1080:.0f} px tall on a 1080 short side "
-                    "(caps-only fonts ~34 px+), or cut the line: a label nobody reads is noise",
-                )
-            )
-        stretch = [sample] if sample is not None else []
-    return found
+def tiny_type(samples: list[Sample], fps: float) -> list[Finding]:
+    """One finding per stretch where the smallest type on screen is under TINY_CAP: a tagline
+    or label nobody can read on a phone."""
+    return [
+        Finding(
+            "tiny_type",
+            round(run[0]["frame"] / fps, 3),
+            f"a line of type {min(s['glyph'] for s in run) * 1080:.0f} px tall (per 1080 of the "
+            f"short side) for {seconds:.1f} s: unreadable on a phone",
+            f"lines >= {TINY_CAP * 1080:.0f} px tall on a 1080 short side "
+            "(caps-only fonts ~34 px+), or cut the line: a label nobody reads is noise",
+        )
+        for run, seconds in _stretches(samples, fps, lambda s: 0 < s.get("glyph", 0) < TINY_CAP)
+    ]
 
 
 # Type covering this share of a face (grid cells) hides it; held MIN_LOW_S it is a finding.
 FACE_COVER = 0.15
 
 
-def type_over_face(samples: list[dict[str, Any]], fps: float) -> list[Finding]:
+def type_over_face(samples: list[Sample], fps: float) -> list[Finding]:
     """Stretches where type sits on a face. Samples carrying `face_cover` (2 Hz) count."""
     checked = [s for s in samples if "face_cover" in s]
-    found: list[Finding] = []
-    stretch: list[dict[str, Any]] = []
-    gap = min((b["frame"] - a["frame"] for a, b in pairwise(checked)), default=1)
-    for sample in [*checked, None]:
-        hit = sample is not None and sample["face_cover"] >= FACE_COVER
-        if hit and (not stretch or sample["frame"] - stretch[-1]["frame"] <= gap):
-            stretch.append(sample)
-            continue
-        # Two samples at least: one 2 Hz sample alone is a word sliding past a face.
-        held = stretch[-1]["frame"] - stretch[0]["frame"] + gap if stretch else 0
-        if len(stretch) >= 2 and held >= MIN_LOW_S * fps:
-            worst = max(s["face_cover"] for s in stretch)
-            found.append(
-                Finding(
-                    "type_over_face",
-                    round(stretch[0]["frame"] / fps, 3),
-                    f"type covers {worst:.0%} of a face for "
-                    f"{(stretch[-1]['frame'] - stretch[0]['frame'] + gap) / fps:.1f} s",
-                    "move the type off the face (`faces` says where faces are), or set it behind "
-                    "the subject with a rotoscope matte",
-                )
-            )
-        stretch = [sample] if hit else []
-    return found
+    return [
+        Finding(
+            "type_over_face",
+            round(run[0]["frame"] / fps, 3),
+            f"type covers {max(s['face_cover'] for s in run):.0%} of a face for {seconds:.1f} s",
+            "move the type off the face (`faces` says where faces are), or set it behind "
+            "the subject with a rotoscope matte",
+        )
+        for run, seconds in _stretches(checked, fps, lambda s: s["face_cover"] >= FACE_COVER)
+        if len(run) >= 2  # one 2 Hz sample alone is a word sliding past a face
+    ]
 
 
 _FAMILY = re.compile(r"font(?:-family)?\s*:\s*([^;{}]+)", re.IGNORECASE)
@@ -453,7 +441,6 @@ def code(source: str, library: frozenset[str]) -> list[Finding]:
     return found
 
 
-# Space: a camera that moves through the shot, a layer in depth, a world.
 def score(findings: list[Finding]) -> int:
     """100 minus capped penalties per rule."""
     cost: dict[str, int] = {}

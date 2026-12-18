@@ -213,8 +213,8 @@ MUTANTS = [
     Mutant("origin not checked", "if write and origin is not None and origin not in app.origins:",
            "if False:", f"{DOOR}::test_the_sink_takes_only_its_own_names_from_its_own_origin",
            r"\[204\] == \[403\]", file=SERVE),
-    Mutant("early reply keeps the connection", "            self.close_connection = True\n            self.send_header(\"Connection\", \"close\")",
-           "            pass",  # both: http.server closes on its own when it sends Connection: close
+    Mutant("early reply keeps the connection", "without Origin).\n            self.close_connection = True\n            self.send_header(\"Connection\", \"close\")",
+           "without Origin).\n            pass",  # both: http.server closes on its own when it sends Connection: close
            f"{DOOR}::test_an_unread_body_never_becomes_the_next_request",
            r"2 == 1|unread body|smuggled request ran", file=SERVE),
     Mutant("UNC and streams pass as text", 'if not name or "\\\\" in name or ":" in name or',

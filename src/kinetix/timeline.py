@@ -80,9 +80,16 @@ def _parent(doc: Json, pointer: str) -> tuple[Json, str]:
     parts = tokens(pointer)
     if not parts:
         raise KinetixError("the whole document cannot be the target", fix=FIX)
-    node = doc
-    walked = ""
-    for token in parts[:-1]:
+    node, walked = _walk(doc, parts[:-1])
+    if not isinstance(node, list | dict):
+        raise KinetixError(f"{walked or '/'} is a value, not an object or array", fix=FIX)
+    return node, parts[-1]
+
+
+def _walk(doc: Json, parts: list[str]) -> tuple[Json, str]:
+    """What ``parts`` lead to, and the pointer walked."""
+    node, walked = doc, ""
+    for token in parts:
         walked += "/" + token
         if isinstance(node, list):
             node = node[_index(node, token, walked, append=False)]
@@ -90,9 +97,7 @@ def _parent(doc: Json, pointer: str) -> tuple[Json, str]:
             node = node[token]
         else:
             raise KinetixError(f"{walked} does not exist", fix=_keys_hint(node))
-    if not isinstance(node, list | dict):
-        raise KinetixError(f"{walked or '/'} is a value, not an object or array", fix=FIX)
-    return node, parts[-1]
+    return node, walked
 
 
 def _keys_hint(node: Json) -> str:
@@ -112,17 +117,7 @@ def _kind(value: Json) -> str:
 
 
 def get(doc: Json, pointer: str) -> Json:
-    node = doc
-    walked = ""
-    for token in tokens(pointer):
-        walked += "/" + token
-        if isinstance(node, list):
-            node = node[_index(node, token, walked, append=False)]
-        elif isinstance(node, dict) and token in node:
-            node = node[token]
-        else:
-            raise KinetixError(f"{walked} does not exist", fix=_keys_hint(node))
-    return node
+    return _walk(doc, tokens(pointer))[0]
 
 
 def _apply_one(doc: Json, op: dict[str, Json]) -> None:
@@ -174,16 +169,7 @@ def _check_type(old: Json, new: Json, pointer: str) -> None:
 
 def apply(doc: Json, ops: list[dict[str, Json]]) -> Json:
     """All ops applied to a copy of ``doc``, or a KinetixError naming the first bad op."""
-    if not isinstance(ops, list) or not all(isinstance(op, dict) for op in ops):
-        raise KinetixError("ops must be a JSON list of objects", fix=FIX)
-    out = copy.deepcopy(doc)
-    for n, op in enumerate(ops):
-        try:
-            _apply_one(out, op)
-        except KinetixError as exc:
-            where = f"op {n} ({op.get('op')} {op.get('path')})"
-            raise KinetixError(f"{where}: {exc}", fix=exc.fix) from exc
-    return out
+    return apply_inverse(doc, ops)[0]
 
 
 _SELECTOR = re.compile(r"^\[(.*)\]$")

@@ -66,10 +66,8 @@ def parse_points(text: str) -> list[tuple[float, float]]:
     return points
 
 
-def _first_mask(
-    frame: np.ndarray, include: list[tuple[float, float]], exclude: list[tuple[float, float]]
-) -> tuple[np.ndarray, float]:
-    import torch
+def _sam2() -> Any:  # noqa: ANN401 - a vendored SAM2 object
+    """SAM2.1 B+ on the GPU, ready for pictures and points."""
     from hydra import initialize_config_module
     from hydra.core.global_hydra import GlobalHydra
     from sam2.build_sam import build_sam2  # ty: ignore[import-not-found] - vendored, on sys.path at runtime
@@ -79,24 +77,46 @@ def _first_mask(
     # reset it to SAM2's before every use so the order of calls never matters.
     GlobalHydra.instance().clear()
     initialize_config_module("sam2", version_base="1.2")
-    height, width = frame.shape[:2]
     weights = paths.models_dir() / "sam2.1_hiera_base_plus.pt"
-    model = build_sam2(SAM_CONFIG, str(weights), device="cuda")
+    return SAM2ImagePredictor(build_sam2(SAM_CONFIG, str(weights), device="cuda"))
+
+
+def _mask_of(
+    predictor: Any,  # noqa: ANN401 - `_sam2`, its picture set
+    size: tuple[int, int],
+    include: list[tuple[float, float]],
+    exclude: list[tuple[float, float]],
+) -> tuple[np.ndarray, float]:
+    """SAM2's best mask (uint8 0/255) and its score for clicks on a picture of ``size`` (w, h)."""
+    coords = np.array([*include, *exclude]) * np.array(size)
+    labels = np.array([1] * len(include) + [0] * len(exclude))
+    masks, scores, _ = predictor.predict(
+        point_coords=coords, point_labels=labels, multimask_output=True
+    )
+    best = int(np.argmax(scores))
+    return masks[best].astype(np.uint8) * 255, float(scores[best])
+
+
+def _free() -> None:
+    import torch
+
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
+def _first_mask(
+    frame: np.ndarray, include: list[tuple[float, float]], exclude: list[tuple[float, float]]
+) -> tuple[np.ndarray, float]:
+    import torch
+
+    predictor = _sam2()
     try:
-        predictor = SAM2ImagePredictor(model)
-        coords = np.array([[x * width, y * height] for x, y in [*include, *exclude]])
-        labels = np.array([1] * len(include) + [0] * len(exclude))
         with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
             predictor.set_image(frame.copy())  # writable: torchvision warns on read-only arrays
-            masks, scores, _ = predictor.predict(
-                point_coords=coords, point_labels=labels, multimask_output=True
-            )
-        best = int(np.argmax(scores))
-        return masks[best].astype(np.uint8) * 255, float(scores[best])
+            return _mask_of(predictor, (frame.shape[1], frame.shape[0]), include, exclude)
     finally:
-        del model
-        gc.collect()
-        torch.cuda.empty_cache()
+        del predictor
+        _free()
 
 
 # Clicks (C1): a person clicks on a frame in the Studio and sees SAM2's mask at once.
@@ -113,21 +133,13 @@ _embedded: OrderedDict[tuple[str, int], tuple[Any, Any, np.ndarray]] = OrderedDi
 
 
 def _predictor() -> Any:  # noqa: ANN401 - a vendored SAM2 object
-    if _clicker:
-        return _clicker[0]
-    vendor.require_tier(REPOS, MODEL_FILES, ROTO_FIX)
-    import torch
-    from hydra import initialize_config_module
-    from hydra.core.global_hydra import GlobalHydra
-    from sam2.build_sam import build_sam2  # ty: ignore[import-not-found] - vendored, on sys.path at runtime
-    from sam2.sam2_image_predictor import SAM2ImagePredictor  # ty: ignore[import-not-found] - vendored, on sys.path at runtime
+    if not _clicker:
+        vendor.require_tier(REPOS, MODEL_FILES, ROTO_FIX)
+        import torch
 
-    if not torch.cuda.is_available():
-        raise KinetixError("click masks need a CUDA GPU here", fix="uv run kinetix doctor")
-    GlobalHydra.instance().clear()
-    initialize_config_module("sam2", version_base="1.2")
-    weights = paths.models_dir() / "sam2.1_hiera_base_plus.pt"
-    _clicker.append(SAM2ImagePredictor(build_sam2(SAM_CONFIG, str(weights), device="cuda")))
+        if not torch.cuda.is_available():
+            raise KinetixError("click masks need a CUDA GPU here", fix="uv run kinetix doctor")
+        _clicker.append(_sam2())
     return _clicker[0]
 
 
@@ -177,14 +189,7 @@ def click_mask(
 
     with _clicks_lock, torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
         predictor, image = _embedded_frame(src, frame)
-        height, width = image.shape[:2]
-        coords = np.array([[x * width, y * height] for x, y in [*include, *exclude]])
-        labels = np.array([1] * len(include) + [0] * len(exclude))
-        masks, scores, _ = predictor.predict(
-            point_coords=coords, point_labels=labels, multimask_output=True
-        )
-    best = int(np.argmax(scores))
-    return masks[best].astype(np.uint8) * 255, float(scores[best])
+        return _mask_of(predictor, (image.shape[1], image.shape[0]), include, exclude)
 
 
 def release_clicks() -> None:
@@ -192,12 +197,9 @@ def release_clicks() -> None:
     with _clicks_lock:
         if not _clicker:
             return
-        import torch
-
         _embedded.clear()
         _clicker.clear()
-        gc.collect()
-        torch.cuda.empty_cache()
+        _free()
 
 
 def _alphas(
@@ -235,8 +237,7 @@ def _alphas(
         stats["peak_vram_mb"] = torch.cuda.max_memory_allocated() // 2**20
     finally:
         del core, model
-        gc.collect()
-        torch.cuda.empty_cache()
+        _free()
 
 
 def rotoscope(
