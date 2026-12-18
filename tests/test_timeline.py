@@ -223,3 +223,10 @@ def test_patch_applies_a_selector_as_one_logged_patch(tmp_path: Path) -> None:
         )
     api.undo(str(folder))
     assert json.loads(data.read_text(encoding="utf-8")) == SELECTED
+
+
+def test_a_bad_index_in_an_add_names_itself() -> None:
+    """The undo of an add was worked out before its index was checked: `/cuts/first` reached an
+    agent as "invalid literal for int()", with no fix."""
+    with pytest.raises(KinetixError, match=r"op 0 \(add /cuts/first\).*'first' is not an array"):
+        timeline.apply_inverse({"cuts": [1, 2]}, [{"op": "add", "path": "/cuts/first", "value": 3}])

@@ -235,6 +235,7 @@ class Source:
     coded: str  # digest of every segment's coded slices, in order
     audio: str  # digest of the mix's coded audio ("" for a silent edit)
     dead: list[Flaw]  # what is wrong with the mix
+    full_range: bool  # the segments are full range, which `looks` read as limited (untagged)
 
 
 def source(
@@ -242,6 +243,7 @@ def source(
     size: tuple[int, int],
     mix: Path | None,
     watching: Future[None] | None,
+    full_range: bool,
 ) -> Source:
     """Finish what `follow` (``watching``) began, hear the mix, and digest what the splice will
     carry: alongside the splice, so the check itself is two reads of the MP4."""
@@ -256,6 +258,7 @@ def source(
             coded=coded.result(),
             audio=_audio_in_mp4(mix) if mix else "",
             dead=hearing.result() if hearing else [],
+            full_range=full_range,
         )
 
 
@@ -285,6 +288,13 @@ def _brightest(thumb: np.ndarray) -> int:
     return int(cv2.resize(thumb, (w // 4, h // 4), interpolation=cv2.INTER_AREA).max())
 
 
+def _as_limited(level: int) -> float:
+    """A full-range level as a decoder that takes it for limited range reads it. The looks were
+    made that way: the last faint frame of a fade was 24 (black) to them and 38 on the page, so
+    a finished film was refused every third export."""
+    return (level - 16) * 255 / 219
+
+
 def _picture(
     path: Path,
     *,
@@ -296,10 +306,9 @@ def _picture(
     moved: list[list[int]],
     redraw: Callable[[list[int]], np.ndarray],
 ) -> list[Flaw]:
-    if _coded_in_mp4(path) == made_of.coded:
-        looks = made_of.looks
-    else:  # not the frames that were watched: judge what the file really holds
-        looks = [_look(_batches(path, *_thumb_size(size)))]
+    watched = _coded_in_mp4(path) == made_of.coded
+    # Not the frames that were watched: judge what the file really holds.
+    looks = made_of.looks if watched else [_look(_batches(path, *_thumb_size(size)))]
     dark, held = _joined(looks)
     count = len(dark)
     if count != frames:
@@ -330,7 +339,10 @@ def _picture(
     drawn = dict(zip(wanted, _gray(redraw(wanted)), strict=True)) if wanted else {}
     broken: list[tuple[int, int]] = []
     for a, b in blacks:
-        if max(_brightest(drawn[f]) for f in (a, (a + b) // 2, b - 1)) > DARK + REDRAWN:
+        page = max(_brightest(drawn[f]) for f in (a, (a + b) // 2, b - 1))
+        if watched and made_of.full_range:
+            page = _as_limited(page)
+        if page > DARK + REDRAWN:
             broken.append((a, b))
             message = f"frames {a}-{b - 1} are black in the file but not in the edit"
             flaws.append(Flaw("black_frames", a, message, broken=True))

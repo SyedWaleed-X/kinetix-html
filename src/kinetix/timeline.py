@@ -625,7 +625,7 @@ def _inverse_one(doc: Json, op: dict[str, Json]) -> list[dict[str, Json]]:
         return [{"op": "add", "path": pointer, "value": copy.deepcopy(get(doc, pointer))}]
     parent, last = _parent(doc, pointer)
     if isinstance(parent, list):
-        index = len(parent) if last == "-" else int(last)
+        index = _index(parent, last, pointer, append=True)
         return [{"op": "remove", "path": _pointer([*tokens(pointer)[:-1], str(index)])}]
     if isinstance(parent, dict) and last in parent:  # an add over a key replaces it
         return [{"op": "replace", "path": pointer, "value": copy.deepcopy(parent[last])}]

@@ -669,6 +669,7 @@ def finish(done: Rendered) -> Export:
                 (done.plan.width, done.plan.height),
                 Path(done.plan.audio) if done.plan.audio else None,
                 done.ran.watching,
+                done.plan.full_range,
             )
             _splice(done.edit, plan, done.out)
             mp4.check_grid(done.out, info["frames"], fps, fix="uv run kinetix doctor")
