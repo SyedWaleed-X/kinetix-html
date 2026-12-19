@@ -13,6 +13,16 @@ or let an AI agent drive it. Rendered frame-exact on your GPU.</p>
 </p>
 
 <p align="center">
+  <a href="docs/media/astronaut.mp4"><img src="docs/media/astronaut.webp" width="880" alt="Before and after: on the left a raw interview with an astronaut on the Space Station; on the right the same seconds as a paper cut-out film where his homework, a spark, an x-ray and a wall of NO signs tear away to show that he is floating"></a>
+</p>
+
+<p align="center"><sub><b>Raw clip on the left, the edit on the right, in sync.</b> An AI agent made it with KinetixHTML from the ask
+<i>"podcast clip, make it viral"</i>, then recut it after one round of notes.
+<a href="docs/media/astronaut.mp4"><b>▶ Watch all 35 seconds with sound</b></a><br>
+Footage: NASA, public domain; no endorsement implied. Lines are joined from different answers.
+<a href="docs/media/CREDITS.md">Credits</a></sub></p>
+
+<p align="center">
   <img src="docs/media/burn.webp" width="880" alt="LET THE WORLD BURN, an anime edit made with KinetixHTML: the sung words LET IT ALL BURN land on their beats, the Colossal Titan burns, and a figure turns to ash">
 </p>
 

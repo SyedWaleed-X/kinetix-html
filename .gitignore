@@ -17,6 +17,7 @@ models/
 .kinetix-cache/
 out/
 *.mp4
+!docs/media/astronaut.mp4
 *.mov
 *.mkv
 *.wav
